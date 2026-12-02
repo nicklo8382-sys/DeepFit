@@ -89,6 +89,11 @@ namespace DeepFit
 	void     AskTng();          // asks TNG again (on the game's thread, next frame)
 	Preview& GetPreview();
 	void     RequestHeadReload();
+	// 1.2.4: High Poly Head copies (another mod's copy of High Poly Head's heads, without the mouth bones)
+	void     RequestHphScan(bool a_add = false);   // the menu's look for supported head copies (a_add: "Check now" - new ones added too); game thread, next frame
+	bool     HphScanning();
+	int      TriMatch(const std::string& a_headTri, const std::vector<std::string>& a_refTris);   // the reference .tri with the same vertices (-1 none)
+	bool     GameFileHas(const std::string& a_relToMeshes, const std::string& a_text);         // the file (loose or in a BSA) has this text in it
 	void     RequestBeardHandOver();   // 0.6.4: the Beards page's button - his beards' files handed to MFEE again, next frame
 	void     LinkStaticBeards();   // 0.6.6: at data loaded - static beard parts named their expression files
 	void     RequestMawUpdate();   // 0.6.5: the maw's settings changed - put on / taken off / tongue swapped, next frame

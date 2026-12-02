@@ -695,8 +695,17 @@ namespace
 		if (!Config::get().snEvents || !a_who)
 			return;
 		std::string text = a_text;
-		if (auto* b = a_who->GetActorBase(); b && b->GetSex() == SEX::kFemale)   // (the sentences say "his")
-			for (auto [from, to] : { std::pair{ " his ", " her " }, std::pair{ " him", " her" } })
+		// (the sentences say "his"). 1.2.4: a woman by her record, or by her face - a woman's face on a record set to male
+		// (a futa or sex-swap mod) is told as "her" too; and "he" becomes "she"
+		bool female = false;
+		if (auto* b = a_who->GetActorBase()) {
+			female = b->GetSex() == SEX::kFemale;
+			if (auto* hp = b->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace))
+				if (hp->flags.any(BGSHeadPart::Flag::kFemale) && !hp->flags.any(BGSHeadPart::Flag::kMale))
+					female = true;
+		}
+		if (female)
+			for (auto [from, to] : { std::pair{ " his ", " her " }, std::pair{ " him", " her" }, std::pair{ " he ", " she " } })
 				for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += std::strlen(to))
 					text.replace(at, std::strlen(from), to);
 		if (auto* src = SKSE::GetModCallbackEventSource()) {
@@ -704,7 +713,7 @@ namespace
 			src->SendEvent(&ev);
 		}
 		if (Config::get().debugLog)
-			logs::info("DeepFit: {} - {}", a_name, a_text);
+			logs::info("DeepFit: {} - {}", a_name, text);   // 1.2.4: as sent (it logged the "his" sentence before the swap)
 	}
 
 	// 0.6.5: who is in an OStim / SexLab scene - only they are fitted (SceneOnly)
@@ -989,8 +998,13 @@ namespace
 				race = rc->GetFormEditorID();
 			if (auto* base = actor->GetActorBase()) {
 				fem = base->GetSex() == SEX::kFemale;
-				if (auto* hp = base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace); hp && hp->GetModel())
+				if (auto* hp = base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace); hp && hp->GetModel()) {
 					mesh = hp->GetModel();
+					// 1.2.4: a woman's face (a women-only head part) on a record set to male - a futa or sex-swap mod - is fitted
+					// as the woman's head it is (it matched no profile: the women's ones skipped her)
+					if (hp->flags.any(BGSHeadPart::Flag::kFemale) && !hp->flags.any(BGSHeadPart::Flag::kMale))
+						fem = true;
+				}
 			}
 			r.profile = Heads::Find(race, mesh, fem);
 			Heads::NoteSeen(mesh);   // 1.2.1: the menu's custom-head finder marks the heads seen in game
@@ -1005,7 +1019,28 @@ namespace
 		// 1.2.2: a head profile with a [Rig] (the game's own heads) always uses DeepFit's own bones. Looking for real ones
 		// found DeepFit's leftovers after his face was rebuilt (RaceMenu, the maw, a reload): last time's rig nodes, or the
 		// "DF Rim ..." nodes of DeepFit's own mouth - taken for his lip bones, no rig was made and his face never moved
-		const bool useRig = r.profile >= 0 && !Heads::All()[r.profile].rig.empty();
+		bool useRig = r.profile >= 0 && !Heads::All()[r.profile].rig.empty();
+		// 1.2.4: ... except a supported head copy's rig (added in the menu or by DeepFit) on a face that has the mouth bones
+		// itself now - its mod or a patch added them: the real ones (skinned to - never DeepFit's own rig nodes) win
+		if (useRig && Heads::All()[r.profile].custom && !Heads::All()[r.profile].rigTri.empty()) {
+			const auto& hp = Heads::All()[r.profile];
+			bool        real = false;
+			traverse(root, [&](NiAVObject* o) {
+				if (!real && o && o->name.c_str() && skin.contains(o))
+					for (const auto& rb : hp.rig)
+						if (rb.name == o->name.c_str()) {
+							real = true;
+							break;
+						}
+			});
+			if (real) {
+				useRig = false;
+				static std::unordered_set<FormID> toldReal;
+				if (toldReal.insert(actor->GetFormID()).second)
+					logs::info("DeepFit: {:08X} - its face has its own mouth bones now: they are used, not the rig of \"{}\" (set aside at the next game start)",
+						actor->GetFormID(), hp.name);
+			}
+		}
 		traverse(root, [&](NiAVObject* o) {
 			if (useRig || !o->name.c_str() || std::string_view(o->name.c_str()).starts_with("DF "))
 				return;
@@ -4399,6 +4434,7 @@ namespace
 		return true;
 	}
 
+	void mfeeRegister(const std::string& base, const std::string& ext, Actor* act);   // (below)
 	// the face mesh his lips are on, and its DeepFit morphs / bone weights - read once per face
 	bool readHeadForBeards(Receiver& r, Actor* act, NiAVObject* root)
 	{
@@ -4428,6 +4464,19 @@ namespace
 				files.push_back(lowerPath(tri));
 				if (auto it = ext.find(lowerPath(tri)); it != ext.end())
 					files.insert(files.end(), it->second.begin(), it->second.end());
+			}
+			// 1.2.4: a High Poly Head copy DeepFit added (its profile names its rig .tri): read from there too - MFEE's lines
+			// were read at the game's start, before it was added - and handed to MFEE now (no restart), once per game
+			if (r.profile >= 0 && r.profile < static_cast<int>(Heads::All().size()) && !hb.tri.empty()) {
+				const auto& prof = Heads::All()[r.profile];
+				if (!prof.rigTri.empty() && std::find(files.begin(), files.end(), lowerPath(prof.rigTri)) == files.end()) {
+					files.push_back(lowerPath(prof.rigTri));
+					static std::unordered_set<std::string> handed;
+					if (handed.insert(lowerPath(hb.tri)).second) {
+						logs::info("DeepFit: {} - its High Poly Head rig ({}) handed to MFEE now", hb.tri, prof.rigTri);
+						mfeeRegister(hb.tri, prof.rigTri, act);
+					}
+				}
 			}
 			for (auto& f : files) {
 				auto t = loadTri(f);
@@ -5997,6 +6046,9 @@ void DeepFit::Install()
 namespace
 {
 	std::atomic<bool> g_reloadHeads{ false };
+	std::atomic<bool> g_hphScan{ false };       // 1.2.4
+	std::atomic<bool> g_hphScanning{ false };
+	std::atomic<bool> g_hphScanAdd{ false };     // 1.2.4: the menu's "Check now" adds the new copies too
 	std::atomic<bool> g_refreshPlayer{ false };
 	std::atomic<bool> g_beardHandOver{ false };   // 0.6.4
 
@@ -7727,6 +7779,67 @@ std::string DeepFit::MawText()
 void DeepFit::RequestPlayerRefresh() { g_refreshPlayer = true; }
 
 void DeepFit::RequestHeadReload() { g_reloadHeads = true; }
+void DeepFit::RequestHphScan(bool a_add)
+{
+	g_hphScanning = true;   // (shown at once; the scan itself runs next frame)
+	g_hphScanAdd = a_add;
+	g_hphScan = true;
+}
+bool DeepFit::HphScanning() { return g_hphScanning; }
+
+// 1.2.4: does this head's .tri have the same vertices as one of these (High Poly Head's)? The same count (the rig's
+// morphs only need the same vertex order), and after the offset most of them share (a .tri can sit away from its mesh -
+// KL's sits 120 units lower) nearly all close by: High Poly Head's own .tri files differ that much between versions (its
+// UV Stretch Fix's female head sits up to a unit from the original's), and a copy may have its lips nudged. The best
+// (closest) match, or -1
+int DeepFit::TriMatch(const std::string& a_headTri, const std::vector<std::string>& a_refTris)
+{
+	static std::unordered_map<std::string, std::vector<NiPoint3>> refs;   // (game thread only)
+	const std::vector<NiPoint3> head = triBase(a_headTri);
+	if (head.empty())
+		return -1;
+	int   best = -1;
+	float bestMed = 1e9f;
+	for (int i = 0; i < static_cast<int>(a_refTris.size()); ++i) {
+		const std::string key = lowerPath(a_refTris[i]);
+		auto              it = refs.find(key);
+		if (it == refs.end())
+			it = refs.emplace(key, triBase(key)).first;
+		const auto& ref = it->second;
+		if (ref.size() != head.size() || ref.empty())
+			continue;
+		std::vector<float> d[3];
+		for (std::size_t v = 0; v < ref.size(); ++v) {
+			d[0].push_back(head[v].x - ref[v].x);
+			d[1].push_back(head[v].y - ref[v].y);
+			d[2].push_back(head[v].z - ref[v].z);
+		}
+		NiPoint3 m;
+		for (int k = 0; k < 3; ++k) {
+			std::nth_element(d[k].begin(), d[k].begin() + d[k].size() / 2, d[k].end());
+			(k == 0 ? m.x : k == 1 ? m.y : m.z) = d[k][d[k].size() / 2];
+		}
+		std::vector<float> dist(ref.size());
+		std::size_t        within = 0;
+		for (std::size_t v = 0; v < ref.size(); ++v) {
+			dist[v] = (head[v] - ref[v] - m).Length();
+			within += dist[v] < 1.5f;
+		}
+		std::nth_element(dist.begin(), dist.begin() + dist.size() / 2, dist.end());
+		const float med = dist[dist.size() / 2];
+		if (med < 0.5f && within >= ref.size() * 9 / 10 && med < bestMed) {
+			best = i;
+			bestMed = med;
+		}
+	}
+	return best;
+}
+
+bool DeepFit::GameFileHas(const std::string& a_relToMeshes, const std::string& a_text)
+{
+	const std::vector<char> b = readGameFile(lowerPath(a_relToMeshes));
+	return !a_text.empty() && std::search(b.begin(), b.end(), a_text.begin(), a_text.end()) != b.end();
+}
 
 void DeepFit::RequestBeardHandOver() { g_beardHandOver = true; }
 
@@ -7907,6 +8020,20 @@ void DeepFit::OnFrame(float delta)
 	if (g_reloadHeads.exchange(false)) {   // 0.4.6: the menu's "Reload head files" (here, so no head is mid-fit)
 		Heads::Load();
 		logs::info("DeepFit: head profiles reloaded ({})", Heads::All().size());
+	}
+	{   // 1.2.4: High Poly Head copies without the mouth bones - DeepFit's own look once the game has settled (a few head
+		// parts a frame, new copies added), then the menu's (its files read here, on the game's thread, never both at once)
+		static bool autoDone = false;
+		if (!autoDone && gameSettled()) {
+			g_hphScanning = true;
+			autoDone = Heads::HphAutoStep();
+			g_hphScanning = !autoDone || g_hphScan.load();
+		}
+		if (autoDone && g_hphScan.exchange(false)) {
+			g_hphScanning = true;
+			Heads::ScanHphCopies(g_hphScanAdd.exchange(false));
+			g_hphScanning = false;
+		}
 	}
 	{   // 0.4.5: how far PPA moved each partner's schlong tip from the animation's pose (debug log, every 2 s)
 		static double toldPpa = -1e9;

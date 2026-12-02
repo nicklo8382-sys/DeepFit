@@ -42,6 +42,12 @@ struct HeadProfile
 	bool                     hidden = false;   // 0.5.7: "Hidden = 1" - still used, but not shown in the menu
 	std::string              group;            // 1.2.1: "Group = ..." - the menu's folder (High Poly Head, the game's own heads...)
 	bool                     custom = false;   // 1.2.1: "Custom = 1" - added from the menu, and can be deleted there
+	std::string              headTri;          // 1.2.4: a High Poly Head copy's own .tri (its MFEE line is taken out when it is deleted)
+	std::string              rigTri;           // 1.2.4: ... and the rig .tri that line hands it
+	std::string              type;             // 1.2.4: "Type = High Poly Head" - a custom head's kind (the menu's folder under Custom heads)
+	std::string              source;           // 1.2.4: "Source = Children of the Hist" - the mod (plugin) its head part comes from
+	bool                     autoAdded = false;   // 1.2.4: "Auto = 1" - added by DeepFit's look at the game's start
+	std::string              settingsFrom;     // 1.2.4: a supported head copy - the profile file its settings came from (empty: the main set)
 	Config                   cfg;          // its per-head settings (shared settings come from the main set)
 };
 
@@ -54,6 +60,25 @@ struct HeadCandidate
 	std::vector<std::string> races;  // race editor IDs, lower case
 	int                      sex = 0;   // 0 men, 1 women, -1 both
 	bool                     seen = false;
+	std::string              tri;               // 1.2.4: its expression .tri, as the head part names it (what MFEE's lines name)
+	int                      hphKind = -1;      // 1.2.4: a copy of this High Poly Head kind without the mouth bones (HphKinds())
+	bool                     hphCopy = false;   // 1.2.4: a High Poly Head profile covers it by its file name, but it has no bones
+	std::string              source;            // 1.2.4: the plugin its head part comes from, without ".esp" ("Children of the Hist")
+};
+
+// 1.2.4: a High Poly Head head DeepFit can drive on another mod's copy of it that has no mouth bones (CoDB's and the
+// like): Data\SKSE\Plugins\DeepFit\HPH Rig\*.ini - its rig .tri (High Poly Head's DeepFit morphs + the rig morphs, made
+// from High Poly Head's own bone weights), its [Bones] / [Rig], and the High Poly Head profile its settings start from
+struct HphRigKind
+{
+	std::string name;           // "Human female"
+	std::string file;           // the template .ini
+	std::string tri;            // its rig .tri (meshes-relative, as MFEE's lines name it)
+	std::string settingsFrom;   // a profile file in Heads\ whose [Settings] a new copy starts with
+	std::string firstBone;      // a bone a copy WITH the bones has in its .nif (such a copy needs no rig)
+	std::string jawDrop;        // its High Poly Head profile's JawDrop (how far the lower lip drops), if any
+	std::string type = "High Poly Head";   // the head type it is a copy of (the menu's folder under Custom heads)
+	int         sex = 0;
 };
 
 namespace Heads
@@ -68,6 +93,21 @@ namespace Heads
 	bool                       AddCustom(const HeadCandidate& c, std::string& file);   // writes Heads\Custom - <name>.ini
 	bool                       DeleteCustom(const std::string& file);                  // only a "Custom = 1" file
 	void                       NoteSeen(const std::string& headMesh);                   // a face mesh DeepFit looked at
+	// 1.2.4: High Poly Head copies without the mouth bones
+	const std::vector<HphRigKind>& HphKinds();
+	void                       ScanHphCopies(bool add = false);   // (game thread) every face head part's .tri compared with the supported heads' (add: new copies added too)
+	int                        HphScanGeneration();   // goes up when a scan is done
+	bool                       AddHphCopy(const HeadCandidate& c, std::string& file, bool automatic = false);   // a custom profile with the rig + its MFEE line
+	// 1.2.4: at the game's start (when it has settled) DeepFit looks for copies by itself, a few head parts a frame, and
+	// adds the new ones - "HPH copies.ini" keeps what it has looked at, what was deleted (not added again) and the switch
+	bool                       HphAuto();
+	void                       SetHphAuto(bool on);
+	bool                       HphAutoStep();   // (game thread) true once this game's look is done
+	// 1.2.4: a supported head copy's settings taken again from the head it copies (as they are now) - the menu's button.
+	// What it copies from ("Argonian (High Poly Head)", or the main set); empty = not a copy
+	std::string                CopySourceName(std::size_t profile);
+	bool                       CopySourceSettings(std::size_t profile);
+	const char*                HphDir();
 	void                      Load();                      // reads every profile (the main set must be loaded first)
 	std::vector<HeadProfile>& All();
 	int                       Generation();                // goes up on every Load (receivers then look again)

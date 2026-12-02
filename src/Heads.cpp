@@ -1,4 +1,5 @@
 #include "Heads.h"
+#include "DeepFit.h"
 #include <filesystem>
 #include <mutex>
 #include <map>
@@ -10,6 +11,11 @@ namespace
 	int                      g_gen = 0;
 	std::mutex               g_seenLock;   // 1.2.1
 	std::set<std::string>    g_seen;       // 1.2.1: face meshes DeepFit has looked at (lower case, '\\' separators)
+	// 1.2.4: High Poly Head copies - the kinds DeepFit has a rig for, and what a scan found (face mesh -> kind, -1 none)
+	std::vector<HphRigKind>    g_hphKinds;
+	std::mutex                 g_hphLock;
+	std::map<std::string, int> g_hphFound;
+	int                        g_hphGen = 0;
 
 	std::string trim(const std::string& s)
 	{
@@ -103,6 +109,19 @@ namespace
 				} else if (lk == "custom") {   // 1.2.1
 					const std::string s = lower(v);
 					h.custom = s == "1" || s == "true" || s == "yes";
+				} else if (lk == "headtri") {   // 1.2.4
+					h.headTri = v;
+				} else if (lk == "rigtri") {
+					h.rigTri = v;
+				} else if (lk == "settingsfrom") {   // 1.2.4
+					h.settingsFrom = v;
+				} else if (lk == "type") {
+					h.type = v;
+				} else if (lk == "source") {
+					h.source = v;
+				} else if (lk == "auto") {
+					const std::string sv = lower(v);
+					h.autoAdded = sv == "1" || sv == "true" || sv == "yes";
 				} else if (lk == "hidden") {   // 0.5.7
 					const std::string s = lower(v);
 					h.hidden = s == "1" || s == "true" || s == "yes";
@@ -151,6 +170,8 @@ namespace
 
 namespace Heads
 {
+	namespace { void loadHphKinds(); }   // 1.2.4 (below)
+
 	const char* Dir() { return "Data/SKSE/Plugins/DeepFit/Heads"; }
 
 	std::vector<HeadProfile>& All() { return g_heads; }
@@ -191,6 +212,8 @@ namespace Heads
 		}
 		g_heads = std::move(heads);
 		++g_gen;
+		if (g_hphKinds.empty())   // 1.2.4 (read once - the menu reads them every frame, so never swapped under it)
+			loadHphKinds();
 	}
 
 	int Find(const std::string& raceEditorID, const std::string& headMesh, bool female)
@@ -203,8 +226,13 @@ namespace Heads
 			for (auto& c : path)
 				if (c == '/')
 					c = '\\';
+			// 1.2.4: a profile a mod ships for the head wins over one added in the menu or by DeepFit (a supported head copy's
+			// rig) - the custom ones only when no other names the head's folder
+			for (int pass = 0; pass < 2; ++pass)
 			for (int i = 0; i < static_cast<int>(g_heads.size()); ++i) {
 				const auto& h = g_heads[i];
+				if (h.custom != (pass == 1))
+					continue;
 				if (h.sex != -1 && h.sex != (female ? 1 : 0))
 					continue;
 				for (auto m : h.meshes) {
@@ -260,9 +288,12 @@ namespace Heads
 		}
 		// does a profile already cover this head? (a custom one by its mesh; an official one by a mesh with a folder in it,
 		// or by its bare file name when every race of the head is one of the profile's)
-		bool covered(const std::string& path, const std::vector<std::string>& races, int sex)
+		// 1.2.4: 2 = a custom profile or one naming its folder covers it; 1 = only an official one by its bare file name
+		// (High Poly Head's "femalehead.nif" - another mod's copy of it in another folder counts); 0 = none
+		int coverLevel(const std::string& path, const std::vector<std::string>& races, int sex)
 		{
 			const std::string name = fileName(path);
+			int               level = 0;
 			for (const auto& h : g_heads) {
 				if (h.sex != -1 && sex != -1 && h.sex != sex)
 					continue;
@@ -275,13 +306,383 @@ namespace Heads
 					if (!hit)
 						continue;
 					if (h.custom || folder)
-						return true;
+						return 2;
 					const bool any = std::find(h.races.begin(), h.races.end(), "*") != h.races.end();
 					if (any || std::all_of(races.begin(), races.end(), [&](const std::string& r) { return std::find(h.races.begin(), h.races.end(), r) != h.races.end(); }))
-						return true;
+						level = 1;
 				}
 			}
-			return false;
+			return level;
+		}
+		// 1.2.4: the mod a head part comes from - the plugin that first has it, without its extension
+		std::string sourceOf(RE::BGSHeadPart* hp)
+		{
+			auto* f = hp ? hp->GetFile(0) : nullptr;
+			std::string n = f ? std::string(f->GetFilename()) : std::string();
+			if (auto dot = n.find_last_of('.'); dot != std::string::npos)
+				n = n.substr(0, dot);
+			return n.empty() ? std::string("Unknown mod") : n;
+		}
+		// 1.2.4: a custom head's kind, for its menu folder (a High Poly Head copy says so itself)
+		std::string typeGuess(const std::string& mesh)
+		{
+			const std::string m = lower(mesh);
+			if (m.find("ube") != std::string::npos)
+				return "UBE";
+			if (m.find("hph") != std::string::npos || m.find("high poly") != std::string::npos)
+				return "High Poly Head";
+			if (m.find("3ba") != std::string::npos || m.find("cbbe") != std::string::npos)
+				return "CBBE / 3BA";
+			if (m.find("himbo") != std::string::npos)
+				return "HIMBO";
+			return "Other";
+		}
+		// 1.2.4: a face head part's expression .tri (what MFEE's lines name - not its race or chargen one)
+		std::string exprTri(RE::BGSHeadPart* hp)
+		{
+			const char* t = hp->morphs[RE::BGSHeadPart::MorphIndex::kDefaultMorph].GetModel();
+			if (t && *t)
+				return t;
+			for (auto mi : { RE::BGSHeadPart::MorphIndex::kRaceMorph, RE::BGSHeadPart::MorphIndex::kChargenMorph })
+				if (const char* o = hp->morphs[mi].GetModel(); o && *o)
+					return o;
+			return {};
+		}
+		// a .ini's sections as written (for copying a template's [Bones] / [Rig], a profile's [Settings])
+		std::string sectionText(const std::string& file, const std::string& section)
+		{
+			std::ifstream f(file);
+			std::string   line, out;
+			bool          in = false;
+			while (std::getline(f, line)) {
+				if (!line.empty() && line.back() == '\r')
+					line.pop_back();
+				const std::string t = trim(line);
+				if (!t.empty() && t.front() == '[' && t.back() == ']') {
+					in = lower(trim(t.substr(1, t.size() - 2))) == lower(section);
+					continue;
+				}
+				if (in)
+					out += line + "\n";
+			}
+			return out;
+		}
+		constexpr const char* kHphIni = "Data\\SKSE\\Plugins\\MuFacialExpressionExtended\\DeepFit_HPHCopies.ini";
+		// its MFEE line put in (or taken out) - the rig .tri handed to the copy's own .tri (MFEE reads it at the game's start)
+		bool hphIniLine(const std::string& baseTri, const std::string& rigTri, bool want)
+		{
+			std::vector<std::string> lines;
+			{
+				std::ifstream in(kHphIni);
+				std::string   line;
+				while (std::getline(in, line)) {
+					if (!line.empty() && line.back() == '\r')
+						line.pop_back();
+					lines.push_back(line);
+				}
+			}
+			const std::string key = normPath(baseTri);
+			bool              has = false, changed = false;
+			for (auto it = lines.begin(); it != lines.end();) {
+				const auto eq = it->find('='), comma = it->find(',');
+				const bool ours = eq != std::string::npos && comma != std::string::npos && comma > eq && normPath(it->substr(eq + 1, comma - eq - 1)) == key;
+				if (ours && !want) {
+					it = lines.erase(it);
+					changed = true;
+					continue;
+				}
+				has |= ours;
+				++it;
+			}
+			if (want && !has) {
+				if (lines.empty())
+					lines.push_back("; DeepFit 1.2.4: High Poly Head copies without the mouth bones - their DeepFit rig .tri (written by DeepFit's menu)");
+				lines.push_back("ExtensionFile = " + baseTri + ", " + rigTri);
+				changed = true;
+			}
+			if (!changed)
+				return true;
+			std::error_code ec;
+			std::filesystem::create_directories(std::filesystem::path(kHphIni).parent_path(), ec);
+			std::ofstream out(kHphIni, std::ios::binary | std::ios::trunc);
+			if (!out)
+				return false;
+			for (auto& l : lines)
+				out << l << "\r\n";
+			return true;
+		}
+		void loadHphKinds()
+		{
+			std::vector<HphRigKind> kinds;
+			std::error_code         ec;
+			if (std::filesystem::is_directory(Heads::HphDir(), ec))
+				for (auto& e : std::filesystem::directory_iterator(Heads::HphDir(), ec)) {
+					if (!e.is_regular_file() || lower(e.path().extension().string()) != ".ini")
+						continue;
+					HphRigKind k;
+					k.file = e.path().string();
+					k.name = e.path().stem().string();
+					std::ifstream f(e.path());
+					std::string   line, section;
+					while (std::getline(f, line)) {
+						if (auto hash = line.find_first_of(";#"); hash != std::string::npos)
+							line = line.substr(0, hash);
+						line = trim(line);
+						if (line.empty())
+							continue;
+						if (line.front() == '[' && line.back() == ']') {
+							section = lower(trim(line.substr(1, line.size() - 2)));
+							continue;
+						}
+						const auto eq = line.find('=');
+						if (eq == std::string::npos)
+							continue;
+						const std::string key = trim(line.substr(0, eq)), lk = lower(key), v = trim(line.substr(eq + 1));
+						if (section == "template") {
+							if (lk == "name")
+								k.name = v;
+							else if (lk == "tri")
+								k.tri = v;
+							else if (lk == "settings")
+								k.settingsFrom = v;
+							else if (lk == "jawdrop")
+								k.jawDrop = v;
+							else if (lk == "type")
+								k.type = v;
+							else if (lk == "sex")
+								k.sex = lower(v) == "female" ? 1 : 0;
+						} else if (section == "rig" && lk != "units" && k.firstBone.empty())
+							k.firstBone = key;
+					}
+					if (!k.tri.empty() && !k.firstBone.empty())
+						kinds.push_back(std::move(k));
+				}
+			std::sort(kinds.begin(), kinds.end(), [](const HphRigKind& a, const HphRigKind& b) { return a.name < b.name; });
+			std::lock_guard lk(g_hphLock);
+			g_hphKinds = std::move(kinds);
+		}
+
+		// 1.2.4: "HPH copies.ini" - the automatic look's switch, the face meshes it has looked at (and what each was), and the
+		// ones a player deleted (never added by itself again)
+		constexpr const char*      kHphState = "Data/SKSE/Plugins/DeepFit/HPH copies.ini";
+		bool                       g_hphStateRead = false;
+		bool                       g_hphAutoOn = true;
+		std::map<std::string, std::string> g_hphChecked;   // face mesh -> kind name, or "none"
+		std::set<std::string>      g_hphIgnored;
+		void hphStateLoad()
+		{
+			if (g_hphStateRead)
+				return;
+			g_hphStateRead = true;
+			std::ifstream f(kHphState);
+			std::string   line, section;
+			while (std::getline(f, line)) {
+				if (auto hash = line.find(';'); hash != std::string::npos)
+					line = line.substr(0, hash);
+				line = trim(line);
+				if (line.empty())
+					continue;
+				if (line.front() == '[' && line.back() == ']') {
+					section = lower(trim(line.substr(1, line.size() - 2)));
+					continue;
+				}
+				const auto eq = line.find('=');
+				if (eq == std::string::npos)
+					continue;
+				const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+				if (section == "settings" && lower(k) == "auto")
+					g_hphAutoOn = !(v == "0" || lower(v) == "false" || lower(v) == "no");
+				else if (section == "checked")
+					g_hphChecked[normPath(k)] = v;
+				else if (section == "ignore")
+					g_hphIgnored.insert(normPath(k));
+			}
+		}
+		void hphStateSave()
+		{
+			std::error_code ec;
+			std::filesystem::create_directories(std::filesystem::path(kHphState).parent_path(), ec);
+			std::ofstream f(kHphState, std::ios::binary | std::ios::trunc);
+			if (!f)
+				return;
+			f << "; DeepFit 1.2.4 - High Poly Head copies (another mod's copies of High Poly Head's heads without the mouth bones)\r\n"
+			  << "; Auto = 1: DeepFit looks for them at the game's start and adds the new ones. [Checked]: face meshes it has looked\r\n"
+			  << "; at (delete a line to have it looked at again). [Ignore]: copies a player deleted - not added again by itself.\r\n\r\n"
+			  << "[Settings]\r\nAuto = " << (g_hphAutoOn ? 1 : 0) << "\r\n\r\n[Checked]\r\n";
+			for (auto& [m, k] : g_hphChecked)
+				f << m << " = " << k << "\r\n";
+			f << "\r\n[Ignore]\r\n";
+			for (auto& m : g_hphIgnored)
+				f << m << " = 1\r\n";
+		}
+		void hphIgnore(const std::string& mesh, bool on)
+		{
+			hphStateLoad();
+			const std::string m = normPath(mesh);
+			if (on ? g_hphIgnored.insert(m).second : g_hphIgnored.erase(m) > 0)
+				hphStateSave();
+		}
+
+		// a look for copies, in steps: every face head part (one per face mesh) not in High Poly Head's own folder and not
+		// taken by a custom profile or one naming its folder
+		struct HphTodo
+		{
+			HeadCandidate c;
+			int           cov = 0;
+		};
+		std::vector<HphTodo>       g_hphTodo;
+		std::size_t                g_hphAt = 0;
+		bool                       g_hphUseCache = false;
+		std::map<std::string, int> g_hphNow;
+		int                        g_hphLooked = 0;
+		void hphBegin(bool useCache)
+		{
+			hphStateLoad();
+			g_hphTodo.clear();
+			g_hphAt = 0;
+			g_hphNow.clear();
+			g_hphLooked = 0;
+			g_hphUseCache = useCache;
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			if (!dh)
+				return;
+			std::map<std::string, std::size_t> at;
+			for (auto* hp : dh->GetFormArray<RE::BGSHeadPart>()) {
+				if (!hp || hp->type.get() != RE::BGSHeadPart::HeadPartType::kFace)
+					continue;
+				const char* model = hp->GetModel();
+				if (!model || !*model)
+					continue;
+				const std::string path = normPath(model);
+				if (path.rfind("kl\\high poly head\\", 0) == 0)
+					continue;
+				std::vector<std::string> races;
+				if (hp->validRaces)
+					for (auto* f : hp->validRaces->forms)
+						if (auto* r = f ? f->As<RE::TESRace>() : nullptr; r && r->GetFormEditorID() && *r->GetFormEditorID())
+							races.push_back(lower(r->GetFormEditorID()));
+				const bool male = hp->flags.any(RE::BGSHeadPart::Flag::kMale), female = hp->flags.any(RE::BGSHeadPart::Flag::kFemale);
+				const int  sex = female && !male ? 1 : (female && male ? -1 : 0);
+				if (auto it = at.find(path); it != at.end()) {   // another head part on the same mesh: its races too
+					auto& c = g_hphTodo[it->second].c;
+					for (auto& r : races)
+						if (std::find(c.races.begin(), c.races.end(), r) == c.races.end())
+							c.races.push_back(r);
+					continue;
+				}
+				const int cov = coverLevel(path, races, sex);
+				if (cov == 2)
+					continue;
+				HphTodo t;
+				t.cov = cov;
+				t.c.mesh = path;
+				t.c.sex = sex;
+				t.c.races = races;
+				t.c.name = hp->formEditorID.c_str() && *hp->formEditorID.c_str() ? hp->formEditorID.c_str() : fileName(path);
+				t.c.tri = exprTri(hp);
+				t.c.source = sourceOf(hp);
+				at[path] = g_hphTodo.size();
+				g_hphTodo.push_back(std::move(t));
+			}
+		}
+		bool hphStep(int budget)
+		{
+			const auto& kinds = Heads::HphKinds();
+			for (; g_hphAt < g_hphTodo.size() && budget > 0; ++g_hphAt) {
+				auto& t = g_hphTodo[g_hphAt];
+				int   kind = -1;
+				if (auto it = g_hphChecked.find(t.c.mesh); g_hphUseCache && it != g_hphChecked.end()) {
+					for (int i = 0; i < static_cast<int>(kinds.size()); ++i)
+						if (kinds[i].name == it->second)
+							kind = i;
+				} else if (!t.c.tri.empty()) {
+					--budget;
+					++g_hphLooked;
+					// its own sex's kinds first (the Argonian men's and women's heads have the same vertex count)
+					for (int pass = 0; pass < 2 && kind < 0; ++pass) {
+						std::vector<std::string> refs;
+						std::vector<int>         idx;
+						for (int i = 0; i < static_cast<int>(kinds.size()); ++i)
+							if ((pass == 0) == (t.c.sex == -1 || kinds[i].sex == t.c.sex)) {
+								refs.push_back(kinds[i].tri);
+								idx.push_back(i);
+							}
+						if (const int m = refs.empty() ? -1 : DeepFit::TriMatch(t.c.tri, refs); m >= 0)
+							kind = idx[m];
+					}
+					if (kind >= 0 && DeepFit::GameFileHas(t.c.mesh, kinds[kind].firstBone))
+						kind = -1;   // it kept High Poly Head's bones: it works as it is
+					g_hphChecked[t.c.mesh] = kind >= 0 ? kinds[kind].name : std::string("none");
+				}
+				t.c.hphKind = kind;
+				t.c.hphCopy = t.cov == 1;
+				g_hphNow[t.c.mesh] = kind;
+			}
+			return g_hphAt >= g_hphTodo.size();
+		}
+		void hphFinish(bool autoAdd)
+		{
+			int copies = 0, added = 0;
+			for (auto& t : g_hphTodo) {
+				if (t.c.hphKind < 0)
+					continue;
+				++copies;
+				if (!autoAdd || g_hphIgnored.contains(t.c.mesh))
+					continue;
+				std::string file;
+				if (Heads::AddHphCopy(t.c, file, true))
+					++added;
+			}
+			logs::info("DeepFit: High Poly Head copies - {} head meshes, {} looked at now, {} copies without the bones{}", g_hphTodo.size(), g_hphLooked, copies,
+				autoAdd ? ", " + std::to_string(added) + " added by itself" : std::string());
+			{
+				std::lock_guard lk(g_hphLock);
+				g_hphFound = std::move(g_hphNow);
+			}
+			g_hphNow.clear();
+			g_hphTodo.clear();
+			hphStateSave();
+			if (added > 0)
+				Heads::Load();   // (receivers look again: Generation goes up)
+			++g_hphGen;
+		}
+		// 1.2.4: a supported head copy given DeepFit's rig whose head now has the mouth bones itself (its mod or a patch added
+		// them later): the real bones win - its profile is set aside (renamed .ini.replaced, its settings kept there), its MFEE
+		// line taken out, and the head goes back to the profile that takes it with its bones
+		void hphRetire()
+		{
+			int retired = 0;
+			for (const auto& h : g_heads) {
+				if (!h.custom || h.rigTri.empty() || h.rig.empty())
+					continue;
+				bool hasBones = false;
+				for (const auto& m : h.meshes)
+					hasBones |= m.find('\\') != std::string::npos && DeepFit::GameFileHas(m, h.rig.front().name);
+				if (!hasBones)
+					continue;
+				std::error_code ec;
+				const std::string to = h.file + ".replaced";
+				std::filesystem::remove(to, ec);
+				std::filesystem::rename(h.file, to, ec);
+				if (ec) {
+					logs::info("DeepFit: \"{}\" - its head has the mouth bones now, but its profile could not be set aside ({})", h.name, ec.message());
+					continue;
+				}
+				if (!h.headTri.empty() &&
+					std::none_of(g_heads.begin(), g_heads.end(), [&](const HeadProfile& o) { return o.file != h.file && normPath(o.headTri) == normPath(h.headTri); }))
+					hphIniLine(h.headTri, h.rigTri, false);
+				for (const auto& m : h.meshes) {
+					g_hphChecked.erase(normPath(m));   // (looked at again - it is no copy without bones any more)
+					hphIgnore(m, true);
+				}
+				++retired;
+				logs::info("DeepFit: \"{}\" - its head has its own mouth bones now (its mod or a patch added them): DeepFit's rig for it is set aside ({}), the bones are used",
+					h.name, std::filesystem::path(to).filename().string());
+			}
+			if (retired > 0) {
+				hphStateSave();
+				Heads::Load();
+			}
 		}
 		std::string safeName(const std::string& s)
 		{
@@ -334,13 +735,28 @@ namespace Heads
 						if (std::find(races.begin(), races.end(), ed) == races.end())
 							races.push_back(ed);
 					}
-			if (races.empty() || covered(path, races, sex))
+			if (races.empty())
+				continue;
+			// 1.2.4: a High Poly Head copy without the bones (found by a scan) is listed even when High Poly Head's profile
+			// takes it by its file name - that profile finds no bones on it, so its face never moved
+			const int cov = coverLevel(path, races, sex);
+			int       kind = -1;
+			{
+				std::lock_guard lk(g_hphLock);
+				if (auto it = g_hphFound.find(path); it != g_hphFound.end())
+					kind = it->second;
+			}
+			if (cov == 2 || (cov == 1 && kind < 0))
 				continue;
 			auto& c = byKey[path + "|" + std::to_string(sex)];
 			if (c.mesh.empty()) {
 				c.mesh = path;
 				c.sex = sex;
 				c.name = hp->formEditorID.c_str() && *hp->formEditorID.c_str() ? hp->formEditorID.c_str() : fileName(path);
+				c.tri = exprTri(hp);
+				c.hphKind = kind;
+				c.hphCopy = cov == 1;
+				c.source = sourceOf(hp);
 			}
 			for (auto& r : races)
 				if (std::find(c.races.begin(), c.races.end(), r) == c.races.end())
@@ -385,6 +801,8 @@ namespace Heads
 		  << "Custom = 1\n"
 		  << "Races = " << races << "\n"
 		  << "HeadMeshes = " << c.mesh << "\n"
+		  << "Type = " << typeGuess(c.mesh) << "\n"
+		  << "Source = " << c.source << "\n"
 		  << "Sex = " << (c.sex == 1 ? "female" : c.sex == -1 ? "both" : "male") << "\n\n"
 		  << "[Bones]\n\n"
 		  << "[Settings]\n";
@@ -400,7 +818,173 @@ namespace Heads
 			return false;
 		std::error_code ec;
 		const bool      ok = std::filesystem::remove(file, ec);
+		// 1.2.4: a High Poly Head copy's MFEE line goes too - unless another profile still hands its .tri the rig
+		if (ok && !h.headTri.empty() &&
+			std::none_of(g_heads.begin(), g_heads.end(), [&](const HeadProfile& o) { return o.file != file && normPath(o.headTri) == normPath(h.headTri); }))
+			hphIniLine(h.headTri, h.rigTri, false);
+		if (ok && h.autoAdded)   // 1.2.4: not added again at the next game start
+			for (auto& m : h.meshes)
+				hphIgnore(m, true);
 		logs::info("DeepFit: custom head \"{}\" {}", h.name, ok ? "deleted" : "could not be deleted");
 		return ok;
+	}
+
+	// 1.2.4 ---------------------------------------------------------------------------------------------------------------
+	const char* HphDir() { return "Data/SKSE/Plugins/DeepFit/HPH Rig"; }
+
+	const std::vector<HphRigKind>& HphKinds()
+	{
+		if (g_hphKinds.empty())
+			loadHphKinds();
+		return g_hphKinds;
+	}
+
+	int HphScanGeneration() { return g_hphGen; }
+
+	bool HphAuto()
+	{
+		hphStateLoad();
+		return g_hphAutoOn;
+	}
+	void SetHphAuto(bool on)
+	{
+		hphStateLoad();
+		g_hphAutoOn = on;
+		hphStateSave();
+	}
+
+	// the menu's look: every head again (not the remembered results), all at once; "Check now" adds the new copies too
+	// (not the ones a player deleted)
+	void ScanHphCopies(bool add)
+	{
+		hphBegin(false);
+		while (!hphStep(1 << 30)) {}
+		hphFinish(add);
+	}
+
+	// (game thread, each frame once the game has settled) the look at the game's start: only head parts not looked at
+	// before, three a frame; then the new copies are added
+	bool HphAutoStep()
+	{
+		static int phase = 0;   // 0 not begun, 1 looking, 2 done (this game)
+		if (phase == 2)
+			return true;
+		if (phase == 0) {
+			hphRetire();   // 1.2.4: copies whose mod now ships the mouth bones go back to them
+			if (!HphAuto() || HphKinds().empty()) {
+				phase = 2;
+				return true;
+			}
+			hphBegin(true);
+			phase = 1;
+		}
+		if (!hphStep(3))
+			return false;
+		hphFinish(true);
+		phase = 2;
+		return true;
+	}
+
+	bool AddHphCopy(const HeadCandidate& c, std::string& file, bool automatic)
+	{
+		const auto& kinds = HphKinds();
+		if (c.hphKind < 0 || c.hphKind >= static_cast<int>(kinds.size()) || c.tri.empty())
+			return false;
+		const HphRigKind& k = kinds[c.hphKind];
+		std::error_code   ec;
+		std::filesystem::create_directories(Dir(), ec);
+		const std::string base = "Custom - " + safeName(c.source) + " - " + safeName(c.name);
+		std::filesystem::path p = std::filesystem::path(Dir()) / (base + ".ini");
+		for (int n = 2; std::filesystem::exists(p, ec) && n < 100; ++n)
+			p = std::filesystem::path(Dir()) / (base + " " + std::to_string(n) + ".ini");
+		// its settings: the player's own for that head as they are now (its profile's file - what the menu saves into), so
+		// a head tuned for their setup carries over; failing that, that profile as shipped (Heads\Defaults); failing that,
+		// none here - it then starts from the main set like any new head
+		std::string settings, from;
+		if (!k.settingsFrom.empty())
+			for (const auto& f : { std::filesystem::path(Dir()) / k.settingsFrom, std::filesystem::path(Dir()) / "Defaults" / k.settingsFrom }) {
+				settings = std::filesystem::exists(f, ec) ? sectionText(f.string(), "Settings") : std::string();
+				if (settings.find('=') != std::string::npos) {
+					from = f.parent_path().filename().string() == "Defaults" ? "shipped defaults" : "your settings";
+					break;
+				}
+				settings.clear();
+			}
+		std::string races;
+		for (auto& r : c.races)
+			races += (races.empty() ? "" : ", ") + r;
+		{
+			std::ofstream f(p);
+			if (!f)
+				return false;
+			f << "; DeepFit head profile - a copy of a supported head (" << k.type << ") without the mouth bones, added " << (automatic ? "by DeepFit at the game's start" : "from the DeepFit menu") << ".\n"
+			  << "; DeepFit makes the bones itself and moves the face through the rig morphs in " << k.tri << "\n"
+			  << "; (handed to its .tri by DeepFit_HPHCopies.ini, and to MFEE at once the first time the face is fitted).\n"
+			  << "; Its settings start as " << k.type << " " << k.name << "'s (" << (from.empty() ? std::string("the main settings") : from) << "). Delete it from the menu to drop it (it is not added again).\n\n"
+			  << "[Head]\n"
+			  << "Name = " << k.name << " (" << c.name << ")\n"
+			  << "Group = " << kGroupCustom << "\n"
+			  << "Custom = 1\n"
+			  << "Type = " << k.type << "\n"
+			  << "Source = " << c.source << "\n"
+			  << (automatic ? "Auto = 1\n" : "")
+			  << "Races = " << races << "\n"
+			  << "HeadMeshes = " << c.mesh << "\n"
+			  << "Sex = any\n"
+			  << (k.jawDrop.empty() ? std::string() : "JawDrop = " + k.jawDrop + "\n")
+			  << "HeadTri = " << c.tri << "\n"
+			  << "RigTri = " << k.tri << "\n"
+			  << (k.settingsFrom.empty() ? std::string() : "SettingsFrom = " + k.settingsFrom + "\n") << "\n"
+			  << "[Bones]\n" << sectionText(k.file, "Bones") << "\n"
+			  << "[Rig]\n" << sectionText(k.file, "Rig") << "\n"
+			  << "[Settings]\n" << settings;
+		}
+		if (!hphIniLine(c.tri, k.tri, true)) {
+			std::filesystem::remove(p, ec);
+			return false;
+		}
+		if (!automatic)
+			hphIgnore(c.mesh, false);
+		file = p.string();
+		logs::info("DeepFit: supported head copy \"{}\" ({}) added{} as {} {} (settings: {}) - {}; its rig .tri handed to {}", c.name, c.source, automatic ? " by itself" : "",
+			k.type, k.name, from.empty() ? "the main set" : from, p.filename().string(), c.tri);
+		return true;
+	}
+
+	namespace
+	{
+		const HeadProfile* copySource(std::size_t i)
+		{
+			if (i >= g_heads.size() || g_heads[i].rigTri.empty() || !g_heads[i].custom || g_heads[i].settingsFrom.empty())
+				return nullptr;
+			const std::string want = lower(g_heads[i].settingsFrom);
+			for (const auto& h : g_heads)
+				if (lower(std::filesystem::path(h.file).filename().string()) == want)
+					return &h;
+			return nullptr;
+		}
+	}
+
+	std::string CopySourceName(std::size_t i)
+	{
+		if (i >= g_heads.size() || g_heads[i].rigTri.empty() || !g_heads[i].custom)
+			return {};
+		if (const auto* src = copySource(i))
+			return src->name;
+		return g_heads[i].settingsFrom.empty() ? std::string("Men's heads (human)") : std::string();   // (its head's profile is gone: nothing to take)
+	}
+
+	bool CopySourceSettings(std::size_t i)
+	{
+		if (CopySourceName(i).empty())
+			return false;
+		auto&        h = g_heads[i];
+		const auto*  src = copySource(i);
+		const auto   kv = src ? src->cfg.keyValues(true) : Config::get().keyValues(true);
+		for (auto& [k, v] : kv)
+			h.cfg.applyKey(k, v);
+		h.cfg.save();
+		logs::info("DeepFit: \"{}\" takes the settings of \"{}\" again", h.name, src ? src->name : std::string("the main set"));
+		return true;
 	}
 }

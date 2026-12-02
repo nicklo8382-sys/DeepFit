@@ -1,0 +1,62 @@
+Deepfit includes third-party code:
+
+1. OStim Standalone plugin interface headers (src/OStim/PluginInterface)
+   Copyright VersuchDrei and the OStim Standalone contributors
+   License: GNU GPL-3.0
+   https://github.com/VersuchDrei/OStimNG
+
+2. SKSE Menu Framework header (src/SKSEMenuFramework.h)
+   Copyright (c) 2024 Thiago Kaique and contributors
+   License: MIT
+   https://github.com/QTR-Modding/SKSE-Menu-Framework-3-Example
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+3. CommonLibSSE-NG / CommonLibVR (statically linked)
+   Copyright the CommonLibSSE, CommonLibSSE-NG and CommonLibVR contributors
+   License: GPL-3.0-or-later WITH Modding Exception AND GPL-3.0 Linking Exception
+   (with Corresponding Source); see EXCEPTIONS.md in the repository
+   https://github.com/alandtse/CommonLibVR (ng branch)
+
+4. spdlog (statically linked - DeepFit's log file; brought in with CommonLibSSE-NG)
+   Copyright (c) 2016 Gabi Melman and the spdlog contributors
+   License: MIT (the MIT permission notice in section 2 applies, with this copyright line)
+   https://github.com/gabime/spdlog
+
+5. {fmt} (statically linked - text formatting; brought in with CommonLibSSE-NG / spdlog)
+   Copyright (c) 2012 - present, Victor Zverovich and the {fmt} contributors
+   License: MIT (the MIT permission notice in section 2 applies, with this copyright line)
+   https://github.com/fmtlib/fmt
+
+
+Used at run time, not included:
+
+- Address Library for SKSE Plugins (meh321) - the game addresses CommonLibSSE-NG looks up.
+  https://www.nexusmods.com/skyrimspecialedition/mods/32444
+- SKSE64 (the SKSE team), SKSE Menu Framework, Mu Facial Expression Extended (MFEE), and,
+  when installed, OStim Standalone, SexLab, TNG, Anatomica, OStrands and SkyrimNet - DeepFit
+  talks to them; none of their code is in DeepFit.
+
+
+Data made from other mods (not code):
+
+- DeepFit's High Poly Head morph and rig files (DF_HPH_*.tri, DF_HPHRig_*.tri) and its head
+  profiles' bone positions are made from High Poly Head's head meshes (vertex order, bone
+  positions and bone weights). High Poly Head by KouLeifoh:
+  https://vectorplexis.com/files/file/283-high-poly-head/

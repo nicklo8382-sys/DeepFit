@@ -5,6 +5,7 @@
 #include "DeepFit.h"
 #include <filesystem>
 #include <cstring>
+#include <map>
 
 // 0.3.0: DeepFit's page in the SKSE Menu Framework. Every change takes effect at once (the next frame) and is written
 // back to DeepFit.ini, so it is there after a restart too.
@@ -493,11 +494,32 @@ namespace DeepFit::Menu
 			if (!ImGuiMCP::CollapsingHeader(T("Add a custom head")))
 				return;
 			ImGuiMCP::PushID("customheads");
-			if (listGen != Heads::Generation() || ImGuiMCP::SmallButton(T("Look again"))) {
+			static int  hphGen = -1;   // 1.2.4
+			static bool hphAsked = false;
+			if (!hphAsked) {   // the first time it is opened: look for supported head copies too (DeepFit's own look at the game's start does when it is on)
+				hphAsked = true;
+				if (!Heads::HphAuto())
+					DeepFit::RequestHphScan();
+			}
+			{
+				bool on = Heads::HphAuto();
+				if (ImGuiMCP::Checkbox(T("Add supported head copies by itself"), &on))
+					Heads::SetHphAuto(on);
+				Help("At each game start (once it has settled) DeepFit looks for heads other mods ship that are copies of a head DeepFit supports (High Poly Head's, so far) without the mouth bones - Children of Dawn's Beauty and the like - and adds each new one under Custom heads > its head type > its mod. Each starts with your settings for the head it copies, as they are now. A copy you delete is not added again.");
+				ImGuiMCP::SameLine();
+				if (DeepFit::HphScanning())
+					ImGuiMCP::TextDisabled("%s", T("Checking..."));
+				else if (ImGuiMCP::SmallButton(T("Check now")))
+					DeepFit::RequestHphScan(true);
+				Help("Looks through every head again now (not only the ones not looked at before) and adds the supported head copies it finds - except ones you deleted.");
+			}
+			if (listGen != Heads::Generation() || hphGen != Heads::HphScanGeneration() || ImGuiMCP::SmallButton(T("Look again"))) {
 				list = Heads::Unsupported();
 				listGen = Heads::Generation();
+				hphGen = Heads::HphScanGeneration();
 			}
 			ImGuiMCP::TextWrapped("%s", T("Heads in your load order that DeepFit has no head profile for (a custom race's head - UBE and the like). Add one to give it its own settings for every race it is made for; it then has its own drop-down above, under Custom heads, and can be deleted there. DeepFit fits the mouth bones the head has (High Poly Head's, or bones with the same names) - a head without them gets no fitting."));
+			ImGuiMCP::TextWrapped("%s", T("Copies of a supported head (High Poly Head's, so far) that another mod ships in its own folder without the mouth bones - Children of Dawn's Beauty and the like - are marked in green: \"Add as a supported head copy\" lets DeepFit move them with its own bones and morphs, the same way as the head they copy - on pre-made NPC faces too, without changing that mod's files."));
 			ImGuiMCP::InputTextWithHint("##search", T("Search (head, race or mesh)..."), search, sizeof(search));
 			std::string q = search;
 			for (auto& c : q) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -514,7 +536,18 @@ namespace DeepFit::Menu
 					if (++shown > 200)
 						break;
 					ImGuiMCP::PushID(static_cast<int>(i));
-					if (ImGuiMCP::SmallButton(T("Add"))) {
+					const auto& kinds = Heads::HphKinds();
+					const bool  hph = c.hphKind >= 0 && c.hphKind < static_cast<int>(kinds.size());
+					if (hph) {   // 1.2.4: a supported head's copy without the mouth bones - added with DeepFit's rig
+						if (ImGuiMCP::SmallButton(T("Add as a supported head copy"))) {
+							std::string file;
+							if (Heads::AddHphCopy(c, file)) {
+								told = std::string(T("Added: ")) + std::filesystem::path(file).filename().string() + T(" - if its face does not move yet, restart the game once.");
+								DeepFit::RequestHeadReload();
+							} else
+								told = T("Could not write the head file.");
+						}
+					} else if (ImGuiMCP::SmallButton(T("Add"))) {
 						std::string file;
 						if (Heads::AddCustom(c, file)) {
 							told = std::string(T("Added: ")) + std::filesystem::path(file).filename().string();
@@ -524,6 +557,8 @@ namespace DeepFit::Menu
 					}
 					ImGuiMCP::SameLine();
 					ImGuiMCP::Text("%s%s%s", c.name.c_str(), c.sex == 1 ? T(" (women)") : c.sex == -1 ? T(" (men and women)") : "", c.seen ? T("  - seen in game") : "");
+					if (hph)
+						ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 0.5f, 0.85f, 0.5f, 1.0f }, "    %s%s %s", T("Supported head copy without the mouth bones - DeepFit can move it: "), kinds[c.hphKind].type.c_str(), kinds[c.hphKind].name.c_str());
 					ImGuiMCP::TextDisabled("    %s | %s", c.mesh.c_str(), races.c_str());
 					ImGuiMCP::PopID();
 				}
@@ -536,6 +571,7 @@ namespace DeepFit::Menu
 			ImGuiMCP::PopID();
 		}
 
+		void HeadBlockImpl(std::size_t i, bool (*body)(Config&, bool));   // 1.2.4 (below): one head profile's drop-down
 		// each page: the men's settings, then the same for women's heads in a drop-down at the bottom
 		void Page(bool (*body)(Config&, bool))
 		{
@@ -577,11 +613,53 @@ namespace DeepFit::Menu
 				if (!ImGuiMCP::CollapsingHeader(glabel.c_str()))
 					continue;
 				ImGuiMCP::Indent();
-				for (auto i : in) {
+				// 1.2.4: custom heads in folders - their kind (High Poly Head, UBE...), then the mod each comes from
+				std::vector<std::size_t> order = in;
+				std::map<std::string, std::map<std::string, std::vector<std::size_t>>> tree;
+				const bool nested = group == Heads::kGroupCustom;
+				if (nested) {
+					for (auto i : in)
+						tree[heads[i].type.empty() ? std::string("Other") : heads[i].type][heads[i].source.empty() ? std::string("Added by hand") : heads[i].source].push_back(i);
+					order.clear();
+				}
+				auto headBlock = [&](std::size_t i) { HeadBlockImpl(i, body); };
+				if (nested) {
+					int ti = 0;
+					for (auto& [type, bySrc] : tree) {
+						std::size_t n = 0;
+						for (auto& [src, v] : bySrc) n += v.size();
+						const std::string tl = std::string(T(type.c_str())) + " (" + std::to_string(n) + ")###ctype" + std::to_string(ti++);
+						if (!ImGuiMCP::TreeNode(tl.c_str()))
+							continue;
+						int si = 0;
+						for (auto& [src, v] : bySrc) {
+							const std::string sl = src + " (" + std::to_string(v.size()) + ")###csrc" + std::to_string(ti) + "_" + std::to_string(si++);
+							if (!ImGuiMCP::TreeNode(sl.c_str()))
+								continue;
+							for (auto i : v)
+								headBlock(i);
+							ImGuiMCP::TreePop();
+						}
+						ImGuiMCP::TreePop();
+					}
+				}
+				for (auto i : order)
+					headBlock(i);
+				ImGuiMCP::Unindent();
+			}
+			ImGuiMCP::Spacing();
+			CustomHeadFinder();
+		}
+
+		void HeadBlockImpl(std::size_t i, bool (*body)(Config&, bool))
+		{
+			{
+				auto& heads = Heads::All();
+				{
 					auto&       h = heads[i];
 					std::string label = h.name + (h.sex == 1 ? std::string(T(" (women)")) : h.sex == -1 ? std::string(T(" (men and women)")) : std::string()) + "###head" + std::to_string(i);
 					if (!ImGuiMCP::CollapsingHeader(label.c_str()))
-						continue;
+						return;
 					std::string who;
 					for (auto& r : h.races) who += (who.empty() ? "" : ", ") + r;
 					for (auto& m : h.meshes) who += (who.empty() ? "" : ", ") + m;
@@ -595,12 +673,28 @@ namespace DeepFit::Menu
 						h.cfg.resetDefaults();
 					if (h.custom)   // 1.2.1: only a head added from the menu - the heads DeepFit ships stay
 						DeleteCustomButton(h);
+					// 1.2.4: a supported head copy: its settings taken again from the head it copies, as that is set now (asked twice)
+					if (const std::string src = Heads::CopySourceName(i); !src.empty()) {
+						static std::size_t pending = static_cast<std::size_t>(-1);
+						if (pending != i) {
+							if (ImGuiMCP::SmallButton((std::string(T("Use my settings from ")) + src).c_str()))
+								pending = i;
+							Help("Replaces this head's settings with the ones you have now for the head it is a copy of. Handy when it was added before you had tuned that head (a new game, say).");
+						} else {
+							ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.6f, 0.3f, 1.0f }, "%s", T("Replace this head's settings with those? Its own changes are lost."));
+							ImGuiMCP::SameLine();
+							if (ImGuiMCP::SmallButton(T("Yes, replace"))) {
+								Heads::CopySourceSettings(i);
+								pending = static_cast<std::size_t>(-1);
+							}
+							ImGuiMCP::SameLine();
+							if (ImGuiMCP::SmallButton(T("No")))
+								pending = static_cast<std::size_t>(-1);
+						}
+					}
 					ImGuiMCP::PopID();
 				}
-				ImGuiMCP::Unindent();
 			}
-			ImGuiMCP::Spacing();
-			CustomHeadFinder();
 		}
 
 		bool LipsBody(Config& c, bool)
