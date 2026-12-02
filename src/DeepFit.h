@@ -49,16 +49,16 @@ namespace DeepFit
 		bool         own = false;     // keeps its own mouth
 		NpcMawChoice cur;
 		std::string  beardKey;        // 0.6.9p: its face (its plugin and ID) - for its beards' hide list
-		std::vector<std::pair<std::string, bool>> beards;   // 0.6.9p: its beards (editor IDs) and whether each is hidden
+		std::vector<std::pair<std::string, int>> beards;   // 0.6.9p: its beards (editor IDs) and whether each is hidden (1.2.5: 0 no, 1 in scenes, 2 always)
 	};
 	// 0.6.9p: beards hidden one by one (the Beards and Selected NPC pages), kept in DeepFit_HiddenBeards.ini
 	struct BeardList
 	{
 		std::string key;
-		std::vector<std::pair<std::string, bool>> beards;
+		std::vector<std::pair<std::string, int>> beards;   // (1.2.5: 0 shown, 1 hidden in scenes, 2 hidden always)
 	};
 	BeardList PlayerBeardList();
-	void      ToggleBeardHidden(const std::string& a_faceKey, const std::string& a_beard);
+	void      SetBeardHidden(const std::string& a_faceKey, const std::string& a_beard, int a_mode);   // 1.2.5: 0 shown, 1 hidden in scenes, 2 hidden always
 	struct RaceMaw
 	{
 		std::string  key, label;

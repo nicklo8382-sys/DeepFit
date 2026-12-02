@@ -505,7 +505,7 @@ namespace DeepFit::Menu
 				bool on = Heads::HphAuto();
 				if (ImGuiMCP::Checkbox(T("Add supported head copies by itself"), &on))
 					Heads::SetHphAuto(on);
-				Help("At each game start (once it has settled) DeepFit looks for heads other mods ship that are copies of a head DeepFit supports (High Poly Head's, so far) without the mouth bones - Children of Dawn's Beauty and the like - and adds each new one under Custom heads > its head type > its mod. Each starts with your settings for the head it copies, as they are now. A copy you delete is not added again.");
+				Help("At each game start (once it has settled) DeepFit looks for heads other mods ship that are copies of a head DeepFit supports (High Poly Head's, so far) without the mouth bones - Children of Dawn's Beauty and the like - and adds each new one under Supported head copies > its head type > its mod. Each starts with your settings for the head it copies, as they are now. A copy you delete is not added again.");
 				ImGuiMCP::SameLine();
 				if (DeepFit::HphScanning())
 					ImGuiMCP::TextDisabled("%s", T("Checking..."));
@@ -583,8 +583,9 @@ namespace DeepFit::Menu
 		{
 			auto& m = Config::get();
 			// 0.4.6: the main (men's / human) set in a drop-down too, like the women's and each head profile's (open at first)
-			if (ImGuiMCP::CollapsingHeader(T("Men's heads (human)"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
-				ImGuiMCP::TextDisabled("%s", T("Every man's head without a head profile below; saved to DeepFit.ini."));
+			// 1.2.6: only a safety fallback now - High Poly Head's human man has his own profile like every other head
+			if (ImGuiMCP::CollapsingHeader(T("No-profile fallback (men)"))) {
+				ImGuiMCP::TextWrapped("%s", T("A safety fallback only: used for a man's head that has no head profile at all. Every head DeepFit supports has its own drop-down below - change those. Saved to DeepFit.ini."));
 				ImGuiMCP::PushID("men");
 				if (Body(body, m, false, "Men"))
 					m.save();
@@ -622,7 +623,7 @@ namespace DeepFit::Menu
 				// 1.2.4: custom heads in folders - their kind (High Poly Head, UBE...), then the mod each comes from
 				std::vector<std::size_t> order = in;
 				std::map<std::string, std::map<std::string, std::vector<std::size_t>>> tree;
-				const bool nested = group == Heads::kGroupCustom;
+				const bool nested = group == Heads::kGroupCustom || group == Heads::kGroupCopies;
 				if (nested) {
 					for (auto i : in)
 						tree[heads[i].type.empty() ? std::string("Other") : heads[i].type][heads[i].source.empty() ? std::string("Added by hand") : heads[i].source].push_back(i);
@@ -642,6 +643,7 @@ namespace DeepFit::Menu
 							const std::string sl = src + " (" + std::to_string(v.size()) + ")###csrc" + std::to_string(ti) + "_" + std::to_string(si++);
 							if (!ImGuiMCP::TreeNode(sl.c_str()))
 								continue;
+							std::sort(v.begin(), v.end(), [&](std::size_t a, std::size_t b) { return heads[a].name < heads[b].name; });   // 1.2.5
 							for (auto i : v)
 								headBlock(i);
 							ImGuiMCP::TreePop();
@@ -1009,18 +1011,31 @@ namespace DeepFit::Menu
 		void __stdcall DrawSounds() { Page(SoundsBody); }
 
 		// 0.6.9p: each beard with a Hide / Show button - that beard only (and its extra parts), on that character only
-		void BeardHideRows(const std::string& key, const std::vector<std::pair<std::string, bool>>& beards, const char* id)
+		// 1.2.5: hidden in scenes only, or all the time
+		void BeardHideRows(const std::string& key, const std::vector<std::pair<std::string, int>>& beards, const char* id)
 		{
 			ImGuiMCP::PushID(id);
 			if (beards.empty())
 				ImGuiMCP::TextDisabled("%s", T("No beard."));
 			int n = 0;
-			for (const auto& [name, hidden] : beards) {
+			for (const auto& [name, mode] : beards) {
 				ImGuiMCP::PushID(n++);
-				if (ImGuiMCP::Button(hidden ? T("Show") : T("Hide")))
-					DeepFit::ToggleBeardHidden(key, name);
-				ImGuiMCP::SameLine();
-				ImGuiMCP::Text("%s%s", name.c_str(), hidden ? T(" (hidden in scenes)") : "");
+				if (mode != 1) {
+					if (ImGuiMCP::SmallButton(T("Hide in scenes")))
+						DeepFit::SetBeardHidden(key, name, 1);
+					ImGuiMCP::SameLine();
+				}
+				if (mode != 2) {
+					if (ImGuiMCP::SmallButton(T("Hide always")))
+						DeepFit::SetBeardHidden(key, name, 2);
+					ImGuiMCP::SameLine();
+				}
+				if (mode != 0) {
+					if (ImGuiMCP::SmallButton(T("Show")))
+						DeepFit::SetBeardHidden(key, name, 0);
+					ImGuiMCP::SameLine();
+				}
+				ImGuiMCP::Text("%s%s", name.c_str(), mode == 2 ? T(" (hidden always)") : mode == 1 ? T(" (hidden in scenes)") : "");
 				ImGuiMCP::PopID();
 			}
 			ImGuiMCP::PopID();
@@ -1050,7 +1065,7 @@ namespace DeepFit::Menu
 			{   // 0.6.9p
 				const auto bl = DeepFit::PlayerBeardList();
 				BeardHideRows(bl.key, bl.beards, "pcbeards");
-				Help("Hide: that beard is hidden on you (with its extra parts) while you are in a scene, and comes back after - your other beards stay. Press Show to take it off the list. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini. NPCs' beards: the Selected NPC page.");
+				Help("Hide in scenes: that beard is hidden on you (with its extra parts) while you are in a scene, and comes back after. Hide always: hidden all the time. Your other beards stay. Show takes it off the list. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini. NPCs' beards: the Selected NPC page.");
 			}
 			Help("What DeepFit found on your character: each facial hair part, and whether it follows the mouth now, will from the next game start, or cannot (static). Updated every few seconds.");
 			// 0.6.4
@@ -1477,7 +1492,7 @@ namespace DeepFit::Menu
 			if (!s.beardKey.empty()) {   // 0.6.9p: its beards (any character, with DeepFit's maw or not)
 				ImGuiMCP::SeparatorText(T("Beards"));
 				BeardHideRows(s.beardKey, s.beards, "npcbeards");
-				Help("Hide: that beard is hidden on this character (with its extra parts) while it is in a scene, and comes back after - its other beards stay. Press Show to take it off the list. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini.");
+				Help("Hide in scenes: that beard is hidden on this character (with its extra parts) while it is in a scene, and comes back after. Hide always: hidden all the time. Its other beards stay. Show takes it off the list. Kept in Data\\SKSE\\Plugins\\DeepFit_HiddenBeards.ini.");
 				ImGuiMCP::Separator();
 			}
 			if (!s.ok) {
@@ -1729,13 +1744,53 @@ namespace DeepFit::Menu
 				auto& heads = Heads::All();
 				if (heads.empty())
 					ImGuiMCP::TextDisabled("%s", T("No head profiles - every head uses DeepFit's own bones and the settings above."));
-				for (auto& h : heads) {
-					if (h.hidden)
-						continue;   // 0.5.7
+				// 1.2.5: in folders like the settings pages - DeepFit's own heads by kind, then the custom heads by type and mod
+				// (a load order can have dozens of found copies), each sorted by name
+				auto line = [](const HeadProfile& h) {
 					std::string who;
 					for (auto& r : h.races) who += (who.empty() ? "" : ", ") + r;
 					for (auto& m : h.meshes) who += (who.empty() ? "" : ", ") + m;
 					ImGuiMCP::BulletText("%s - %s (%zu %s)", h.name.c_str(), who.empty() ? "-" : who.c_str(), h.bones.size(), T("bones set"));
+				};
+				auto byName = [&](std::vector<std::size_t>& v) {
+					std::sort(v.begin(), v.end(), [&](std::size_t a, std::size_t b) { return heads[a].name < heads[b].name; });
+				};
+				int fi = 0;
+				for (const auto& group : Heads::Groups()) {
+					std::vector<std::size_t> in;
+					for (std::size_t i = 0; i < heads.size(); ++i)
+						if (!heads[i].hidden && heads[i].group == group)
+							in.push_back(i);
+					if (in.empty())
+						continue;
+					const std::string gl = std::string(T(group.c_str())) + " (" + std::to_string(in.size()) + ")###hlist" + std::to_string(fi++);
+					if (!ImGuiMCP::TreeNode(gl.c_str()))
+						continue;
+					if (group != Heads::kGroupCustom && group != Heads::kGroupCopies) {
+						byName(in);
+						for (auto i : in) line(heads[i]);
+					} else {
+						std::map<std::string, std::map<std::string, std::vector<std::size_t>>> tree;
+						for (auto i : in)
+							tree[heads[i].type.empty() ? std::string("Other") : heads[i].type][heads[i].source.empty() ? std::string("Added by hand") : heads[i].source].push_back(i);
+						for (auto& [type, bySrc] : tree) {
+							std::size_t n = 0;
+							for (auto& [src, v] : bySrc) n += v.size();
+							const std::string tl = std::string(T(type.c_str())) + " (" + std::to_string(n) + ")###hlt" + std::to_string(fi++);
+							if (!ImGuiMCP::TreeNode(tl.c_str()))
+								continue;
+							for (auto& [src, v] : bySrc) {
+								const std::string sl = src + " (" + std::to_string(v.size()) + ")###hls" + std::to_string(fi++);
+								if (!ImGuiMCP::TreeNode(sl.c_str()))
+									continue;
+								byName(v);
+								for (auto i : v) line(heads[i]);
+								ImGuiMCP::TreePop();
+							}
+							ImGuiMCP::TreePop();
+						}
+					}
+					ImGuiMCP::TreePop();
 				}
 				if (ImGuiMCP::Button(T("Reload head files")))
 					DeepFit::RequestHeadReload();
@@ -1754,7 +1809,7 @@ namespace DeepFit::Menu
 					pick = -1;
 				auto label = [&](int i) {
 					if (i < 0)
-						return std::string(T("Men's heads (human)"));
+						return std::string(T("No-profile fallback (men)"));
 					const auto& h = heads[i];
 					return h.name + (h.sex == 1 ? std::string(T(" (women)")) : h.sex == -1 ? std::string(T(" (men and women)")) : std::string());
 				};

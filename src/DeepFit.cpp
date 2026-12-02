@@ -744,9 +744,27 @@ namespace
 				}
 			}
 		}
-		for (auto* f : g_sceneFac)
-			if (f && a->IsInFaction(f))
+		for (int i = 0; i < 4; ++i) {
+			auto* f = g_sceneFac[i];
+			if (!f || !a->IsInFaction(f))
+				continue;
+			if (i != 3)
 				return true;
+			// 1.2.6: SexLab's faction alone is not trusted - a scene that ended badly can leave an actor in it for good (Frem
+			// Skodlig: his "hide in scenes" beard stayed hidden). He also has to be in one of SexLab's running thread quests
+			// (an alias of a SexLab.esm quest that is running) - read off his own extra data, only for actors in that faction
+			if (auto* xa = a->extraList.GetByType<ExtraAliasInstanceArray>()) {
+				BSReadLockGuard lk(xa->lock);
+				for (auto* d : xa->aliases)
+					if (d && d->quest && d->quest->IsRunning())
+						if (auto* file = d->quest->GetFile(0); file && std::string_view(file->GetFilename()) == "SexLab.esm") {
+							// (its thread quests, SexLabThread00-14 - not SexLab's other quests, where the player has an alias)
+							const char* ed = d->quest->GetFormEditorID();
+							if (!ed || !*ed || std::string_view(ed).starts_with("SexLabThread"))
+								return true;
+						}
+			}
+		}
 		return false;
 	}
 	// 0.4.5: his schlong's bones as they were at the start of this frame - last frame's final pose, after PPA bent it into
@@ -926,6 +944,8 @@ namespace
 
 	Receiver* getReceiver(Actor* actor, float delta)
 	{
+		if (!actor || actor->IsChild())   // 1.2.5: never a child - whatever head or scene
+			return nullptr;
 		auto* root = actor->Get3D(false);
 		if (!root)
 			return nullptr;
@@ -5617,7 +5637,7 @@ namespace
 			g_beardForce = false;   // 0.6.4: the button's hand-over done
 	}
 
-	bool        beardHidden(const std::string& face, const char* beard);   // 0.6.9p
+	int         beardHidden(const std::string& face, const char* beard);   // 0.6.9p (1.2.5: 0 no, 1 in scenes, 2 always)
 	std::string beardFaceKey(Actor* act);
 	void        hiddenBeardMeshes(Actor* act, std::vector<std::string>& out);
 	void beardsFor(Receiver& r, Actor* act, float delta)
@@ -6743,8 +6763,9 @@ namespace
 	}
 	// ------------------------------------------------------------------ 0.6.9p: beards hidden one by one
 	// "faceKey#beard editor ID" - that beard (and its extra parts) hidden on that character only, in his scenes; his other beards stay
-	std::mutex                      g_beardHideLock;
-	std::unordered_set<std::string> g_beardHide;
+	// 1.2.5: "... = always" - hidden all the time, not only in scenes
+	std::mutex                                   g_beardHideLock;
+	std::unordered_map<std::string, int>         g_beardHide;
 	bool                            g_beardHideRead = false;
 	constexpr const char*           kBeardHideFile = "Data/SKSE/Plugins/DeepFit_HiddenBeards.ini";
 	void beardHideRead()   // (under g_beardHideLock)
@@ -6757,26 +6778,39 @@ namespace
 		while (std::getline(in, l)) {
 			if (!l.empty() && l.back() == '\r')
 				l.pop_back();
-			if (!l.empty() && l[0] != ';' && l.find('#') != std::string::npos)
-				g_beardHide.insert(l);
+			if (l.empty() || l[0] == ';' || l.find('#') == std::string::npos)
+				continue;
+			int mode = 1;
+			if (auto eq = l.find('='); eq != std::string::npos) {
+				std::string v = l.substr(eq + 1);
+				for (auto& c : v)
+					c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				mode = v.find("always") != std::string::npos ? 2 : 1;
+				l = l.substr(0, eq);
+				while (!l.empty() && l.back() == ' ')
+					l.pop_back();
+			}
+			g_beardHide[l] = mode;
 		}
 	}
 	void beardHideSave()   // (under g_beardHideLock)
 	{
 		std::ofstream out(kBeardHideFile, std::ios::trunc);
-		out << "; DeepFit 0.6.9p: beards hidden one by one (the menu's Beards and Selected NPC pages) - face (plugin|ID)#beard\n";
-		std::vector<std::string> v(g_beardHide.begin(), g_beardHide.end());
+		out << "; DeepFit 0.6.9p: beards hidden one by one (the menu's Beards and Selected NPC pages) - face (plugin|ID)#beard\n"
+		    << "; hidden in scenes only; \"= always\" after it (1.2.5): hidden all the time\n";
+		std::vector<std::pair<std::string, int>> v(g_beardHide.begin(), g_beardHide.end());
 		std::sort(v.begin(), v.end());
-		for (auto& k : v)
-			out << k << "\n";
+		for (auto& [k, m] : v)
+			out << k << (m == 2 ? " = always" : "") << "\n";
 	}
-	bool beardHidden(const std::string& face, const char* beard)
+	int beardHidden(const std::string& face, const char* beard)
 	{
 		if (!beard || !*beard)
-			return false;
+			return 0;
 		std::lock_guard lk(g_beardHideLock);
 		beardHideRead();
-		return g_beardHide.contains(face + "#" + beard);
+		auto it = g_beardHide.find(face + "#" + beard);
+		return it == g_beardHide.end() ? 0 : it->second;
 	}
 	std::vector<BGSHeadPart*> facialHair(Actor* act)   // his beards (not their extra parts)
 	{
@@ -6793,9 +6827,9 @@ namespace
 		return v;
 	}
 	std::string beardFaceKey(Actor* act);
-	std::vector<std::pair<std::string, bool>> beardsListed(Actor* act)
+	std::vector<std::pair<std::string, int>> beardsListed(Actor* act)
 	{
-		std::vector<std::pair<std::string, bool>> v;
+		std::vector<std::pair<std::string, int>> v;
 		const std::string face = beardFaceKey(act);
 		for (auto* hp : facialHair(act))
 			if (const char* e = hp->formEditorID.c_str(); e && *e)
@@ -6805,8 +6839,7 @@ namespace
 	// which of his beards' meshes are hidden by the list (a beard's extra parts go with it)
 	void hiddenBeardMeshes(Actor* act, std::vector<std::string>& out)
 	{
-		if (!inSexScene(act))   // only in his scenes (outside them every beard is shown, as the shave)
-			return;
+		const bool        scene = inSexScene(act);   // "in scenes": only in his scenes (outside them shown, as the shave); 1.2.5: "always" too
 		const std::string face = beardFaceKey(act);
 		std::function<void(BGSHeadPart*)> add = [&](BGSHeadPart* hp) {
 			if (!hp || !hp->formEditorID.c_str())
@@ -6816,7 +6849,7 @@ namespace
 				add(x);
 		};
 		for (auto* hp : facialHair(act))
-			if (beardHidden(face, hp->formEditorID.c_str()))
+			if (const int m = beardHidden(face, hp->formEditorID.c_str()); m == 2 || (m == 1 && scene))
 				add(hp);
 	}
 	std::string beardFaceKey(Actor* act)
@@ -7958,18 +7991,20 @@ DeepFit::BeardList DeepFit::PlayerBeardList()
 	}
 	return l;
 }
-void DeepFit::ToggleBeardHidden(const std::string& a_faceKey, const std::string& a_beard)
+void DeepFit::SetBeardHidden(const std::string& a_faceKey, const std::string& a_beard, int a_mode)
 {
 	if (a_faceKey.empty() || a_beard.empty())
 		return;
 	std::lock_guard lk(g_beardHideLock);
 	beardHideRead();
 	const std::string k = a_faceKey + "#" + a_beard;
-	if (!g_beardHide.erase(k))
-		g_beardHide.insert(k);
+	if (a_mode <= 0)
+		g_beardHide.erase(k);
+	else
+		g_beardHide[k] = a_mode >= 2 ? 2 : 1;
 	beardHideSave();
 	g_beardPassAt = -1e9;
-	logs::info("DeepFit: beards - {} {}", a_beard, g_beardHide.contains(k) ? "hidden on that character in scenes" : "shown again");
+	logs::info("DeepFit: beards - {} {}", a_beard, a_mode >= 2 ? "hidden on that character all the time" : a_mode == 1 ? "hidden on that character in scenes" : "shown again");
 	{
 		std::lock_guard lk2(g_selLock);
 		g_selAt = -1e9;

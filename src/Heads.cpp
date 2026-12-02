@@ -198,7 +198,7 @@ namespace Heads
 				h.cfg.loadFile(h.file, true);
 				// 1.2.1: its folder in the menu - as the file says, or from its name
 				if (h.custom)
-					h.group = Heads::kGroupCustom;
+					h.group = h.rigTri.empty() ? Heads::kGroupCustom : Heads::kGroupCopies;   // 1.2.5: copies in a folder of their own
 				else if (h.group.empty()) {
 					const std::string n = lower(h.name + " " + p.filename().string());
 					h.group = n.find("high poly head") != std::string::npos ? Heads::kGroupHPH :
@@ -250,6 +250,11 @@ namespace Heads
 		for (int i = 0; i < static_cast<int>(g_heads.size()); ++i) {
 			const auto& h = g_heads[i];
 			if (h.sex != -1 && h.sex != (female ? 1 : 0))
+				continue;
+			// 1.2.6: a custom head (added in the menu or found as a supported copy) is only ever for its own mesh (matched
+			// above) - never by its file name or its races: a copy's races took High Poly Head's own man (Hroldar - no
+			// profile of his own then) onto a woman's rig, and his real mouth bones fought it every frame (his mouth flickered)
+			if (h.custom)
 				continue;
 			// a head mesh named in the profile wins (custom races that use that head), then the race
 			if (!mesh.empty() && std::find(h.meshes.begin(), h.meshes.end(), mesh) != h.meshes.end())
@@ -562,10 +567,16 @@ namespace Heads
 				if (path.rfind("kl\\high poly head\\", 0) == 0)
 					continue;
 				std::vector<std::string> races;
+				bool                     adult = false;   // 1.2.5: a head only children's races use is never added (a child's head can
+				                                          // have a woman's vertices - one was taken for a copy of hers)
 				if (hp->validRaces)
 					for (auto* f : hp->validRaces->forms)
-						if (auto* r = f ? f->As<RE::TESRace>() : nullptr; r && r->GetFormEditorID() && *r->GetFormEditorID())
+						if (auto* r = f ? f->As<RE::TESRace>() : nullptr; r && r->GetFormEditorID() && *r->GetFormEditorID()) {
 							races.push_back(lower(r->GetFormEditorID()));
+							adult |= !r->data.flags.any(RE::RACE_DATA::Flag::kChild);
+						}
+				if (!adult)
+					continue;
 				const bool male = hp->flags.any(RE::BGSHeadPart::Flag::kMale), female = hp->flags.any(RE::BGSHeadPart::Flag::kFemale);
 				const int  sex = female && !male ? 1 : (female && male ? -1 : 0);
 				if (auto it = at.find(path); it != at.end()) {   // another head part on the same mesh: its races too
@@ -702,8 +713,9 @@ namespace Heads
 	{
 		std::vector<std::string> out{ kGroupHPH, kGroupGame };
 		for (const auto& h : g_heads)
-			if (!h.hidden && h.group != kGroupCustom && std::find(out.begin(), out.end(), h.group) == out.end())
+			if (!h.hidden && h.group != kGroupCustom && h.group != kGroupCopies && std::find(out.begin(), out.end(), h.group) == out.end())
 				out.push_back(h.group);
+		out.push_back(kGroupCopies);
 		out.push_back(kGroupCustom);
 		return out;
 	}
@@ -733,14 +745,16 @@ namespace Heads
 			const bool        male = hp->flags.any(RE::BGSHeadPart::Flag::kMale), female = hp->flags.any(RE::BGSHeadPart::Flag::kFemale);
 			const int         sex = female && !male ? 1 : (female && male ? -1 : 0);
 			std::vector<std::string> races;
+			bool                     adult = false;   // 1.2.5: children's heads are never listed
 			if (hp->validRaces)
 				for (auto* f : hp->validRaces->forms)
 					if (auto* r = f ? f->As<RE::TESRace>() : nullptr; r && r->GetFormEditorID() && *r->GetFormEditorID()) {
 						const std::string ed = lower(r->GetFormEditorID());
+						adult |= !r->data.flags.any(RE::RACE_DATA::Flag::kChild);
 						if (std::find(races.begin(), races.end(), ed) == races.end())
 							races.push_back(ed);
 					}
-			if (races.empty())
+			if (races.empty() || !adult)
 				continue;
 			// 1.2.4: a High Poly Head copy without the bones (found by a scan) is listed even when High Poly Head's profile
 			// takes it by its file name - that profile finds no bones on it, so its face never moved
@@ -977,7 +991,7 @@ namespace Heads
 			return {};
 		if (const auto* src = copySource(i))
 			return src->name;
-		return g_heads[i].settingsFrom.empty() ? std::string("Men's heads (human)") : std::string();   // (its head's profile is gone: nothing to take)
+		return g_heads[i].settingsFrom.empty() ? std::string("No-profile fallback (men)") : std::string();   // (its head's profile is gone: nothing to take)
 	}
 
 	bool CopySourceSettings(std::size_t i)

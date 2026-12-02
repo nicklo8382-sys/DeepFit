@@ -88,6 +88,7 @@ namespace Heads
 	inline constexpr const char* kGroupGame = "The game's own heads";
 	inline constexpr const char* kGroupOther = "Other heads";
 	inline constexpr const char* kGroupCustom = "Custom heads";
+	inline constexpr const char* kGroupCopies = "Supported head copies";   // 1.2.5: other mods' copies of a supported head (found by DeepFit)
 	std::vector<std::string>   Groups();                     // the groups the loaded profiles are in, in menu order
 	std::vector<HeadCandidate> Unsupported();                // every face head part no profile covers (reads the load order)
 	bool                       AddCustom(const HeadCandidate& c, std::string& file);   // writes Heads\Custom - <name>.ini
