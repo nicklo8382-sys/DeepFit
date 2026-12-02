@@ -307,6 +307,11 @@ namespace Heads
 						continue;
 					if (h.custom || folder)
 						return 2;
+					// 1.2.5: High Poly Head's own heads (its KL folder) are taken by DeepFit's profile whatever races a race
+					// mod added to their race list (at the game DeepFit finds them by the mesh anyway) - they showed in the
+					// finder as having no profile
+					if (path.rfind("kl\\high poly head\\", 0) == 0)
+						return 2;
 					const bool any = std::find(h.races.begin(), h.races.end(), "*") != h.races.end();
 					if (any || std::all_of(races.begin(), races.end(), [&](const std::string& r) { return std::find(h.races.begin(), h.races.end(), r) != h.races.end(); }))
 						level = 1;
@@ -748,6 +753,7 @@ namespace Heads
 			}
 			if (cov == 2 || (cov == 1 && kind < 0))
 				continue;
+
 			auto& c = byKey[path + "|" + std::to_string(sex)];
 			if (c.mesh.empty()) {
 				c.mesh = path;

@@ -6238,6 +6238,8 @@ namespace
 			std::string t = Heads::All()[pi].rigTri;
 			for (auto& ch : t)
 				ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+			if (t.find("hphrig") == std::string::npos)   // 1.2.5: a copy of the game's own heads - no maw for those yet
+				return -1;
 			const bool female = t.find("_female") != std::string::npos;
 			if (t.find("argonian") != std::string::npos)
 				return 0;

@@ -520,6 +520,9 @@ namespace DeepFit::Menu
 			}
 			ImGuiMCP::TextWrapped("%s", T("Heads in your load order that DeepFit has no head profile for (a custom race's head - UBE and the like). Add one to give it its own settings for every race it is made for; it then has its own drop-down above, under Custom heads, and can be deleted there. DeepFit fits the mouth bones the head has (High Poly Head's, or bones with the same names) - a head without them gets no fitting."));
 			ImGuiMCP::TextWrapped("%s", T("Copies of a supported head (High Poly Head's, so far) that another mod ships in its own folder without the mouth bones - Children of Dawn's Beauty and the like - are marked in green: \"Add as a supported head copy\" lets DeepFit move them with its own bones and morphs, the same way as the head they copy - on pre-made NPC faces too, without changing that mod's files."));
+			static bool onlyMovable = true;   // 1.2.5
+			ImGuiMCP::Checkbox(T("Only heads DeepFit can move"), &onlyMovable);
+			Help("On: only copies of a head DeepFit supports (marked in green) - the ones it can move as they are. Off: every head in your load order that has no head profile yet (a custom race's head, say), for adding by hand.");
 			ImGuiMCP::InputTextWithHint("##search", T("Search (head, race or mesh)..."), search, sizeof(search));
 			std::string q = search;
 			for (auto& c : q) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -532,6 +535,8 @@ namespace DeepFit::Menu
 					std::string hay = c.name + " " + c.mesh + " " + races;
 					for (auto& ch : hay) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 					if (!q.empty() && hay.find(q) == std::string::npos)
+						continue;
+					if (onlyMovable && c.hphKind < 0)
 						continue;
 					if (++shown > 200)
 						break;
@@ -563,7 +568,8 @@ namespace DeepFit::Menu
 					ImGuiMCP::PopID();
 				}
 				if (shown == 0)
-					ImGuiMCP::TextDisabled("%s", list.empty() ? T("Every head in your load order already has a head profile.") : T("Nothing matches the search."));
+					ImGuiMCP::TextDisabled("%s", list.empty() ? T("Every head in your load order already has a head profile.") :
+					                             onlyMovable ? T("No copies of a supported head without a profile (untick the box above to see every other head).") : T("Nothing matches the search."));
 			}
 			ImGuiMCP::EndChild();
 			if (!told.empty())
@@ -657,7 +663,10 @@ namespace DeepFit::Menu
 				auto& heads = Heads::All();
 				{
 					auto&       h = heads[i];
-					std::string label = h.name + (h.sex == 1 ? std::string(T(" (women)")) : h.sex == -1 ? std::string(T(" (men and women)")) : std::string()) + "###head" + std::to_string(i);
+					// 1.2.5: a supported head copy's name already says whose head it is ("Human female (...)") - its "Sex = any"
+					// (so a woman's face on a record set to male is fitted too) is not shown as "(men and women)"
+					const bool  copy = h.custom && !h.rigTri.empty();
+					std::string label = h.name + (copy ? std::string() : h.sex == 1 ? std::string(T(" (women)")) : h.sex == -1 ? std::string(T(" (men and women)")) : std::string()) + "###head" + std::to_string(i);
 					if (!ImGuiMCP::CollapsingHeader(label.c_str()))
 						return;
 					std::string who;
