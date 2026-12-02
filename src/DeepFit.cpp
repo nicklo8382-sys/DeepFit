@@ -6213,9 +6213,7 @@ namespace
 		return g_mawSet[kind];
 	}
 	// 0.6.9l: the maws for men (human, Khajiit), for women (human, Khajiit) and for both (Argonian)
-	// 1.2.4: the maw goes by his face (each kind is one face mesh - a man's or a woman's), not by his record: a woman's face
-	// on a record set to male (a futa or sex-swap mod) took no maw at all
-	bool mawSexOk(int, bool) { return true; }
+	bool mawSexOk(int kind, bool male) { return kind == 0 ? true : (kind == 2 || kind == 4) ? !male : male; }
 	// which maw fits his head: his face's mesh (High Poly Head's Argonian man, or its human man - also the elves)
 	int mawKind(TESNPC* base)
 	{
@@ -6225,28 +6223,8 @@ namespace
 		std::string m = hp->GetModel();
 		for (auto& ch : m)
 			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-		if (m.find("high poly head") == std::string::npos) {   // built round High Poly Head's mouths only (the game's own heads: later)
-			// 1.2.4: ... and another mod's copy of one (CoDB's and the like - the same vertices, so the same mouth): its head
-			// profile's rig .tri says which High Poly Head it copies
-			std::string race;
-			if (auto* rc = base->GetRace(); rc && rc->GetFormEditorID())
-				race = rc->GetFormEditorID();
-			const bool fem = base->GetSex() == SEX::kFemale || (hp->flags.any(BGSHeadPart::Flag::kFemale) && !hp->flags.any(BGSHeadPart::Flag::kMale));
-			const int  pi = Heads::Find(race, hp->GetModel(), fem);
-			if (pi < 0 || pi >= static_cast<int>(Heads::All().size()) || Heads::All()[pi].rigTri.empty())
-				return -1;
-			std::string t = Heads::All()[pi].rigTri;
-			for (auto& ch : t)
-				ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-			const bool female = t.find("_female") != std::string::npos;
-			if (t.find("argonian") != std::string::npos)
-				return 0;
-			if (t.find("khajiit") != std::string::npos)
-				return female ? 4 : 3;
-			if (t.find("human") != std::string::npos)
-				return female ? 2 : 1;
+		if (m.find("high poly head") == std::string::npos)   // built round High Poly Head's mouths only (the game's own heads: later)
 			return -1;
-		}
 		if (m.find("maleheadargonian") != std::string::npos && m.find("female") == std::string::npos)
 			return 0;
 		if (m.size() >= 12 && m.compare(m.size() - 12, 12, "malehead.nif") == 0 && m.find("female") == std::string::npos)
