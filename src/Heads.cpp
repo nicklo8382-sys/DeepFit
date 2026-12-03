@@ -381,6 +381,43 @@ namespace Heads
 			}
 			return out;
 		}
+		// 1.2.12: a section of a .ini put back with other text (its other sections, and any lines before the first, kept)
+		bool sectionReplace(const std::string& file, const std::string& section, const std::string& text)
+		{
+			std::vector<std::string> lines;
+			{
+				std::ifstream f(file);
+				if (!f)
+					return false;
+				std::string line;
+				while (std::getline(f, line)) {
+					if (!line.empty() && line.back() == '\r')
+						line.pop_back();
+					lines.push_back(line);
+				}
+			}
+			std::string out;
+			bool        in = false, done = false;
+			for (auto& line : lines) {
+				const std::string t = trim(line);
+				if (!t.empty() && t.front() == '[' && t.back() == ']') {
+					in = lower(trim(t.substr(1, t.size() - 2))) == lower(section);
+					out += line + "\n";
+					if (in) {
+						out += text;
+						if (!text.empty() && text.back() != '\n') out += "\n";
+						done = true;
+					}
+					continue;
+				}
+				if (!in)
+					out += line + "\n";
+			}
+			if (!done)
+				return false;
+			std::ofstream f(file, std::ios::trunc);
+			return static_cast<bool>(f << out);
+		}
 		constexpr const char* kHphIni = "Data\\SKSE\\Plugins\\MuFacialExpressionExtended\\DeepFit_HPHCopies.ini";
 		// its MFEE line put in (or taken out) - the rig .tri handed to the copy's own .tri (MFEE reads it at the game's start)
 		bool hphIniLine(const std::string& baseTri, const std::string& rigTri, bool want)
@@ -477,6 +514,14 @@ namespace Heads
 									k.size[q] = static_cast<float>(std::atof(trim(part).c_str()));
 							} else if (lk == "jawguide")
 								k.feature = v;
+							else if (lk == "lips") {   // 1.2.12
+								std::stringstream ss(v);
+								std::string       part;
+								while (std::getline(ss, part, ','))
+									k.lips.push_back(static_cast<float>(std::atof(trim(part).c_str())));
+								if (k.lips.size() != 12)
+									k.lips.clear();
+							}
 						} else if (section == "rig" && lk != "units" && k.firstBone.empty())
 							k.firstBone = key;
 					}
@@ -754,6 +799,42 @@ namespace Heads
 				Heads::Load();
 			}
 		}
+		// 1.2.12: a rig made on this PC (a head of its own shape) by an older DeepFit is made again from its template, so
+		// what a newer one does better reaches heads added before it
+		void hphRigRefresh()
+		{
+			const auto& kinds = Heads::HphKinds();
+			int         redone = 0;
+			for (const auto& h : g_heads) {
+				if (!h.custom || h.rigTri.empty() || h.headTri.empty() || lower(h.rigTri).find("\\generated\\") == std::string::npos)
+					continue;
+				const std::filesystem::path file = std::filesystem::path("Data\\meshes") / h.rigTri;
+				int ver = 1;
+				{
+					std::ifstream v(file.string() + ".ver");
+					if (v) v >> ver;
+				}
+				if (ver >= DeepFit::kRigTriVersion)
+					continue;
+				const HphRigKind* k = nullptr;   // its template: the one whose name its own starts with ("COR male (...)")
+				for (const auto& kk : kinds)
+					if (kk.transfer && h.name.size() > kk.name.size() + 1 && lower(h.name.substr(0, kk.name.size() + 2)) == lower(kk.name + " ("))
+						k = &kk;
+				if (!k) {
+					logs::info("DeepFit: \"{}\" - its rig was made by an older DeepFit, but no template matches it now - kept as it is", h.name);
+					continue;
+				}
+				logs::info("DeepFit: \"{}\" - its rig was made by an older DeepFit - made again from \"{}\"", h.name, k->name);
+				if (DeepFit::TransferRigTri(k->tri, h.headTri, h.rigTri, k->feature, "BigAah", k->lips) >= 0.0f) {
+					// (its bones' places as the template has them now - they go with the rig)
+					if (!sectionReplace(h.file, "Rig", sectionText(k->file, "Rig")))
+						logs::info("DeepFit: \"{}\" - its bones' places could not be brought up to date in {}", h.name, h.file);
+					++redone;
+				}
+			}
+			if (redone > 0)
+				Heads::Load();
+		}
 		std::string safeName(const std::string& s)
 		{
 			std::string o;
@@ -945,6 +1026,7 @@ namespace Heads
 			return true;
 		if (phase == 0) {
 			hphRetire();   // 1.2.4: copies whose mod now ships the mouth bones go back to them
+			hphRigRefresh();   // 1.2.12: rigs made by an older DeepFit made again
 			if (!HphAuto() || HphKinds().empty()) {
 				phase = 2;
 				return true;
@@ -975,7 +1057,7 @@ namespace Heads
 			for (auto& ch : rigTri)
 				if (ch == ' ' || ch == ',')
 					ch = '_';
-			if (DeepFit::TransferRigTri(k.tri, c.tri, rigTri, k.feature, "BigAah") < 0.0f)
+			if (DeepFit::TransferRigTri(k.tri, c.tri, rigTri, k.feature, "BigAah", k.lips) < 0.0f)
 				return false;
 		}
 		std::filesystem::path p = std::filesystem::path(Dir()) / (base + ".ini");

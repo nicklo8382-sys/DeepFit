@@ -86,6 +86,7 @@ struct HphRigKind
 	int         verts = 0;
 	float       size[3]{};
 	std::string feature = "PPA_JawWide";   // the reference's jaw morph, matched against the head's own BigAah
+	std::vector<float> lips;   // 1.2.12: "Lips =" the reference's mouth corners (left, right) and upper / lower lip middles (12 numbers)
 };
 
 namespace Heads

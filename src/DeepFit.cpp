@@ -240,6 +240,7 @@ namespace
 		mutable Config*       npcCfg = nullptr;
 		mutable std::uint32_t npcCfgAt = 0;
 		float                 teethOpenCur = 0.0f;      // 1.2.7: the teeth-open modifier as held (eased)
+		int                   mouthSquint = -1;         // 1.2.12: his mouth opens its teeth with it (1), not (0), not looked yet (-1)
 		bool                  toldMouth = false;
 		int                   found = 0;
 		bool                  checked = false;
@@ -1082,6 +1083,7 @@ namespace
 				}
 			}
 			r.profile = Heads::Find(race, mesh, fem);
+			r.mouthSquint = -1;   // 1.2.12 (looked at again: his face may have changed)
 			r.npcKey.clear();   // 1.2.7
 			r.npcCfgAt = 0;
 			if (auto* base = actor->GetActorBase(); base && !actor->IsPlayerRef())
@@ -3259,6 +3261,76 @@ namespace
 
 	// 0.2.0: hand the mouth morphs to MFEE (its Papyrus function, on the game thread we run on) and the teeth modifier
 	// to the face; only when a value has really changed, at most 20 times a second
+	std::string       lowerPath(std::string s);                      // (below)
+	std::vector<char> readGameFile(const std::string& relToMeshes);   // (below)
+
+	// 1.2.12: how far a .tri's morph moves its furthest vertex (0: not there / not readable)
+	float triMorphReach(const std::string& rel, const char* morph)
+	{
+		const std::vector<char> b = readGameFile(lowerPath(rel));
+		if (b.size() < 64 || std::memcmp(b.data(), "FRTRI003", 8) != 0)
+			return 0.0f;
+		auto i32 = [&](std::size_t o) { std::int32_t v = 0; std::memcpy(&v, b.data() + o, 4); return v; };
+		const std::int32_t nv = i32(8), nt = i32(12), nuv = i32(28), fl = i32(32), nm = i32(36), nmv = i32(44);
+		if (nv <= 0 || nv > 200000 || nt < 0 || nm < 0 || nm > 4000 || nmv < 0)
+			return 0.0f;
+		std::size_t o = 64 + static_cast<std::size_t>(nv) * 12 + static_cast<std::size_t>(nmv) * 12 + static_cast<std::size_t>(nt) * 12;
+		if (fl & 1)
+			o += static_cast<std::size_t>(std::max(nuv, 0)) * 8 + static_cast<std::size_t>(nt) * 12;
+		for (std::int32_t m = 0; m < nm; ++m) {
+			if (o + 4 > b.size())
+				break;
+			const std::int32_t l = i32(o);
+			if (l <= 0 || l > 512 || o + 4 + l + 4 + static_cast<std::size_t>(nv) * 6 > b.size())
+				break;
+			std::string name(b.data() + o + 4, b.data() + o + 4 + l);
+			while (!name.empty() && name.back() == '\0')
+				name.pop_back();
+			o += 4 + l;
+			float k = 0.0f;
+			std::memcpy(&k, b.data() + o, 4);
+			o += 4;
+			if (name == morph) {
+				float mx = 0.0f;
+				for (std::int32_t j = 0; j < nv; ++j) {
+					std::int16_t q[3];
+					std::memcpy(q, b.data() + o + static_cast<std::size_t>(j) * 6, 6);
+					mx = std::max(mx, std::sqrt(static_cast<float>(q[0]) * q[0] + static_cast<float>(q[1]) * q[1] + static_cast<float>(q[2]) * q[2]) * std::fabs(k));
+				}
+				return mx;
+			}
+			o += static_cast<std::size_t>(nv) * 6;
+		}
+		return 0.0f;
+	}
+
+	// 1.2.12: does his mouth open its teeth with the teeth-open modifier (12, SquintLeft)? DeepFit's mouths and the game's
+	// do; a head's own mouth may not (COR's has no SquintLeft at all) - held there it only squinted his left eye and brow
+	// for the whole scene. 1 yes (or not known - as before), 0 no
+	int mouthOpensTeeth(Actor* act)
+	{
+		auto* base = act ? act->GetActorBase() : nullptr;
+		auto* hp = base ? base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kMisc) : nullptr;
+		if (!hp)
+			return 1;
+		bool any = false;
+		auto look = [&](BGSHeadPart* p) {
+			if (!p)
+				return false;
+			const char* t = p->morphs[RE::BGSHeadPart::MorphIndex::kDefaultMorph].GetModel();
+			if (!t || !*t || lowerPath(t).find("mouth") == std::string::npos)
+				return false;   // (only his mouth's own .tri counts - not a scar or other Misc part)
+			any = true;
+			return triMorphReach(t, "SquintLeft") > 0.05f;
+		};
+		if (look(hp))
+			return 1;
+		for (auto* x : hp->extraParts)
+			if (look(x))
+				return 1;
+		return any ? 0 : 1;
+	}
+
 	void sendMouth(Receiver& r, float delta)
 	{
 		auto& cfg = cfgOf(r);
@@ -3285,10 +3357,20 @@ namespace
 			{
 				// 1.2.10: as far as his jaw is open (not on / off as the shaft went in and out with each stroke - on the game's
 				// own mouth the teeth-open shape moves its whole inside back and up, and it pumped back and forth)
+				if (r.mouthSquint < 0) {   // 1.2.12
+					r.mouthSquint = mouthOpensTeeth(act.get());
+					if (r.mouthSquint == 0)
+						logs::info("DeepFit: {:08X} - his mouth does not open its teeth with SquintLeft: it is left to the game (his left eye and brow no longer squinted)", act->GetFormID());
+				}
+				if (r.mouthSquint == 0) {
+					fw.teeth = -1.0f;
+					r.teethOpenCur = 0.0f;
+				} else {
 				const float tgt = cfg.teethOpen && r.inScene ? std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f) : 0.0f;
 				r.teethOpenCur += (tgt - r.teethOpenCur) * (1.0f - std::exp(-delta * 8.0f));
 				// (after the scene it is eased shut first, then given back - let go while open, it stayed open)
 				fw.teeth = (r.inScene || r.teethOpenCur > 0.01f) ? std::clamp(r.teethOpenCur, 0.0f, 1.0f) : -1.0f;
+				}
 			}
 			if (cfg.faceReact) {
 				const double tk = g_clock - r.gagAt;
@@ -8148,12 +8230,15 @@ bool DeepFit::TriInfo(const std::string& a_tri, int& a_verts, float a_size[3])
 // reference surface a few times over); each of its vertices takes the reference's morphs from its 4 nearest reference
 // vertices - nearest by place AND by how far each moves when the jaw opens (the reference's PPA_JawWide against the head's
 // own BigAah), so an upper lip lying close to a lower one is never given the jaw's movement
+// 1.2.12: and its mouth is first bent onto the reference's (its corners - where its own Eee pulls furthest out - and the
+// middles of its upper and lower lips, against the template's "Lips" points), so a mouth narrower or set further forward
+// than the reference's still has its corners take the corner morphs (COR's man: the corners moved under half as far)
 float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_headTri, const std::string& a_outRelToMeshes,
-	const std::string& a_refFeature, const std::string& a_feature)
+	const std::string& a_refFeature, const std::string& a_feature, const std::vector<float>& a_refLips)
 {
 	const auto t0 = std::chrono::steady_clock::now();
 	TriFull ref, head;
-	const std::vector<std::string> feat{ a_feature, "BigAah", "Aah" };
+	const std::vector<std::string> feat{ a_feature, "BigAah", "Aah", "Eee" };
 	if (!readTriFull(a_refTri, ref, nullptr) || !readTriFull(a_headTri, head, &feat)) {
 		logs::info("DeepFit: rig for {} - could not read {}", a_headTri, ref.nv ? a_headTri : a_refTri);
 		return -1.0f;
@@ -8220,15 +8305,63 @@ float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_
 	// the jaw: how far each vertex moves with it, each head against its own furthest
 	const auto* jr = triMorph(ref, a_refFeature);
 	const std::vector<NiPoint3>* jc = nullptr;
-	for (auto& n : feat)
-		if (!jc) jc = triMorph(head, n);
-	auto norm01 = [](const std::vector<NiPoint3>* d, std::size_t n) {
+	for (std::size_t q = 0; q < 3; ++q)
+		if (!jc) jc = triMorph(head, feat[q]);
+	// 1.2.12: the mouth bent onto the reference's
+	bool lipsBent = false;
+	float lipShift = 0.0f;
+	if (const auto* ee = triMorph(head, "Eee"); ee && jc && a_refLips.size() >= 12) {
+		int cl = -1, cr = -1;
+		for (std::size_t i = 0; i < A.size(); ++i) {
+			if (cl < 0 || (*ee)[i].x < (*ee)[cl].x) cl = static_cast<int>(i);
+			if (cr < 0 || (*ee)[i].x > (*ee)[cr].x) cr = static_cast<int>(i);
+		}
+		float bmx = 0.0f;
+		for (auto& p : *jc) bmx = std::max(bmx, p.Length());
+		const NiPoint3 mid = (A[cl] + A[cr]) * 0.5f;
+		int up = -1, lo = -1;
+		for (std::size_t i = 0; i < A.size() && bmx > 1e-6f; ++i) {
+			const NiPoint3& p = A[i];
+			if (std::fabs(p.x - mid.x) >= 0.12f || std::fabs(p.z - mid.z) >= 2.5f || p.y <= mid.y - 1.0f)
+				continue;
+			const float b = (*jc)[i].Length() / bmx;
+			if (b < 0.25f && (up < 0 || p.y > A[up].y)) up = static_cast<int>(i);
+			if (b > 0.45f && (lo < 0 || p.y > A[lo].y)) lo = static_cast<int>(i);
+		}
+		if (cl != cr && (*ee)[cl].x < 0.0f && (*ee)[cr].x > 0.0f && up >= 0 && lo >= 0) {
+			const NiPoint3 hl[4] = { A[cl], A[cr], A[up], A[lo] };
+			NiPoint3 dl[4];
+			for (int q = 0; q < 4; ++q) {
+				dl[q] = NiPoint3(a_refLips[q * 3], a_refLips[q * 3 + 1], a_refLips[q * 3 + 2]) - hl[q];
+				lipShift = std::max(lipShift, dl[q].Length());
+			}
+			if (lipShift <= 2.5f) {   // (further: the points were not found right - left as it was)
+				for (auto& p : A) {
+					float wsum = 0.0f, dmin = 1e30f;
+					NiPoint3 acc;
+					for (int q = 0; q < 4; ++q) {
+						const float d = (p - hl[q]).Length();
+						dmin = std::min(dmin, d);
+						const float w = 1.0f / (d * d + 1e-4f);
+						acc += dl[q] * w;
+						wsum += w;
+					}
+					float f = std::clamp(1.0f - dmin / 3.5f, 0.0f, 1.0f);
+					f = f * f * (3.0f - 2.0f * f);
+					p += acc * (f / wsum);
+				}
+				lipsBent = true;
+			}
+		}
+	}
+	const float jawW = lipsBent ? 1.5f : 3.0f;   // (bent: the mouth's place matches - the jaw only tells the lips apart)
+	auto norm01 = [jawW](const std::vector<NiPoint3>* d, std::size_t n) {
 		std::vector<NiPoint3> out(n);
 		if (!d) return out;
 		float mx = 0.0f;
 		for (auto& p : *d) mx = std::max(mx, p.Length());
 		if (mx > 1e-6f)
-			for (std::size_t i = 0; i < n; ++i) out[i] = (*d)[i] * (3.0f / mx);
+			for (std::size_t i = 0; i < n; ++i) out[i] = (*d)[i] * (jawW / mx);
 		return out;
 	};
 	const auto Fr = norm01(jr && jc ? jr : nullptr, R.size()), Fc = norm01(jr && jc ? jc : nullptr, C.size());
@@ -8294,8 +8427,12 @@ float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_
 		return -1.0f;
 	}
 	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-	logs::info("DeepFit: rig for {} made from {} ({} morphs, {} vertices, lined up to {:.2f}, jaw guide {}) - {} ({} ms)", a_headTri, a_refTri, nm, C.size(), med,
-		jr && jc ? "yes" : "no", a_outRelToMeshes, ms);
+	{   // 1.2.12: which way it was made (an older rig is made again at the game's start)
+		std::ofstream v(file.string() + ".ver", std::ios::trunc);
+		v << kRigTriVersion << "\n";
+	}
+	logs::info("DeepFit: rig for {} made from {} ({} morphs, {} vertices, lined up to {:.2f}, jaw guide {}, mouth {}) - {} ({} ms)", a_headTri, a_refTri, nm, C.size(), med,
+		jr && jc ? "yes" : "no", lipsBent ? std::format("bent onto the reference's (up to {:.2f})", lipShift) : std::string("as it is"), a_outRelToMeshes, ms);
 	return med;
 }
 

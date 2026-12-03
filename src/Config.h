@@ -123,9 +123,9 @@ struct Config
 	float teethBack = 0.3f;        // units
 	std::string teethParts = "teeth, mouth";   // 0.4.0: the face parts that count as teeth (part of their name, comma separated)
 	bool  faceReact = true;        // 0.4.0: eyes close / brows lift with depth, clench in a gag
-	float faceEyes = 0.5f;
-	float faceBrows = 0.4f;
-	float faceGag = 0.8f;
+	float faceEyes = 0.15f;    // 1.2.12: 0.15 (eyes, brows and gag) - higher shut the eyes most of the scene
+	float faceBrows = 0.15f;
+	float faceGag = 0.15f;
 	bool  ownFluids = false;       // 0.6.9i: DeepFit's own drool / cum strands and spills on top of OStrands' (off: OStrands alone, at the lips DeepFit places)
 	bool  drool = true;            // 0.6.9g: OStrands draws drool from the corners of his mouth while he sucks
 	float droolAmount = 1.0f;      //         how much (1 = about one strand every few seconds when deep)
