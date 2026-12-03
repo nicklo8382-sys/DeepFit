@@ -3414,6 +3414,11 @@ namespace
 				n = NiPointer<NiNode>(NiNode::Create(0));
 				n->name = "DF Mouth Rig";
 				n->local = NiTransform();
+				// 1.2.8: updated by the game with his skeleton every frame, as DeepFit Teeth is. Without these the node was only
+				// moved when DeepFit's frame ran - his head moved on after it in the same frame (a scene's head bobbing), and
+				// the inside of his mouth trailed behind it, stretched to the back of his head and came back
+				n->GetFlags().set(NiAVObject::Flag::kSelectiveUpdate, NiAVObject::Flag::kSelectiveUpdateTransforms,
+					NiAVObject::Flag::kSelectiveUpdateController);
 				headNode->AttachChild(n.get(), true);
 			}
 		// 1.2.3: on a rigged head (the game's own heads) the face follows DeepFit's bones through morphs - eased in by MFEE
@@ -3496,6 +3501,11 @@ namespace
 				n = NiPointer<NiNode>(NiNode::Create(0));
 				n->name = "DF Throat Rig";
 				n->local = NiTransform();
+				// 1.2.8: updated by the game with his skeleton every frame, as DeepFit Teeth is. Without these the node was only
+				// moved when DeepFit's frame ran - his head moved on after it in the same frame (a scene's head bobbing), and
+				// the inside of his mouth trailed behind it, stretched to the back of his head and came back
+				n->GetFlags().set(NiAVObject::Flag::kSelectiveUpdate, NiAVObject::Flag::kSelectiveUpdateTransforms,
+					NiAVObject::Flag::kSelectiveUpdateController);
 				headNode->AttachChild(n.get(), true);
 			}
 		if (r.throatSet) {
@@ -3949,8 +3959,11 @@ namespace
 		auto& cfg = cfgOf(r);
 		// 0.4.2: only in a scene - 1 while his mouth is full, 2 while a partner's schlong is near him; otherwise they go
 		// back to his head bone exactly as the game has them
-		const bool wantOn = (cfg.teethMove == 2 && r.inScene) || (cfg.teethMove == 1 && r.full);
-		const float to = wantOn ? 1.0f : 0.0f;
+		// 1.2.9: "while the mouth is full" follows how far his jaw is open (DeepFit's jaw morph), not on / off with each
+		// stroke - on the game's own mouth (teeth, tongue and the inside of the mouth are one mesh) the whole inside of his
+		// mouth went back and forth with every stroke. Now it goes down and back as his lips open and comes up as they close
+		const bool  wantOn = (cfg.teethMove == 2 && r.inScene) || (cfg.teethMove == 1 && r.inScene && r.morph[0] > 0.5f);
+		const float to = cfg.teethMove == 2 ? (r.inScene ? 1.0f : 0.0f) : (r.inScene ? std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f) : 0.0f);
 		r.teethK += (to - r.teethK) * (1.0f - std::exp(-delta * 6.0f));
 		if (std::fabs(r.teethK - to) < 1e-3f)
 			r.teethK = to;

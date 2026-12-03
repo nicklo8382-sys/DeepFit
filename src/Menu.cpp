@@ -874,7 +874,7 @@ namespace DeepFit::Menu
 						ch = true;
 					}
 				}
-				Help("Moves his teeth a little down and back so they sit clear of the shaft, only in scenes: while his mouth is full, or the whole time a partner's schlong is near him. Outside scenes they are put back exactly where the game has them. If the game rebuilds his face mid-scene, DeepFit moves them again within a second.");
+				Help("Moves his teeth down and back so they sit clear of the shaft, only in scenes: with his jaw (as far as his lips open - on the game's own mouth the teeth, tongue and the inside of the mouth move together, following his lips so they do not show through), or fully moved the whole scene. Outside scenes they are put back exactly where the game has them.");
 				if (c.teethMove > 0) {
 					ch |= Slider("Teeth down", &c.teethDown, -1.0f, 2.0f, "%.2f units");
 					ch |= Slider("Teeth back", &c.teethBack, -1.0f, 2.0f, "%.2f units");
@@ -1567,7 +1567,7 @@ namespace DeepFit::Menu
 						ch = true;
 					}
 				}
-				Help("Moves his teeth a little down and back so they sit clear of the shaft, only in scenes.");
+				Help("Moves his teeth down and back so they sit clear of the shaft, only in scenes - with his jaw as his lips open, or fully the whole scene.");
 			}
 			ch |= Check("His face reacts", &c.faceReact);
 			Help("His eyes close and his brows lift the deeper it goes; in a gag his eyes clench and his brows knit.");
