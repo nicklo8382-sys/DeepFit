@@ -240,6 +240,7 @@ namespace
 		mutable Config*       npcCfg = nullptr;
 		mutable std::uint32_t npcCfgAt = 0;
 		float                 teethOpenCur = 0.0f;      // 1.2.7: the teeth-open modifier as held (eased)
+		double                rigLogAt = 0.0;           // 1.2.12: (debug) the rig morphs last logged
 		int                   mouthSquint = -1;         // 1.2.12: his mouth opens its teeth with it (1), not (0), not looked yet (-1)
 		bool                  toldMouth = false;
 		int                   found = 0;
@@ -3484,6 +3485,18 @@ namespace
 						static_cast<std::int32_t>(cfg.morphLerpMs));
 					vm->DispatchStaticCall("MuFacialExpressionExtended", "SetExpressionByNameEx", args, cb);
 				}
+		}
+		// 1.2.12: (debug) the rig morphs as held, every 2 seconds while any is on - which bone moves the face how far
+		if (cfg.debugLog && !r.rig.empty() && g_clock - r.rigLogAt > 2.0) {
+			std::string held;
+			for (std::size_t k = 0; k < r.rig.size(); ++k)
+				for (int q = 0; q < 6; ++q)
+					if (r.rig[k].sent[q] > 0)
+						held += std::format(" {:02d}{}{}={}", k, "XYZ"[q / 2], (q & 1) ? 'N' : 'P', r.rig[k].sent[q]);
+			if (!held.empty()) {
+				r.rigLogAt = g_clock;
+				logs::info("DeepFit: {:08X} rig morphs held:{}", act->GetFormID(), held);
+			}
 		}
 	}
 
