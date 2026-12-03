@@ -465,6 +465,18 @@ namespace Heads
 								k.type = v;
 							else if (lk == "sex")
 								k.sex = lower(v) == "female" ? 1 : 0;
+							else if (lk == "transfer") {   // 1.2.11
+								k.tri = v;
+								k.transfer = true;
+							} else if (lk == "verts")
+								k.verts = std::atoi(v.c_str());
+							else if (lk == "size") {
+								std::stringstream ss(v);
+								std::string       part;
+								for (int q = 0; q < 3 && std::getline(ss, part, ','); ++q)
+									k.size[q] = static_cast<float>(std::atof(trim(part).c_str()));
+							} else if (lk == "jawguide")
+								k.feature = v;
 						} else if (section == "rig" && lk != "units" && k.firstBone.empty())
 							k.firstBone = key;
 					}
@@ -482,6 +494,7 @@ namespace Heads
 		bool                       g_hphStateRead = false;
 		bool                       g_hphAutoOn = true;
 		std::map<std::string, std::string> g_hphChecked;   // face mesh -> kind name, or "none"
+		std::string                g_hphKindsSeen;   // 1.2.11: the templates there were when [Checked] was written
 		std::set<std::string>      g_hphIgnored;
 		void hphStateLoad()
 		{
@@ -506,6 +519,8 @@ namespace Heads
 				const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
 				if (section == "settings" && lower(k) == "auto")
 					g_hphAutoOn = !(v == "0" || lower(v) == "false" || lower(v) == "no");
+				else if (section == "settings" && lower(k) == "kinds")
+					g_hphKindsSeen = v;
 				else if (section == "checked")
 					g_hphChecked[normPath(k)] = v;
 				else if (section == "ignore")
@@ -522,7 +537,7 @@ namespace Heads
 			f << "; DeepFit 1.2.4 - High Poly Head copies (another mod's copies of High Poly Head's heads without the mouth bones)\r\n"
 			  << "; Auto = 1: DeepFit looks for them at the game's start and adds the new ones. [Checked]: face meshes it has looked\r\n"
 			  << "; at (delete a line to have it looked at again). [Ignore]: copies a player deleted - not added again by itself.\r\n\r\n"
-			  << "[Settings]\r\nAuto = " << (g_hphAutoOn ? 1 : 0) << "\r\n\r\n[Checked]\r\n";
+			  << "[Settings]\r\nAuto = " << (g_hphAutoOn ? 1 : 0) << "\r\nKinds = " << g_hphKindsSeen << "\r\n\r\n[Checked]\r\n";
 			for (auto& [m, k] : g_hphChecked)
 				f << m << " = " << k << "\r\n";
 			f << "\r\n[Ignore]\r\n";
@@ -552,6 +567,16 @@ namespace Heads
 		void hphBegin(bool useCache)
 		{
 			hphStateLoad();
+			{   // 1.2.11: a template added since (a new head DeepFit can rig): the heads found to be nothing are looked at again
+				std::string now;
+				for (const auto& k : Heads::HphKinds())
+					now += (now.empty() ? "" : "|") + k.name;
+				if (now != g_hphKindsSeen) {
+					for (auto it = g_hphChecked.begin(); it != g_hphChecked.end();)
+						it = it->second == "none" ? g_hphChecked.erase(it) : std::next(it);
+					g_hphKindsSeen = now;
+				}
+			}
 			g_hphTodo.clear();
 			g_hphAt = 0;
 			g_hphNow.clear();
@@ -623,15 +648,40 @@ namespace Heads
 						std::vector<std::string> refs;
 						std::vector<int>         idx;
 						for (int i = 0; i < static_cast<int>(kinds.size()); ++i)
-							if ((pass == 0) == (t.c.sex == -1 || kinds[i].sex == t.c.sex)) {
+							if (!kinds[i].transfer && (pass == 0) == (t.c.sex == -1 || kinds[i].sex == t.c.sex)) {
 								refs.push_back(kinds[i].tri);
 								idx.push_back(i);
 							}
 						if (const int m = refs.empty() ? -1 : DeepFit::TriMatch(t.c.tri, refs); m >= 0)
 							kind = idx[m];
 					}
+					// 1.2.11: no copy of a head with a rig: one of its own shape DeepFit can make a rig for (the same vertex count
+					// and about the same size as the template says)
+					if (kind < 0) {
+						int   nv = 0;
+						float sz[3]{};
+						bool  read = false;
+						for (int i = 0; i < static_cast<int>(kinds.size()) && kind < 0; ++i) {
+							const auto& k = kinds[i];
+							if (!k.transfer || k.verts <= 0 || (t.c.sex != -1 && k.sex != t.c.sex))
+								continue;
+							if (!read) {
+								read = true;
+								if (!DeepFit::TriInfo(t.c.tri, nv, sz))
+									break;
+							}
+							if (nv == k.verts && std::fabs(sz[0] - k.size[0]) < 0.6f && std::fabs(sz[1] - k.size[1]) < 0.6f && std::fabs(sz[2] - k.size[2]) < 0.6f)
+								kind = i;
+						}
+					}
 					if (kind >= 0 && DeepFit::GameFileHas(t.c.mesh, kinds[kind].firstBone))
 						kind = -1;   // it kept High Poly Head's bones: it works as it is
+					if (kind < 0 && Config::get().debugLog) {   // 1.2.11: what it is (for adding a template for a head many mods use)
+						int   nv = 0;
+						float sz[3]{};
+						if (DeepFit::TriInfo(t.c.tri, nv, sz))
+							logs::info("DeepFit: head copies - {} ({}, {}): no rig - {} vertices, size {:.2f} x {:.2f} x {:.2f}", t.c.mesh, t.c.name, t.c.source, nv, sz[0], sz[1], sz[2]);
+					}
 					g_hphChecked[t.c.mesh] = kind >= 0 ? kinds[kind].name : std::string("none");
 				}
 				t.c.hphKind = kind;
@@ -918,6 +968,16 @@ namespace Heads
 		std::error_code   ec;
 		std::filesystem::create_directories(Dir(), ec);
 		const std::string base = "Custom - " + safeName(c.source) + " - " + safeName(c.name);
+		// 1.2.11: a head of its own shape: its rig .tri made now, from the player's own copy of the head
+		std::string rigTri = k.tri;
+		if (k.transfer) {
+			rigTri = "Actors\\Character\\FaceGenMorphs\\Morphs\\DeepFit\\Generated\\DF_Rig_" + safeName(c.source) + "_" + safeName(c.name) + ".tri";
+			for (auto& ch : rigTri)
+				if (ch == ' ' || ch == ',')
+					ch = '_';
+			if (DeepFit::TransferRigTri(k.tri, c.tri, rigTri, k.feature, "BigAah") < 0.0f)
+				return false;
+		}
 		std::filesystem::path p = std::filesystem::path(Dir()) / (base + ".ini");
 		for (int n = 2; std::filesystem::exists(p, ec) && n < 100; ++n)
 			p = std::filesystem::path(Dir()) / (base + " " + std::to_string(n) + ".ini");
@@ -942,7 +1002,7 @@ namespace Heads
 			if (!f)
 				return false;
 			f << "; DeepFit head profile - a copy of a supported head (" << k.type << ") without the mouth bones, added " << (automatic ? "by DeepFit at the game's start" : "from the DeepFit menu") << ".\n"
-			  << "; DeepFit makes the bones itself and moves the face through the rig morphs in " << k.tri << "\n"
+			  << "; DeepFit makes the bones itself and moves the face through the rig morphs in " << rigTri << (k.transfer ? " (made on this PC from this head)" : "") << "\n"
 			  << "; (handed to its .tri by DeepFit_HPHCopies.ini, and to MFEE at once the first time the face is fitted).\n"
 			  << "; Its settings start as " << k.type << " " << k.name << "'s (" << (from.empty() ? std::string("the main settings") : from) << "). Delete it from the menu to drop it (it is not added again).\n\n"
 			  << "[Head]\n"
@@ -957,13 +1017,13 @@ namespace Heads
 			  << "Sex = any\n"
 			  << (k.jawDrop.empty() ? std::string() : "JawDrop = " + k.jawDrop + "\n")
 			  << "HeadTri = " << c.tri << "\n"
-			  << "RigTri = " << k.tri << "\n"
+			  << "RigTri = " << rigTri << "\n"
 			  << (k.settingsFrom.empty() ? std::string() : "SettingsFrom = " + k.settingsFrom + "\n") << "\n"
 			  << "[Bones]\n" << sectionText(k.file, "Bones") << "\n"
 			  << "[Rig]\n" << sectionText(k.file, "Rig") << "\n"
 			  << "[Settings]\n" << settings;
 		}
-		if (!hphIniLine(c.tri, k.tri, true)) {
+		if (!hphIniLine(c.tri, rigTri, true)) {
 			std::filesystem::remove(p, ec);
 			return false;
 		}

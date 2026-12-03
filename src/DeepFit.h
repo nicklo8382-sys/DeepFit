@@ -97,6 +97,12 @@ namespace DeepFit
 	bool     HphScanning();
 	int      TriMatch(const std::string& a_headTri, const std::vector<std::string>& a_refTris);   // the reference .tri with the same vertices (-1 none)
 	bool     GameFileHas(const std::string& a_relToMeshes, const std::string& a_text);         // the file (loose or in a BSA) has this text in it
+	// 1.2.11: a head .tri's vertex count and size (its box), and DeepFit's morphs moved onto another head from a reference
+	// head's (a head of another shape - COR's man - that no rig ships for): written on the player's PC from the head they have
+	// (its shape is never shipped). Returns how well the heads lined up (the median gap, units), or -1 if it could not
+	bool     TriInfo(const std::string& a_tri, int& a_verts, float a_size[3]);
+	float    TransferRigTri(const std::string& a_refTri, const std::string& a_headTri, const std::string& a_outRelToMeshes,
+		const std::string& a_refFeature, const std::string& a_feature);
 	void     RequestBeardHandOver();   // 0.6.4: the Beards page's button - his beards' files handed to MFEE again, next frame
 	void     LinkStaticBeards();   // 0.6.6: at data loaded - static beard parts named their expression files
 	void     RequestMawUpdate();   // 0.6.5: the maw's settings changed - put on / taken off / tongue swapped, next frame

@@ -853,7 +853,9 @@ namespace
 				return i;
 			if (n.size() > suf.size() && endsWith(n, suf) && n[n.size() - suf.size() - 1] == ' ') {
 				std::string_view before = n.substr(0, n.size() - suf.size() - 1);
-				if (!endsWith(before, "Pre"))
+				// 1.2.11: nor DeepFit's maw's own bones ("DF Rim Upper Lip Center", and a physics mod's renamed copies of them)
+				// - taken for his lips, his lips were never moved and his mouth was read 40-60 units off (a tester's maw)
+				if (!endsWith(before, "Pre") && !endsWith(before, "DF Rim") && !endsWith(before, "DF Mouth"))
 					return i;
 			}
 		}
@@ -974,7 +976,8 @@ namespace
 			bool stale = false;
 			// 0.6.5: only in a scene (or the test page) - outside one his mouth is not fitted, and the check is done again
 			// on the scene's first frame
-			if (live && (r.inScene || g_preview.on) && g_clock - r.skinCheckAt > 0.5) {   // 0.4.9: still the lip bones his face is drawn with?
+			// (1.2.10: every 0.15 s, was 0.5 - a physics mod's new copies of the bones went undriven until it was seen)
+			if (live && (r.inScene || g_preview.on) && g_clock - r.skinCheckAt > 0.15) {   // 0.4.9: still the lip bones his face is drawn with?
 				r.skinCheckAt = g_clock;
 				std::unordered_set<const NiAVObject*> skin;
 				skinnedBones(root, skin);
@@ -1008,11 +1011,14 @@ namespace
 						}
 					if (!now)
 						continue;
+					// 1.2.10: carried over as it is - the new copy takes the same offset from its own rest at once, and the fit
+					// goes on from where it was (it restarted from rest: the lips jumped back each time the copies were made)
+					const NiPoint3 off = b.node->local.translate - b.restLocal;
 					b.node->local.translate = b.restLocal;   // (the copy no longer drawn: put back where it was)
 					b.node = NiPointer<NiAVObject>(now);
 					b.parent = NiPointer<NiNode>(now->parent);
 					b.restLocal = now->local.translate;
-					b.cur = 0.0f;
+					now->local.translate = b.restLocal + off;
 					++swapped;
 				}
 				if (swapped > 0 && skin.contains(r.bones[kUpperCenter].node.get())) {
@@ -1273,7 +1279,9 @@ namespace
 				for (auto& c : gn)
 					c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 				// 1.2.7: and a physics collision shape (Schlongs of Skyrim's "peniscollision" - never drawn as his schlong)
-				for (const char* bad : { "strand", "cum", "drip", "drool", "saliva", "fluid", "glint", "sheen", "ball", "scrot", "testic", "sack", "sheath", "collision", "collider" })
+				// 1.2.11: and weapons worn on him (a tester's "Crossbow:0" was weighted to the schlong's bones and read as it)
+				for (const char* bad : { "strand", "cum", "drip", "drool", "saliva", "fluid", "glint", "sheen", "ball", "scrot", "testic", "sack", "sheath", "collision", "collider",
+				         "crossbow", "quiver", "arrow", "bolt", "sword", "dagger", "weapon", "shield", "scabbard", "sheath" })
 					if (gn.find(bad) != std::string::npos) {
 						any = false;
 						if (Config::get().debugLog && !p.told)
@@ -3275,7 +3283,9 @@ namespace
 			// swung the inside of his mouth back and forth. While he is fitted in a scene DeepFit now holds it, in the
 			// animation update after OStim, eased: open while the mouth is full (if "Teeth part" is on), else shut
 			{
-				const float tgt = (cfg.teethOpen && r.teeth) ? 1.0f : 0.0f;
+				// 1.2.10: as far as his jaw is open (not on / off as the shaft went in and out with each stroke - on the game's
+				// own mouth the teeth-open shape moves its whole inside back and up, and it pumped back and forth)
+				const float tgt = cfg.teethOpen && r.inScene ? std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f) : 0.0f;
 				r.teethOpenCur += (tgt - r.teethOpenCur) * (1.0f - std::exp(-delta * 8.0f));
 				// (after the scene it is eased shut first, then given back - let go while open, it stayed open)
 				fw.teeth = (r.inScene || r.teethOpenCur > 0.01f) ? std::clamp(r.teethOpenCur, 0.0f, 1.0f) : -1.0f;
@@ -8042,6 +8052,251 @@ bool DeepFit::GameFileHas(const std::string& a_relToMeshes, const std::string& a
 {
 	const std::vector<char> b = readGameFile(lowerPath(a_relToMeshes));
 	return !a_text.empty() && std::search(b.begin(), b.end(), a_text.begin(), a_text.end()) != b.end();
+}
+
+// 1.2.11 ----------------------------------------------------------------------------------------------------------------
+namespace
+{
+	struct TriFull
+	{
+		std::int32_t                                         nv = 0;
+		std::vector<NiPoint3>                                base;
+		std::vector<char>                                    geo;      // header + vertices + triangles + UVs (no modifiers)
+		std::vector<std::pair<std::string, std::vector<NiPoint3>>> morphs;   // (only the ones asked for, or all)
+	};
+	// a .tri file: its header and geometry (rebuilt without the modifier vertices), and its morphs (all, or those named)
+	bool readTriFull(const std::string& rel, TriFull& t, const std::vector<std::string>* only)
+	{
+		const std::vector<char> b = readGameFile(lowerPath(rel));
+		if (b.size() < 64 || std::memcmp(b.data(), "FRTRI003", 8) != 0)
+			return false;
+		auto i32 = [&](std::size_t o) { std::int32_t v = 0; std::memcpy(&v, b.data() + o, 4); return v; };
+		const std::int32_t nv = i32(8), nt = i32(12), nq = i32(16), nuv = i32(28), fl = i32(32), nm = i32(36), nmv = i32(44);
+		if (nv <= 0 || nv > 200000 || nt < 0 || nq != 0 || nm < 0 || nm > 4000 || nmv < 0)
+			return false;
+		const std::size_t vEnd = 64 + static_cast<std::size_t>(nv) * 12, mvEnd = vEnd + static_cast<std::size_t>(nmv) * 12;
+		const std::size_t tEnd = mvEnd + static_cast<std::size_t>(nt) * 12;
+		const std::size_t uEnd = (fl & 1) ? tEnd + static_cast<std::size_t>(std::max(nuv, 0)) * 8 + static_cast<std::size_t>(nt) * 12 : tEnd;
+		if (uEnd > b.size())
+			return false;
+		t.nv = nv;
+		t.base.resize(nv);
+		for (std::int32_t v = 0; v < nv; ++v) {
+			float f[3];
+			std::memcpy(f, b.data() + 64 + static_cast<std::size_t>(v) * 12, 12);
+			t.base[v] = NiPoint3(f[0], f[1], f[2]);
+		}
+		t.geo.assign(b.begin(), b.begin() + vEnd);
+		t.geo.insert(t.geo.end(), b.begin() + mvEnd, b.begin() + uEnd);
+		const std::int32_t zero = 0;
+		std::memcpy(t.geo.data() + 40, &zero, 4);   // no modifiers
+		std::memcpy(t.geo.data() + 44, &zero, 4);
+		std::size_t o = uEnd;
+		for (std::int32_t m = 0; m < nm; ++m) {
+			if (o + 4 > b.size())
+				break;
+			const std::int32_t l = i32(o);
+			if (l <= 0 || l > 512 || o + 4 + l + 4 + static_cast<std::size_t>(nv) * 6 > b.size())
+				break;
+			std::string name(b.data() + o + 4, b.data() + o + 4 + l);
+			while (!name.empty() && name.back() == '\0')
+				name.pop_back();
+			o += 4 + l;
+			float k = 0.0f;
+			std::memcpy(&k, b.data() + o, 4);
+			o += 4;
+			if (!only || std::find(only->begin(), only->end(), name) != only->end()) {
+				std::vector<NiPoint3> d(nv);
+				for (std::int32_t j = 0; j < nv; ++j) {
+					std::int16_t q[3];
+					std::memcpy(q, b.data() + o + static_cast<std::size_t>(j) * 6, 6);
+					d[j] = NiPoint3(q[0] * k, q[1] * k, q[2] * k);
+				}
+				t.morphs.emplace_back(std::move(name), std::move(d));
+			}
+			o += static_cast<std::size_t>(nv) * 6;
+		}
+		return true;
+	}
+	const std::vector<NiPoint3>* triMorph(const TriFull& t, const std::string& n)
+	{
+		for (auto& [name, d] : t.morphs)
+			if (name == n)
+				return &d;
+		return nullptr;
+	}
+}
+
+bool DeepFit::TriInfo(const std::string& a_tri, int& a_verts, float a_size[3])
+{
+	const std::vector<NiPoint3> v = triBase(a_tri);
+	if (v.empty())
+		return false;
+	NiPoint3 lo = v[0], hi = v[0];
+	for (auto& p : v) {
+		lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y); lo.z = std::min(lo.z, p.z);
+		hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y); hi.z = std::max(hi.z, p.z);
+	}
+	a_verts = static_cast<int>(v.size());
+	a_size[0] = hi.x - lo.x;
+	a_size[1] = hi.y - lo.y;
+	a_size[2] = hi.z - lo.z;
+	return true;
+}
+
+// The head is lined up with the reference (the centres of their boxes, the mean ratio of their sizes, then moved onto the
+// reference surface a few times over); each of its vertices takes the reference's morphs from its 4 nearest reference
+// vertices - nearest by place AND by how far each moves when the jaw opens (the reference's PPA_JawWide against the head's
+// own BigAah), so an upper lip lying close to a lower one is never given the jaw's movement
+float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_headTri, const std::string& a_outRelToMeshes,
+	const std::string& a_refFeature, const std::string& a_feature)
+{
+	const auto t0 = std::chrono::steady_clock::now();
+	TriFull ref, head;
+	const std::vector<std::string> feat{ a_feature, "BigAah", "Aah" };
+	if (!readTriFull(a_refTri, ref, nullptr) || !readTriFull(a_headTri, head, &feat)) {
+		logs::info("DeepFit: rig for {} - could not read {}", a_headTri, ref.nv ? a_headTri : a_refTri);
+		return -1.0f;
+	}
+	const auto& R = ref.base;
+	const auto& C = head.base;
+	auto box = [](const std::vector<NiPoint3>& v, NiPoint3& lo, NiPoint3& hi) {
+		lo = hi = v[0];
+		for (auto& p : v) {
+			lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y); lo.z = std::min(lo.z, p.z);
+			hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y); hi.z = std::max(hi.z, p.z);
+		}
+	};
+	NiPoint3 rlo, rhi, clo, chi;
+	box(R, rlo, rhi);
+	box(C, clo, chi);
+	const NiPoint3 rc = (rlo + rhi) * 0.5f, cc = (clo + chi) * 0.5f;
+	float s = 0.0f;
+	for (int k = 0; k < 3; ++k) {
+		const float rs = k == 0 ? rhi.x - rlo.x : k == 1 ? rhi.y - rlo.y : rhi.z - rlo.z;
+		const float cs = k == 0 ? chi.x - clo.x : k == 1 ? chi.y - clo.y : chi.z - clo.z;
+		s += cs > 1e-3f ? rs / cs / 3.0f : 1.0f / 3.0f;
+	}
+	std::vector<NiPoint3> A(C.size());
+	for (std::size_t i = 0; i < C.size(); ++i)
+		A[i] = (C[i] - cc) * s + rc;
+	auto nearest = [&](const NiPoint3& p, float& d2) {
+		int   best = 0;
+		float bd = 1e30f;
+		for (std::size_t j = 0; j < R.size(); ++j) {
+			const NiPoint3 q = R[j] - p;
+			const float    dd = q.x * q.x + q.y * q.y + q.z * q.z;
+			if (dd < bd) { bd = dd; best = static_cast<int>(j); }
+		}
+		d2 = bd;
+		return best;
+	};
+	for (int it = 0; it < 15; ++it) {   // moved onto the reference: the mean step of the nearest 80%
+		std::vector<std::pair<float, NiPoint3>> st;
+		for (std::size_t i = 0; i < A.size(); i += 4) {
+			float      d2;
+			const int  j = nearest(A[i], d2);
+			st.emplace_back(d2, R[j] - A[i]);
+		}
+		std::sort(st.begin(), st.end(), [](auto& a, auto& b) { return a.first < b.first; });
+		const std::size_t n = std::max<std::size_t>(1, st.size() * 8 / 10);
+		NiPoint3 m;
+		for (std::size_t q = 0; q < n; ++q) m += st[q].second;
+		m = m * (1.0f / static_cast<float>(n));
+		for (auto& p : A) p += m;
+	}
+	std::vector<float> gap;
+	for (std::size_t i = 0; i < A.size(); i += 2) {
+		float d2;
+		nearest(A[i], d2);
+		gap.push_back(std::sqrt(d2));
+	}
+	std::nth_element(gap.begin(), gap.begin() + gap.size() / 2, gap.end());
+	const float med = gap[gap.size() / 2];
+	if (med > 1.0f) {
+		logs::info("DeepFit: rig for {} - its head does not line up with {} (median gap {:.2f}) - not made", a_headTri, a_refTri, med);
+		return -1.0f;
+	}
+	// the jaw: how far each vertex moves with it, each head against its own furthest
+	const auto* jr = triMorph(ref, a_refFeature);
+	const std::vector<NiPoint3>* jc = nullptr;
+	for (auto& n : feat)
+		if (!jc) jc = triMorph(head, n);
+	auto norm01 = [](const std::vector<NiPoint3>* d, std::size_t n) {
+		std::vector<NiPoint3> out(n);
+		if (!d) return out;
+		float mx = 0.0f;
+		for (auto& p : *d) mx = std::max(mx, p.Length());
+		if (mx > 1e-6f)
+			for (std::size_t i = 0; i < n; ++i) out[i] = (*d)[i] * (3.0f / mx);
+		return out;
+	};
+	const auto Fr = norm01(jr && jc ? jr : nullptr, R.size()), Fc = norm01(jr && jc ? jc : nullptr, C.size());
+	constexpr int K = 4;
+	std::vector<std::array<int, K>>   ni(C.size());
+	std::vector<std::array<float, K>> nw(C.size());
+	for (std::size_t i = 0; i < C.size(); ++i) {
+		std::array<float, K> bd;
+		bd.fill(1e30f);
+		std::array<int, K> bi{};
+		for (std::size_t j = 0; j < R.size(); ++j) {
+			const NiPoint3 a = R[j] - A[i], f = Fr[j] - Fc[i];
+			const float    dd = a.x * a.x + a.y * a.y + a.z * a.z + f.x * f.x + f.y * f.y + f.z * f.z;
+			if (dd >= bd[K - 1]) continue;
+			int q = K - 1;
+			while (q > 0 && bd[q - 1] > dd) { bd[q] = bd[q - 1]; bi[q] = bi[q - 1]; --q; }
+			bd[q] = dd;
+			bi[q] = static_cast<int>(j);
+		}
+		float tot = 0.0f;
+		for (int q = 0; q < K; ++q) {
+			nw[i][q] = 1.0f / std::max(bd[q], 1e-6f);   // (squared distances: 1 / d^2)
+			tot += nw[i][q];
+		}
+		for (int q = 0; q < K; ++q) nw[i][q] /= tot;
+		ni[i] = bi;
+	}
+	// written: the head's own geometry (from the player's own file) and the reference's morphs, moved onto it
+	std::vector<char> out = head.geo;
+	const std::int32_t nm = static_cast<std::int32_t>(ref.morphs.size());
+	std::memcpy(out.data() + 36, &nm, 4);
+	for (auto& [name, d] : ref.morphs) {
+		std::vector<NiPoint3> m(C.size());
+		float                 mx = 0.0f;
+		for (std::size_t i = 0; i < C.size(); ++i) {
+			NiPoint3 acc;
+			for (int q = 0; q < K; ++q) acc += d[ni[i][q]] * nw[i][q];
+			m[i] = acc * (1.0f / s);
+			mx = std::max({ mx, std::fabs(m[i].x), std::fabs(m[i].y), std::fabs(m[i].z) });
+		}
+		const float          k = mx > 0.0f ? mx / 32767.0f : 1e-6f;
+		const std::string    nb = name + '\0';
+		const std::int32_t   l = static_cast<std::int32_t>(nb.size());
+		const char*          lp = reinterpret_cast<const char*>(&l);
+		out.insert(out.end(), lp, lp + 4);
+		out.insert(out.end(), nb.begin(), nb.end());
+		const char* kp = reinterpret_cast<const char*>(&k);
+		out.insert(out.end(), kp, kp + 4);
+		for (auto& p : m) {
+			const std::int16_t q[3] = { static_cast<std::int16_t>(std::clamp(std::lround(p.x / k), -32767L, 32767L)),
+				static_cast<std::int16_t>(std::clamp(std::lround(p.y / k), -32767L, 32767L)),
+				static_cast<std::int16_t>(std::clamp(std::lround(p.z / k), -32767L, 32767L)) };
+			const char* qp = reinterpret_cast<const char*>(q);
+			out.insert(out.end(), qp, qp + 6);
+		}
+	}
+	const std::filesystem::path file = std::filesystem::path("Data\\meshes") / a_outRelToMeshes;
+	std::error_code ec;
+	std::filesystem::create_directories(file.parent_path(), ec);
+	std::ofstream f(file, std::ios::binary | std::ios::trunc);
+	if (!f || !f.write(out.data(), static_cast<std::streamsize>(out.size()))) {
+		logs::info("DeepFit: rig for {} - could not write {}", a_headTri, file.string());
+		return -1.0f;
+	}
+	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+	logs::info("DeepFit: rig for {} made from {} ({} morphs, {} vertices, lined up to {:.2f}, jaw guide {}) - {} ({} ms)", a_headTri, a_refTri, nm, C.size(), med,
+		jr && jc ? "yes" : "no", a_outRelToMeshes, ms);
+	return med;
 }
 
 void DeepFit::RequestBeardHandOver() { g_beardHandOver = true; }

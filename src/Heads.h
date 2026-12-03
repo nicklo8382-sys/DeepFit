@@ -79,6 +79,13 @@ struct HphRigKind
 	std::string jawDrop;        // its High Poly Head profile's JawDrop (how far the lower lip drops), if any
 	std::string type = "High Poly Head";   // the head type it is a copy of (the menu's folder under Custom heads)
 	int         sex = 0;
+	// 1.2.11: a head of its own shape (no copy of a head DeepFit ships a rig for - COR's man): "Transfer = <reference .tri>"
+	// - its rig .tri is made on the player's PC from the head they have (Verts / Size tell it; the reference's morphs moved
+	// onto it), never shipped. tri is then the reference
+	bool        transfer = false;
+	int         verts = 0;
+	float       size[3]{};
+	std::string feature = "PPA_JawWide";   // the reference's jaw morph, matched against the head's own BigAah
 };
 
 namespace Heads
