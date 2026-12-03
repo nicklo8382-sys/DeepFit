@@ -239,8 +239,7 @@ namespace
 		std::string           npcKey;                   // 1.2.7: his face (plugin|ID) - his own settings, if he has some
 		mutable Config*       npcCfg = nullptr;
 		mutable std::uint32_t npcCfgAt = 0;
-		int                   squintFace = -1;          // 1.2.7: his face's .tri has a real SquintLeft (1) - modifier 12 left alone
-		const void*           squintFaceOf = nullptr;
+		float                 teethOpenCur = 0.0f;      // 1.2.7: the teeth-open modifier as held (eased)
 		bool                  toldMouth = false;
 		int                   found = 0;
 		bool                  checked = false;
@@ -1430,6 +1429,38 @@ namespace
 				p.shapes.push_back(std::move(shape));
 			}
 		});
+		// 1.2.8: the same shaft twice (a pack's "Penis" and "Creaturepenis" - one mesh in two shapes, drawn on top of each
+		// other): read once, the one with the most vertices kept. Two shapes are the same when their vertices fill the same box
+		if (p.shapes.size() > 1) {
+			auto box = [](const ShaftShape& sh, NiPoint3& lo, NiPoint3& hi) {
+				lo = hi = sh.verts.front().skinPos;
+				for (auto& v : sh.verts) {
+					lo.x = std::min(lo.x, v.skinPos.x); lo.y = std::min(lo.y, v.skinPos.y); lo.z = std::min(lo.z, v.skinPos.z);
+					hi.x = std::max(hi.x, v.skinPos.x); hi.y = std::max(hi.y, v.skinPos.y); hi.z = std::max(hi.z, v.skinPos.z);
+				}
+			};
+			std::sort(p.shapes.begin(), p.shapes.end(), [](const ShaftShape& a, const ShaftShape& b) { return a.verts.size() > b.verts.size(); });
+			std::vector<ShaftShape> kept;
+			for (auto& sh : p.shapes) {
+				NiPoint3 lo, hi;
+				box(sh, lo, hi);
+				bool dup = false;
+				for (auto& k : kept) {
+					NiPoint3 klo, khi;
+					box(k, klo, khi);
+					if (len(lo - klo) < 0.3f && len(hi - khi) < 0.3f) {
+						dup = true;
+						if (Config::get().debugLog && !p.told)
+							logs::info("DeepFit: {} is the same shaft as {} - read once", sh.geom && sh.geom->name.c_str() ? sh.geom->name.c_str() : "?",
+								k.geom && k.geom->name.c_str() ? k.geom->name.c_str() : "?");
+						break;
+					}
+				}
+				if (!dup)
+					kept.push_back(std::move(sh));
+			}
+			p.shapes = std::move(kept);
+		}
 		// 0.3.1: his thickness, from the mesh itself (skin space: no bones needed): the spread of the shaft vertices round
 		// the line through them, the outer part (a few inner ones do not shrink it)
 		std::vector<NiPoint3> all;
@@ -2651,6 +2682,7 @@ namespace
 	struct FaceWant
 	{
 		float want[8] = {};
+		float teeth = -1.0f;   // 1.2.7: the teeth-open modifier (12) held at this (-1: left to the game / OStim)
 	};
 	struct FaceState
 	{
@@ -2658,6 +2690,9 @@ namespace
 		bool  on = false, wanted = false;
 		int   ph = -1;                                // 0.4.5: his jaw opened with a phoneme (a head without DeepFit's morphs)
 		float phWant = 0.0f, phBase = 0.0f, phSent = -1.0f;
+		float teeth = 0.0f;   // 1.2.7
+		bool  teethOn = false;
+		double teethAt = -1e9;   // (when it was last asked for - not fitted for a second: given back)
 	};
 	std::mutex                              g_faceLock;
 	std::unordered_map<FormID, FaceState>   g_face;
@@ -2671,13 +2706,18 @@ namespace
 		std::lock_guard lk(g_faceLock);
 		auto it = g_face.find(id);
 		if (it == g_face.end()) {
-			if (!any)
+			if (!any && fw.teeth < 0.0f)
 				return;
 			it = g_face.emplace(id, FaceState{}).first;
 			g_faceN = static_cast<int>(g_face.size());
 		}
 		std::copy(std::begin(fw.want), std::end(fw.want), it->second.want);
 		it->second.wanted = any;
+		it->second.teethOn = fw.teeth >= 0.0f;   // 1.2.7
+		if (fw.teeth >= 0.0f) {
+			it->second.teeth = fw.teeth;
+			it->second.teethAt = g_clock;
+		}
 	}
 
 	// 0.4.5: his jaw by a phoneme (0-1), for a head whose profile names one (its own morphs are not there)
@@ -2733,7 +2773,14 @@ namespace
 			if (f.phWant <= 0.005f)
 				f.ph = -1;   // given back
 		}
-		f.on = f.wanted || f.ph >= 0;
+		if (f.teethOn && g_clock - f.teethAt > 0.25) {   // no longer asked for (out of the scene): eased shut, then given back
+			f.teeth = std::max(0.0f, f.teeth - 0.08f);
+			if (f.teeth <= 0.0f)
+				f.teethOn = false;
+		}
+		if (f.teethOn && fg->modifierKeyFrame.count > 12)   // 1.2.7: the teeth-open modifier, held while he is fitted in a scene
+			fg->modifierKeyFrame.SetValue(12, f.teeth);
+		f.on = f.wanted || f.ph >= 0 || f.teethOn;
 		if (!f.on) {   // given back: forget him
 			g_face.erase(it);
 			g_faceN = static_cast<int>(g_face.size());
@@ -3202,29 +3249,6 @@ namespace
 		}
 	}
 
-	// 1.2.7: the teeth-open modifier (12) is the game's SquintLeft - SMP Head's mouth parts open the teeth with it, but a face
-	// whose own .tri has a real SquintLeft (High Poly Head and its copies, the game's heads) squinted its left eye with it,
-	// and with OStim's expressions setting it too in some frames, his left eye twitched and the teeth jumped. Such a face
-	// is left alone (DeepFit Teeth moves the teeth there)
-	struct TriMorphs;
-	std::shared_ptr<TriMorphs> loadTri(const std::string& rel);
-	float                      triSquintLeft(const TriMorphs& t);
-	bool faceSquints(Actor* act)
-	{
-		auto* base = act ? act->GetActorBase() : nullptr;
-		auto* hp = base ? base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace) : nullptr;
-		if (!hp)
-			return false;
-		for (auto mi : { BGSHeadPart::MorphIndex::kDefaultMorph, BGSHeadPart::MorphIndex::kRaceMorph, BGSHeadPart::MorphIndex::kChargenMorph }) {
-			const char* tri = hp->morphs[mi].GetModel();
-			if (!tri || !*tri)
-				continue;
-			if (auto t = loadTri(tri); t && triSquintLeft(*t) > 0.02f)
-				return true;
-		}
-		return false;
-	}
-
 	// 0.2.0: hand the mouth morphs to MFEE (its Papyrus function, on the game thread we run on) and the teeth modifier
 	// to the face; only when a value has really changed, at most 20 times a second
 	void sendMouth(Receiver& r, float delta)
@@ -3240,24 +3264,22 @@ namespace
 			if (r.profile >= 0 && r.profile < static_cast<int>(hs.size()) && hs[r.profile].jawPhoneme >= 0)
 				setJawWant(act->GetFormID(), hs[r.profile].jawPhoneme, std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f));
 		}
-		if (r.squintFace < 0 || r.squintFaceOf != act->GetActorBase())   // 1.2.7
-		{
-			r.squintFaceOf = act->GetActorBase();
-			r.squintFace = faceSquints(act.get()) ? 1 : 0;
-			if (r.squintFace == 1 && cfg.debugLog)
-				logs::info("DeepFit: {:08X}'s face squints its left eye with the teeth-open modifier - not used on him", act->GetFormID());
-		}
-		if (auto* fg = act->GetFaceGenAnimationData(); fg && cfg.teethOpen && (r.teeth || r.teethSent)) {   // 0.2.1: only while in use, and once to close
-			const bool open = r.teeth && r.squintFace == 0;
-			if (open || r.teethSent)
-				fg->modifierKeyFrame.SetValue(12, open ? 1.0f : 0.0f);
-			r.teethSent = open;
-		}
 		// 0.4.0: his face reacts - eyes close and brows lift the deeper it goes, eyes clench and brows knit in a gag.
 		// 0.4.2: worked out here, put on his face in the game's animation update (setFace); written from here they were
 		// overwritten by OStim's expressions / blinking in some frames and not others - the eyes and brows flickered
 		{
 			FaceWant fw;
+			// 1.2.7: the teeth-open modifier (12, the game's SquintLeft) - DeepFit's mouth parts open the teeth with it,
+			// and a head's own SquintLeft squints the left eye a little. Set from here it fought OStim's expressions (which
+			// set SquintLeft too) frame by frame: the eye twitched and the teeth jumped; left to OStim, its expressions
+			// swung the inside of his mouth back and forth. While he is fitted in a scene DeepFit now holds it, in the
+			// animation update after OStim, eased: open while the mouth is full (if "Teeth part" is on), else shut
+			{
+				const float tgt = (cfg.teethOpen && r.teeth) ? 1.0f : 0.0f;
+				r.teethOpenCur += (tgt - r.teethOpenCur) * (1.0f - std::exp(-delta * 8.0f));
+				// (after the scene it is eased shut first, then given back - let go while open, it stayed open)
+				fw.teeth = (r.inScene || r.teethOpenCur > 0.01f) ? std::clamp(r.teethOpenCur, 0.0f, 1.0f) : -1.0f;
+			}
 			if (cfg.faceReact) {
 				const double tk = g_clock - r.gagAt;
 				const float  gag = (cfg.gagTime > 0.0f && tk >= 0.0 && tk < cfg.gagTime) ? std::sin(3.14159f * static_cast<float>(tk / cfg.gagTime)) * std::min(r.gagK, 1.0f) : 0.0f;

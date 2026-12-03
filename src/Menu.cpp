@@ -1554,7 +1554,7 @@ namespace DeepFit::Menu
 			// the few most often changed, at the top
 			ImGuiMCP::SeparatorText(T("Quick settings"));
 			ch |= Check("Teeth part while the mouth is full", &c.teethOpen);
-			Help("The game's own teeth-open shape is set while the shaft is in his mouth, so the teeth part round it. Heads whose own face squints its left eye with that shape (High Poly Head and its copies) are left alone.");
+			Help("The game's own teeth-open shape is set while the shaft is in his mouth, so the teeth part round it. Off: held shut through the scene.");
 			ch |= Check("Hide his teeth during a scene", &c.teethHide);
 			Help("His teeth (the parts named in TeethParts) are hidden while he is in a scene and shown again after.");
 			{
