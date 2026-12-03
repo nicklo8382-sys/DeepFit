@@ -236,6 +236,11 @@ namespace
 		float                 sendTimer = 0.0f;
 		bool                  teeth = false;
 		bool                  teethSent = false;
+		std::string           npcKey;                   // 1.2.7: his face (plugin|ID) - his own settings, if he has some
+		mutable Config*       npcCfg = nullptr;
+		mutable std::uint32_t npcCfgAt = 0;
+		int                   squintFace = -1;          // 1.2.7: his face's .tri has a real SquintLeft (1) - modifier 12 left alone
+		const void*           squintFaceOf = nullptr;
 		bool                  toldMouth = false;
 		int                   found = 0;
 		bool                  checked = false;
@@ -393,8 +398,18 @@ namespace
 		return (r.profile >= 0 && r.profile < static_cast<int>(h.size())) ? h[r.profile].jawDrop : 4.1f;
 	}
 
+	std::string faceKey(TESNPC* face);   // (below)
 	Config& cfgOf(const Receiver& r)
 	{
+		// 1.2.7: his own settings over his head's (the Selected NPC page), looked up again only when any change
+		if (!r.npcKey.empty()) {
+			if (const std::uint32_t st = Heads::NpcStamp(); r.npcCfgAt != st) {
+				r.npcCfg = Heads::NpcConfig(r.npcKey, r.profile);
+				r.npcCfgAt = st;
+			}
+			if (r.npcCfg)
+				return *r.npcCfg;
+		}
 		auto& h = Heads::All();
 		return (r.profile >= 0 && r.profile < static_cast<int>(h.size())) ? h[r.profile].cfg : Config::of(r.female);
 	}
@@ -974,6 +989,41 @@ namespace
 			}
 			if (live && !stale)
 				return &r;
+			// 1.2.7: his face is now drawn with other copies of the same mouth bones (a physics mod such as SMP makes its
+			// own renamed copies of a head's bones, and can make them again and again): the bones DeepFit drives are
+			// switched to the ones the face is drawn with, in place - not the whole mouth found again. That rebuild re-did
+			// his mouth part every time, the copies were made again, and his mouth flickered (Hroldar: every second)
+			if (live && stale && r.rig.empty()) {
+				std::unordered_set<const NiAVObject*> skin;
+				skinnedBones(root, skin);
+				int swapped = 0;
+				for (int i = 0; i < r.nspecs(); ++i) {
+					auto& b = r.bones[i];
+					if (!b.valid || !b.node || skin.contains(b.node.get()))
+						continue;
+					NiAVObject* now = nullptr;
+					for (auto* o : skin)
+						if (o && o->parent && matchSpecGuarded(o, r.specs) == i) {
+							now = const_cast<NiAVObject*>(o);
+							break;
+						}
+					if (!now)
+						continue;
+					b.node->local.translate = b.restLocal;   // (the copy no longer drawn: put back where it was)
+					b.node = NiPointer<NiAVObject>(now);
+					b.parent = NiPointer<NiNode>(now->parent);
+					b.restLocal = now->local.translate;
+					b.cur = 0.0f;
+					++swapped;
+				}
+				if (swapped > 0 && skin.contains(r.bones[kUpperCenter].node.get())) {
+					static std::unordered_map<FormID, int> told;
+					if (Config::get().debugLog && told[actor->GetFormID()]++ < 3)
+						logs::info("DeepFit: {:08X}'s face is drawn with other copies of its mouth bones ({}, {} bones) - DeepFit moves those now",
+							actor->GetFormID(), r.bones[kUpperCenter].node->name.c_str(), swapped);
+					return &r;
+				}
+			}
 			if (Config::get().debugLog && stale)
 				logs::info("DeepFit: {:08X}'s face is drawn with other lip bones than DeepFit had - finding them again", actor->GetFormID());
 			else if (Config::get().debugLog)
@@ -1027,6 +1077,11 @@ namespace
 				}
 			}
 			r.profile = Heads::Find(race, mesh, fem);
+			r.npcKey.clear();   // 1.2.7
+			r.npcCfgAt = 0;
+			if (auto* base = actor->GetActorBase(); base && !actor->IsPlayerRef())
+				if (auto* face = base->GetRootFaceNPC())
+					r.npcKey = faceKey(face);
 			Heads::NoteSeen(mesh);   // 1.2.1: the menu's custom-head finder marks the heads seen in game
 			r.specs = specsFor(r.profile);
 			static std::unordered_set<FormID> told;   // once per actor, not on every 2 s retry of a head without the bones
@@ -1218,7 +1273,8 @@ namespace
 				std::string gn = geom->name.c_str() ? geom->name.c_str() : "";
 				for (auto& c : gn)
 					c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-				for (const char* bad : { "strand", "cum", "drip", "drool", "saliva", "fluid", "glint", "sheen", "ball", "scrot", "testic", "sack", "sheath" })
+				// 1.2.7: and a physics collision shape (Schlongs of Skyrim's "peniscollision" - never drawn as his schlong)
+				for (const char* bad : { "strand", "cum", "drip", "drool", "saliva", "fluid", "glint", "sheen", "ball", "scrot", "testic", "sack", "sheath", "collision", "collider" })
 					if (gn.find(bad) != std::string::npos) {
 						any = false;
 						if (Config::get().debugLog && !p.told)
@@ -3146,6 +3202,29 @@ namespace
 		}
 	}
 
+	// 1.2.7: the teeth-open modifier (12) is the game's SquintLeft - SMP Head's mouth parts open the teeth with it, but a face
+	// whose own .tri has a real SquintLeft (High Poly Head and its copies, the game's heads) squinted its left eye with it,
+	// and with OStim's expressions setting it too in some frames, his left eye twitched and the teeth jumped. Such a face
+	// is left alone (DeepFit Teeth moves the teeth there)
+	struct TriMorphs;
+	std::shared_ptr<TriMorphs> loadTri(const std::string& rel);
+	float                      triSquintLeft(const TriMorphs& t);
+	bool faceSquints(Actor* act)
+	{
+		auto* base = act ? act->GetActorBase() : nullptr;
+		auto* hp = base ? base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace) : nullptr;
+		if (!hp)
+			return false;
+		for (auto mi : { BGSHeadPart::MorphIndex::kDefaultMorph, BGSHeadPart::MorphIndex::kRaceMorph, BGSHeadPart::MorphIndex::kChargenMorph }) {
+			const char* tri = hp->morphs[mi].GetModel();
+			if (!tri || !*tri)
+				continue;
+			if (auto t = loadTri(tri); t && triSquintLeft(*t) > 0.02f)
+				return true;
+		}
+		return false;
+	}
+
 	// 0.2.0: hand the mouth morphs to MFEE (its Papyrus function, on the game thread we run on) and the teeth modifier
 	// to the face; only when a value has really changed, at most 20 times a second
 	void sendMouth(Receiver& r, float delta)
@@ -3161,9 +3240,18 @@ namespace
 			if (r.profile >= 0 && r.profile < static_cast<int>(hs.size()) && hs[r.profile].jawPhoneme >= 0)
 				setJawWant(act->GetFormID(), hs[r.profile].jawPhoneme, std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f));
 		}
+		if (r.squintFace < 0 || r.squintFaceOf != act->GetActorBase())   // 1.2.7
+		{
+			r.squintFaceOf = act->GetActorBase();
+			r.squintFace = faceSquints(act.get()) ? 1 : 0;
+			if (r.squintFace == 1 && cfg.debugLog)
+				logs::info("DeepFit: {:08X}'s face squints its left eye with the teeth-open modifier - not used on him", act->GetFormID());
+		}
 		if (auto* fg = act->GetFaceGenAnimationData(); fg && cfg.teethOpen && (r.teeth || r.teethSent)) {   // 0.2.1: only while in use, and once to close
-			fg->modifierKeyFrame.SetValue(12, r.teeth ? 1.0f : 0.0f);
-			r.teethSent = r.teeth;
+			const bool open = r.teeth && r.squintFace == 0;
+			if (open || r.teethSent)
+				fg->modifierKeyFrame.SetValue(12, open ? 1.0f : 0.0f);
+			r.teethSent = open;
 		}
 		// 0.4.0: his face reacts - eyes close and brows lift the deeper it goes, eyes clench and brows knit in a gag.
 		// 0.4.2: worked out here, put on his face in the game's animation update (setFace); written from here they were
@@ -4253,6 +4341,7 @@ namespace
 	{
 		std::uint32_t                                            nv = 0;
 		std::unordered_map<std::string, std::vector<NiPoint3>>   d;   // DeepFit's morphs only: name -> delta per vertex at 100
+		float                                                    squintLeft = 0.0f;   // 1.2.7: the most its SquintLeft moves a vertex
 	};
 
 	std::string lowerPath(std::string s)
@@ -4341,6 +4430,8 @@ namespace
 			p += NiPoint3(m[0], m[1], m[2]);
 	}
 
+	float triSquintLeft(const TriMorphs& t) { return t.squintLeft; }
+
 	// a .tri file (FRTRI003): its morphs that DeepFit drives
 	std::shared_ptr<TriMorphs> loadTri(const std::string& rel)
 	{
@@ -4378,6 +4469,13 @@ namespace
 			float k = 0.0f;
 			std::memcpy(&k, b.data() + o, 4);
 			o += 4;
+			if (name == "SquintLeft")   // 1.2.7
+				for (std::int32_t j = 0; j < nv; ++j) {
+					std::int16_t q[3];
+					std::memcpy(q, b.data() + o + static_cast<std::size_t>(j) * 6, 6);
+					for (auto c : q)
+						t->squintLeft = std::max(t->squintLeft, std::fabs(c * k));
+				}
 			if (ours.contains(name) || name.rfind("DFRig", 0) == 0) {   // (1.1: and a rigged head's rig morphs)
 				auto& v = t->d[name];
 				v.resize(nv);
@@ -7498,6 +7596,19 @@ namespace
 		if (actor && !actor->IsPlayerRef()) {   // 0.6.9p: its beards, for the hide list
 			s.beardKey = beardFaceKey(actor);
 			s.beards = beardsListed(actor);
+			// 1.2.7: the head profile it is fitted with (as getReceiver finds it), for the Selected NPC page's head settings
+			std::string race;
+			if (auto* rc = actor->GetRace(); rc && rc->GetFormEditorID())
+				race = rc->GetFormEditorID();
+			if (auto* base = actor->GetActorBase()) {
+				s.female = base->GetSex() == SEX::kFemale;
+				if (auto* hp = base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace); hp && hp->GetModel()) {
+					s.headMesh = hp->GetModel();
+					if (hp->flags.any(BGSHeadPart::Flag::kFemale) && !hp->flags.any(BGSHeadPart::Flag::kMale))
+						s.female = true;
+				}
+			}
+			s.profile = Heads::Find(race, s.headMesh, s.female);
 		}
 		std::lock_guard lk(g_selLock);
 		g_sel = s;

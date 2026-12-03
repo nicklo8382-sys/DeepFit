@@ -390,8 +390,14 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 
 void Config::save()
 {
-	if (!ownFile.empty())   // 0.4.6: a head profile: only its per-head settings, into its own file
+	if (!npcKey.empty()) {   // 1.2.7: a character's own settings: what differs from his head's
+		Heads::NpcSave(npcKey);
+		return;
+	}
+	if (!ownFile.empty()) {   // 0.4.6: a head profile: only its per-head settings, into its own file
 		saveTo(ownFile, true);
+		Heads::HeadSettingsChanged();   // 1.2.7: characters with their own settings over it take it
+	}
 	else if (isFemale)
 		saveTo(kFemaleIni, true);
 	else {

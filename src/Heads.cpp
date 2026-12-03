@@ -4,6 +4,8 @@
 #include <mutex>
 #include <map>
 #include <set>
+#include <atomic>
+#include <fstream>
 
 namespace
 {
@@ -16,6 +18,7 @@ namespace
 	std::mutex                 g_hphLock;
 	std::map<std::string, int> g_hphFound;
 	int                        g_hphGen = 0;
+	std::atomic<std::uint32_t> g_npcChg{ 1 }, g_headChg{ 1 };   // 1.2.7: characters' own settings / head settings changed
 
 	std::string trim(const std::string& s)
 	{
@@ -268,6 +271,7 @@ namespace Heads
 
 	void SyncAll()
 	{
+		++g_headChg;   // 1.2.7: characters' own settings are built again over them
 		for (auto& h : g_heads) {
 			const auto mine = h.cfg.keyValues(true);
 			const std::string file = h.cfg.ownFile;
@@ -993,6 +997,163 @@ namespace Heads
 			return src->name;
 		return g_heads[i].settingsFrom.empty() ? std::string("No-profile fallback (men)") : std::string();   // (its head's profile is gone: nothing to take)
 	}
+
+	// 1.2.7 ---------------------------------------------------------------------------------------------------------------
+	namespace
+	{
+		struct NpcOv
+		{
+			std::string                                      name, head;   // his name, his head profile's file (for reading)
+			std::vector<std::pair<std::string, std::string>> keys;         // what differs from his head's
+			Config                                           eff;          // his head's with those over it
+			bool                                             active = false;
+			int                                              profile = -1;
+			std::uint32_t                                    builtAt = 0xFFFFFFFFu;
+		};
+		std::mutex                    g_npcLock;
+		std::map<std::string, NpcOv>  g_npcOv;   // (entries are never erased - the game may hold a pointer to one)
+		bool                          g_npcRead = false;
+		constexpr const char*         kNpcFile = "Data/SKSE/Plugins/DeepFit_NPCSettings.ini";
+
+		std::uint32_t stampNow() { return g_npcChg.load() * 2654435761u + g_headChg.load() * 40503u + static_cast<std::uint32_t>(g_gen); }
+
+		void npcRead()   // (under g_npcLock)
+		{
+			if (g_npcRead)
+				return;
+			g_npcRead = true;
+			std::ifstream in(kNpcFile);
+			std::string   line;
+			NpcOv*        cur = nullptr;
+			while (std::getline(in, line)) {
+				line = trim(line);
+				if (line.empty() || line[0] == ';' || line[0] == '#')
+					continue;
+				if (line.front() == '[' && line.back() == ']') {
+					cur = &g_npcOv[line.substr(1, line.size() - 2)];
+					cur->active = true;
+					continue;
+				}
+				const auto eq = line.find('=');
+				if (!cur || eq == std::string::npos)
+					continue;
+				const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+				if (k == "Name")
+					cur->name = v;
+				else if (k == "Head")
+					cur->head = v;
+				else if (Config::isLookKey(k))
+					cur->keys.emplace_back(k, v);
+			}
+		}
+		void npcWrite()   // (under g_npcLock)
+		{
+			std::ofstream out(kNpcFile, std::ios::binary | std::ios::trunc);
+			if (!out)
+				return;
+			out << "; DeepFit - characters' own settings (the Selected NPC page): only what differs from their head's settings.\r\n";
+			out << "; Each section is a character's face (plugin|ID). Delete a section to give him his head's settings again.\r\n";
+			for (auto& [key, o] : g_npcOv) {
+				if (!o.active)
+					continue;
+				out << "\r\n[" << key << "]\r\n";
+				if (!o.name.empty())
+					out << "Name = " << o.name << "\r\n";
+				if (!o.head.empty())
+					out << "Head = " << o.head << "\r\n";
+				for (auto& [k, v] : o.keys)
+					out << k << " = " << v << "\r\n";
+			}
+		}
+		const Config& headCfg(int profile)
+		{
+			return (profile >= 0 && profile < static_cast<int>(g_heads.size())) ? g_heads[profile].cfg : Config::get();
+		}
+		void npcBuild(const std::string& key, NpcOv& o, int profile)   // (under g_npcLock)
+		{
+			const std::uint32_t st = stampNow();
+			if (o.builtAt == st && o.profile == profile)
+				return;
+			o.eff = headCfg(profile);
+			o.eff.ownFile.clear();
+			o.eff.isFemale = false;
+			o.eff.npcKey = key;
+			for (auto& [k, v] : o.keys)
+				o.eff.applyKey(k, v);
+			o.profile = profile;
+			o.builtAt = st;
+			if (profile >= 0 && profile < static_cast<int>(g_heads.size()))
+				o.head = std::filesystem::path(g_heads[profile].file).filename().string();
+		}
+	}
+
+	Config* NpcConfig(const std::string& key, int profile)
+	{
+		if (key.empty())
+			return nullptr;
+		std::lock_guard lk(g_npcLock);
+		npcRead();
+		auto it = g_npcOv.find(key);
+		if (it == g_npcOv.end() || !it->second.active)
+			return nullptr;
+		npcBuild(key, it->second, profile);
+		return &it->second.eff;
+	}
+	Config* NpcMake(const std::string& key, int profile, const std::string& name)
+	{
+		if (key.empty())
+			return nullptr;
+		std::lock_guard lk(g_npcLock);
+		npcRead();
+		auto& o = g_npcOv[key];
+		if (!o.active) {
+			o.active = true;
+			o.keys.clear();
+			o.builtAt = 0xFFFFFFFFu;
+			++g_npcChg;
+		}
+		if (!name.empty())
+			o.name = name;
+		npcBuild(key, o, profile);
+		npcWrite();
+		logs::info("DeepFit: {} ({}) has settings of his own now", o.name, key);
+		return &o.eff;
+	}
+	void NpcSave(const std::string& key)
+	{
+		std::lock_guard lk(g_npcLock);
+		auto it = g_npcOv.find(key);
+		if (it == g_npcOv.end() || !it->second.active)
+			return;
+		auto&      o = it->second;
+		const auto mine = o.eff.keyValues(true), his = headCfg(o.profile).keyValues(true);
+		o.keys.clear();
+		for (std::size_t i = 0; i < mine.size() && i < his.size(); ++i)
+			if (mine[i].second != his[i].second)
+				o.keys.push_back(mine[i]);
+		npcWrite();
+	}
+	void NpcDrop(const std::string& key)
+	{
+		std::lock_guard lk(g_npcLock);
+		npcRead();
+		auto it = g_npcOv.find(key);
+		if (it == g_npcOv.end() || !it->second.active)
+			return;
+		it->second.active = false;
+		it->second.keys.clear();
+		++g_npcChg;
+		npcWrite();
+		logs::info("DeepFit: {} ({}) has his head's settings again", it->second.name, key);
+	}
+	int NpcDiffCount(const std::string& key)
+	{
+		std::lock_guard lk(g_npcLock);
+		auto it = g_npcOv.find(key);
+		return it == g_npcOv.end() || !it->second.active ? 0 : static_cast<int>(it->second.keys.size());
+	}
+	std::uint32_t NpcStamp() { return stampNow(); }
+	void          HeadSettingsChanged() { ++g_headChg; }
 
 	bool CopySourceSettings(std::size_t i)
 	{

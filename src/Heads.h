@@ -116,4 +116,14 @@ namespace Heads
 	int                       Find(const std::string& raceEditorID, const std::string& headMesh, bool female);
 	void                      SyncAll();                   // the shared settings changed: every profile takes them
 	const char*               Dir();
+	// 1.2.7: one character's own settings over his head's (a scar or a piercing: a mouth a little unlike the others with
+	// that head). Only the settings that differ from the head's are kept (DeepFit_NPCSettings.ini, a section per character),
+	// so the rest still follow the head's as it is changed. The key is his face's (plugin|ID), as the maw and beards use
+	Config*                   NpcConfig(const std::string& key, int profile);   // his settings (nullptr: he has none of his own)
+	Config*                   NpcMake(const std::string& key, int profile, const std::string& name);   // starts from his head's
+	void                      NpcSave(const std::string& key);   // keeps what differs from his head's now
+	void                      NpcDrop(const std::string& key);   // back to his head's
+	int                       NpcDiffCount(const std::string& key);   // how many of his settings differ from his head's
+	std::uint32_t             NpcStamp();                  // goes up when any character's or head's settings change
+	void                      HeadSettingsChanged();       // (a head profile's settings were saved)
 }

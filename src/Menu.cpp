@@ -1473,6 +1473,135 @@ namespace DeepFit::Menu
 			return used;
 		}
 
+		// 1.2.7: the picked NPC's head - which profile fits it and where it is in the menus, a few settings at the top, then
+		// every page's settings for that head under "Fine tune" (the same settings as that head's drop-down on each page:
+		// shared by every character with this head)
+		void SelectedNpcHead(const DeepFit::SelectedNpc& s)
+		{
+			if (s.headMesh.empty())
+				return;
+			auto& heads = Heads::All();
+			if (!ImGuiMCP::CollapsingHeader(T("His head"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen))
+				return;
+			ImGuiMCP::PushID("selhead");
+			if (s.profile < 0 || s.profile >= static_cast<int>(heads.size())) {
+				ImGuiMCP::TextWrapped("%s", T("No head profile fits this head - DeepFit uses its fallback settings (the \"No-profile fallback\" drop-down on each page)."));
+				ImGuiMCP::TextDisabled("%s %s", T("Face mesh:"), s.headMesh.c_str());
+				ImGuiMCP::PopID();
+				return;
+			}
+			auto& h = heads[s.profile];
+			ImGuiMCP::Text("%s %s", T("Head:"), h.name.c_str());
+			// where it is in the menus: its folder, then (custom heads and copies) its kind and the mod it comes from
+			std::string where = T(h.group.empty() ? "Heads" : h.group.c_str());
+			if (h.group == Heads::kGroupCustom || h.group == Heads::kGroupCopies) {
+				where += " > " + std::string(T(h.type.empty() ? "Other" : h.type.c_str()));
+				where += " > " + (h.source.empty() ? std::string(T("Added by hand")) : h.source);
+			}
+			ImGuiMCP::TextDisabled("%s %s", T("In the menus:"), where.c_str());
+			ImGuiMCP::TextDisabled("%s %s", T("Face mesh:"), s.headMesh.c_str());
+			ImGuiMCP::TextDisabled("%s %s", T("Saved to"), std::filesystem::path(h.file).filename().string().c_str());
+			// 1.2.7: changes for every character with this head, or for him alone (a scar, a piercing - a mouth a little
+			// unlike the others): his own settings keep only what differs from the head's, the rest follow the head's
+			static std::string modeKey;
+			static int         mode = 0;   // 0 the head, 1 him alone
+			static bool        dropAsk = false;
+			Config*            own = s.beardKey.empty() ? nullptr : Heads::NpcConfig(s.beardKey, s.profile);
+			if (modeKey != s.beardKey) {
+				modeKey = s.beardKey;
+				mode = own ? 1 : 0;
+				dropAsk = false;
+			}
+			ImGuiMCP::Text("%s", T("Changes go to:"));
+			ImGuiMCP::SameLine();
+			if (ImGuiMCP::RadioButton(T("Every character with this head"), mode == 0))
+				mode = 0;
+			if (!s.beardKey.empty()) {
+				ImGuiMCP::SameLine();
+				if (ImGuiMCP::RadioButton(T("Only him"), mode == 1))
+					mode = 1;
+			}
+			Help("Every character with this head: the head's settings (the same as its drop-down on each page). Only him: settings of his own over the head's - only what you change is kept for him, the rest still follow the head's as it is changed. Kept in Data\\SKSE\\Plugins\\DeepFit_NPCSettings.ini.");
+			if (mode == 1 && !own)
+				own = Heads::NpcMake(s.beardKey, s.profile, s.name);
+			if (own) {
+				const int n = Heads::NpcDiffCount(s.beardKey);
+				ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 0.5f, 0.85f, 1.0f, 1.0f }, T("He has %d setting(s) of his own over his head's."), n);
+				if (!dropAsk) {
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::SmallButton(T("Give him his head's settings again")))
+						dropAsk = true;
+				} else {
+					ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.6f, 0.3f, 1.0f }, "%s", T("Forget his own settings? He uses his head's again."));
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::SmallButton(T("Yes, forget them"))) {
+						Heads::NpcDrop(s.beardKey);
+						own = nullptr;
+						mode = 0;
+						dropAsk = false;
+					}
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::SmallButton(T("No")))
+						dropAsk = false;
+				}
+			}
+			if (mode == 0)
+				ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.75f, 0.3f, 1.0f }, "%s", own ? T("Changing the head's settings: every character with this head (his own settings stay over them).") : T("Changing the head's settings: every character with this head uses them."));
+			else
+				ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 0.5f, 0.85f, 1.0f, 1.0f }, "%s", T("Changing his own settings: only this character."));
+			Config& c = mode == 1 && own ? *own : h.cfg;
+			bool    ch = false;
+			// the few most often changed, at the top
+			ImGuiMCP::SeparatorText(T("Quick settings"));
+			ch |= Check("Teeth part while the mouth is full", &c.teethOpen);
+			Help("The game's own teeth-open shape is set while the shaft is in his mouth, so the teeth part round it. Heads whose own face squints its left eye with that shape (High Poly Head and its copies) are left alone.");
+			ch |= Check("Hide his teeth during a scene", &c.teethHide);
+			Help("His teeth (the parts named in TeethParts) are hidden while he is in a scene and shown again after.");
+			{
+				static const char* kTeeth[] = { "Off", "While the mouth is full", "The whole scene" };
+				ImGuiMCP::Text("%s", T("Move the teeth:"));
+				for (int i = 0; i < 3; ++i) {
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::RadioButton(T(kTeeth[i]), c.teethMove == i)) {
+						c.teethMove = i;
+						ch = true;
+					}
+				}
+				Help("Moves his teeth a little down and back so they sit clear of the shaft, only in scenes.");
+			}
+			ch |= Check("His face reacts", &c.faceReact);
+			Help("His eyes close and his brows lift the deeper it goes; in a gag his eyes clench and his brows knit.");
+			ch |= Check("Gags and swallows by itself", &c.autoGagGulp);
+			Help("DeepFit's own gags and swallows (Anatomica's come first).");
+			if (ch)
+				c.save();
+			// every page's settings for this head
+			ImGuiMCP::Spacing();
+			if (ImGuiMCP::TreeNode(T("Fine tune"))) {
+				struct P { const char* name; bool (*body)(Config&, bool); };
+				static const P pages[] = { { "Lips", LipsBody }, { "Mouth", MouthBody }, { "Face", FaceBody }, { "Throat", ThroatBody }, { "Sounds", SoundsBody } };
+				const std::string hn = h.name + (h.sex == 1 ? " (women)" : "");
+				for (const auto& p : pages) {
+					if (!ImGuiMCP::TreeNode(T(p.name)))
+						continue;
+					ImGuiMCP::PushID(p.name);
+					ImGuiMCP::PushID(mode);
+					const bool bodyCh = Body(p.body, c, h.sex == 1, hn);
+					ImGuiMCP::PopID();
+					if (bodyCh)
+						c.save();
+					ImGuiMCP::PopID();
+					ImGuiMCP::TreePop();
+				}
+				ImGuiMCP::Spacing();
+				if (&c == &h.cfg && ImGuiMCP::SmallButton(T("This head back to its defaults")))
+					c.resetDefaults();
+				ImGuiMCP::TreePop();
+			}
+			ImGuiMCP::PopID();
+			ImGuiMCP::Separator();
+		}
+
 		// 0.6.9k: the NPC picked in the console - its maw chosen by hand
 		void __stdcall DrawSelectedNpc()
 		{
@@ -1480,7 +1609,7 @@ namespace DeepFit::Menu
 			static DeepFit::NpcMawChoice ed;
 			static int                   hold = 0;     // frames the edit is kept while the game catches up
 			static int                   resync = 0;   // frames it is taken from the game again (after a re-roll)
-			ImGuiMCP::TextWrapped("%s", T("Open the console (~), click an NPC, close the console, and choose its maw here. It is kept for that NPC (in Data\\SKSE\\Plugins\\DeepFit_NPCs.ini). Only NPCs that get DeepFit's maw (High Poly Head faces built in game, no pre-made FaceGen face) can be changed."));
+			ImGuiMCP::TextWrapped("%s", T("Open the console (~), click an NPC and close the console. Here: his head (which head profile fits him, a few quick settings and its fine tuning), his beards, and his maw - kept for that NPC (in Data\\SKSE\\Plugins\\DeepFit_NPCs.ini). Only NPCs that get DeepFit's maw (High Poly Head faces built in game, no pre-made FaceGen face) can have it changed."));
 			const auto s = DeepFit::GetSelectedNpc();
 			if (!s.any) {
 				ImGuiMCP::TextDisabled("%s", T("Nothing is picked in the console."));
@@ -1489,6 +1618,7 @@ namespace DeepFit::Menu
 			ImGuiMCP::SeparatorText(s.name.empty() ? T("(no name)") : s.name.c_str());
 			if (!s.race.empty())
 				ImGuiMCP::Text("%s: %s", T("Race"), s.race.c_str());
+			SelectedNpcHead(s);   // 1.2.7
 			if (!s.beardKey.empty()) {   // 0.6.9p: its beards (any character, with DeepFit's maw or not)
 				ImGuiMCP::SeparatorText(T("Beards"));
 				BeardHideRows(s.beardKey, s.beards, "npcbeards");

@@ -50,6 +50,9 @@ namespace DeepFit
 		NpcMawChoice cur;
 		std::string  beardKey;        // 0.6.9p: its face (its plugin and ID) - for its beards' hide list
 		std::vector<std::pair<std::string, int>> beards;   // 0.6.9p: its beards (editor IDs) and whether each is hidden (1.2.5: 0 no, 1 in scenes, 2 always)
+		int          profile = -1;    // 1.2.7: the head profile DeepFit fits it with (-1: none - the fallback)
+		std::string  headMesh;        // 1.2.7: its face mesh
+		bool         female = false;  // 1.2.7: fitted as a woman's head
 	};
 	// 0.6.9p: beards hidden one by one (the Beards and Selected NPC pages), kept in DeepFit_HiddenBeards.ini
 	struct BeardList

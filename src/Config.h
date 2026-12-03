@@ -244,6 +244,7 @@ struct Config
 
 	bool           isFemale = false;   // 0.4.4: the women's set
 	std::string    ownFile;            // 0.4.6: a head profile's set (its per-head settings are saved to this file)
+	std::string    npcKey;             // 1.2.7: one character's own settings (saved as what differs from his head's)
 	static Config& get();               // the main (men's) set, and every shared setting
 	static Config& female();            // 0.4.4: women's heads built for DeepFit
 	static Config& of(bool a_female) { return a_female ? female() : get(); }
