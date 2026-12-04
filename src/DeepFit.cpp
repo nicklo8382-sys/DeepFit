@@ -1804,6 +1804,44 @@ namespace
 		out.ok = true;
 		return true;
 	}
+	// 1.2.16: his face's vertices as made (before any shape - the skin's own copy of them), so his lip points are found the
+	// same whatever his face is doing (found with his mouth open, his lip bones' nearest vertices were other parts of it)
+	struct TriFull
+	{
+		std::int32_t                                         nv = 0;
+		std::vector<NiPoint3>                                base;
+		std::vector<char>                                    geo;      // header + vertices + triangles + UVs (no modifiers)
+		std::vector<std::pair<std::string, std::vector<NiPoint3>>> morphs;   // (only the ones asked for, or all)
+	};
+	bool readTriFull(const std::string& rel, TriFull& t, const std::vector<std::string>* only);   // (below)
+	bool restVerts(BSGeometry* g, std::vector<NiPoint3>& out)
+	{
+		out.clear();
+		auto* si = g ? g->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		auto* sp = si ? si->skinPartition.get() : nullptr;
+		if (!sp || sp->numPartitions == 0)
+			return false;
+		auto& part = sp->partitions[0];
+		if (!(part.vertexDesc.GetFlags() & BSGraphics::Vertex::VF_VERTEX) || !part.buffData || !part.buffData->rawVertexData)
+			return false;
+		const std::uint32_t vSize = part.vertexDesc.GetSize();
+		std::uint32_t       posBytes = vSize;
+		for (std::uint8_t at = BSGraphics::Vertex::VA_TEXCOORD0; at < BSGraphics::Vertex::VA_COUNT; ++at)
+			if (part.vertexDesc.HasFlag(static_cast<BSGraphics::Vertex::Flags>(1u << at)))
+				posBytes = std::min(posBytes, part.vertexDesc.GetAttributeOffset(static_cast<BSGraphics::Vertex::Attribute>(at)));
+		const bool full = posBytes >= 12;
+		out.resize(sp->vertexCount);
+		for (std::uint32_t j = 0; j < sp->vertexCount; ++j) {
+			const std::uint8_t* v = part.buffData->rawVertexData + static_cast<std::size_t>(j) * vSize;
+			if (full)
+				out[j] = *reinterpret_cast<const NiPoint3*>(v);
+			else {
+				const std::uint16_t* h3 = reinterpret_cast<const std::uint16_t*>(v);
+				out[j] = NiPoint3(half2float(h3[0]), half2float(h3[1]), half2float(h3[2]));
+			}
+		}
+		return true;
+	}
 	// where a vertex of his face is drawn: skinned (k.ok), else as the face sits on his head (a rigged head - its lips move by
 	// its shapes, already in the vertices)
 	NiPoint3 drawnAt(const Receiver& r, const NiPoint3& meshP, const LmSkin& k)
@@ -1835,6 +1873,18 @@ namespace
 		std::vector<NiPoint3> v;
 		if (!dynVerts(r.beardHead.geo.get(), v) || v.empty())
 			return false;
+		// 1.2.16: as made (no shapes), when the skin has them - else as his face is now
+		std::vector<NiPoint3> rp;
+		bool                  asMade = restVerts(r.beardHead.geo.get(), rp) && rp.size() == v.size();
+		if (!asMade && !r.beardHead.tri.empty()) {   // (the skin has no copy of them: his .tri's own shape)
+			static const std::vector<std::string> none;
+			TriFull t;
+			asMade = readTriFull(r.beardHead.tri, t, &none) && t.base.size() == v.size();
+			if (asMade)
+				rp = std::move(t.base);
+		}
+		if (asMade)
+			v = std::move(rp);
 		const NiTransform& H = r.head->world;
 		std::vector<NiPoint3> w(v.size());
 		for (std::size_t i = 0; i < v.size(); ++i)
@@ -1888,11 +1938,17 @@ namespace
 				}
 				if (pick >= 0)
 					lm[q] = pick;
-				else if (useB ? okB : okA)   // (his lip bone moves none of them - a rigged head: its lips move by its shapes)
-					sk[q] = {};
+				else   // (his lip bone moves none of them - a rigged head: its lips move by its shapes) - the nearest, skinned all the same
+					sk[q] = useB ? b2 : a;
 				// (a skin whose rest position is not on the face as drawn is not used)
 				if (sk[q].ok && len(drawnAt(r, v[lm[q]], sk[q]) - w[lm[q]]) > 1.0f + len(b.node ? b.node->world.translate - at : NiPoint3()))
 					sk[q] = {};
+				if (Config::get().debugLog) {
+					float bwt = 0.0f;
+					if (sk[q].ok) bwt = boneW(sk[q]);
+					logs::info("DeepFit: lip point {} - vertex {} ({}), {:.2f} from his {} bone, {:.0f}% moved by it, {}", q, lm[q], asMade ? "as made" : "as now",
+						len(w[lm[q]] - at), b.node ? b.node->name.c_str() : "?", 100.0f * bwt, sk[q].ok ? "read skinned" : "read on his head");
+				}
 			}
 		}
 		return true;
@@ -9057,13 +9113,6 @@ bool DeepFit::GameFileHas(const std::string& a_relToMeshes, const std::string& a
 // 1.2.11 ----------------------------------------------------------------------------------------------------------------
 namespace
 {
-	struct TriFull
-	{
-		std::int32_t                                         nv = 0;
-		std::vector<NiPoint3>                                base;
-		std::vector<char>                                    geo;      // header + vertices + triangles + UVs (no modifiers)
-		std::vector<std::pair<std::string, std::vector<NiPoint3>>> morphs;   // (only the ones asked for, or all)
-	};
 	// a .tri file: its header and geometry (rebuilt without the modifier vertices), and its morphs (all, or those named)
 	bool readTriFull(const std::string& rel, TriFull& t, const std::vector<std::string>* only)
 	{
