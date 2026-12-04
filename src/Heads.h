@@ -48,6 +48,7 @@ struct HeadProfile
 	std::string              source;           // 1.2.4: "Source = Children of the Hist" - the mod (plugin) its head part comes from
 	bool                     autoAdded = false;   // 1.2.4: "Auto = 1" - added by DeepFit's look at the game's start
 	std::string              settingsFrom;     // 1.2.4: a supported head copy - the profile file its settings came from (empty: the main set)
+	bool                     followGroup = false;   // 1.2.15: "FollowGroup = 1" - takes its group's default settings (Calibrate page)
 	Config                   cfg;          // its per-head settings (shared settings come from the main set)
 };
 
@@ -133,5 +134,22 @@ namespace Heads
 	void                      NpcDrop(const std::string& key);   // back to his head's
 	int                       NpcDiffCount(const std::string& key);   // how many of his settings differ from his head's
 	std::uint32_t             NpcStamp();                  // goes up when any character's or head's settings change
-	void                      HeadSettingsChanged();       // (a head profile's settings were saved)
+	void                      HeadSettingsChanged();
+	// 1.2.15: the Calibrate page. A head's group: its Type (a copy's kind - High Poly Head, COR...) or else its menu folder.
+	// Each group can have a default set (Heads\Groups\<group>.ini); heads that follow it take it. Calibrating measures a
+	// head's own mouth shapes (DeepFit::MeasureHead) and sets the settings that follow from them - JawUnits, LipUnits,
+	// WidenUnits and a rigged head's corner strength - scaled from High Poly Head's human man's (with feel: the reach and
+	// closing settings too, scaled by how wide its mouth is)
+	std::string               GroupKey(const HeadProfile& h);
+	std::vector<std::string>  GroupKeys();
+	bool                      GroupDefaultExists(const std::string& key);
+	bool                      CalibrateHead(std::size_t i, bool feel, std::string& report);
+	bool                      CalibrateGroup(const std::string& key, bool feel, bool allHeads, std::string& report);   // allHeads: every head of it takes it (not only those following it)
+	bool                      SaveAsGroupDefault(std::size_t i, std::string& report);   // this head's settings become its group's default (followers take them)
+	void                      SetFollowGroup(std::size_t i, bool on);                 // on: takes the group default now (and its own measured settings)
+	// 1.2.15: the in-scene calibration's result for head i: the average gaps (units; + = off the shaft, - = into it) of the
+	// upper / lower inner lip and the corners, the shaft's height at the lips
+	bool                      ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, std::string& report);
+	bool                      CanUndoCalibration();
+	void                      UndoCalibration(std::string& report);       // (a head profile's settings were saved)
 }

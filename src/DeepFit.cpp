@@ -1679,6 +1679,114 @@ namespace
 		return NiPoint3(q.x + pv.side, q.y, q.z + pv.up + g_previewDrop);
 	}
 
+	// 1.2.15: the in-scene calibration (one at a time)
+	bool calibLandmarks(const std::string& tri, int out[6]);   // (below: corners, outer and inner middles of the upper / lower lip)
+	bool dynVerts(BSGeometry* g, std::vector<NiPoint3>& out);  // (below)
+	struct SceneCal
+	{
+		int         state = 0;   // 0 off, 1 waiting for a man with the shaft in his mouth, 2 watching, 3 done / failed
+		double      askedAt = 0.0, startedAt = 0.0, lastAt = 0.0;
+		FormID      who = 0;
+		int         profile = -1;
+		std::string name, status;
+		int         lm[6]{};
+		double      sumUp = 0, sumLo = 0, sumC = 0, sumT = 0;
+		int         nUp = 0, nLo = 0, nC = 0, nT = 0, samples = 0;
+	};
+	std::mutex g_calLock;
+	SceneCal   g_cal;
+	constexpr int kCalSamples = 50;   // (every 0.1 s with the shaft in his mouth: about five seconds)
+
+	void calibStep(Receiver& r, Actor* act, const std::vector<NiPoint3>& hs, bool inMouth, const NiPoint3& C, const NiPoint3& X, const NiPoint3& Y, const NiPoint3& Z, float shaftTall)
+	{
+		std::unique_lock lk(g_calLock);
+		if (g_cal.state != 1 && g_cal.state != 2)
+			return;
+		if (!act || !r.inScene || r.profile < 0)
+			return;
+		if (g_cal.state == 1) {   // the player first; anyone else after two seconds
+			if (!inMouth || (!act->IsPlayerRef() && g_clock - g_cal.askedAt < 2.0))
+				return;
+			if (!r.beardHead.geo || r.beardHead.tri.empty()) {
+				g_cal.status = "Waiting - his face has not been read yet.";
+				return;
+			}
+			if (!calibLandmarks(r.beardHead.tri, g_cal.lm)) {
+				g_cal.state = 3;
+				g_cal.status = nameOf(act) + ": his head's lips could not be found in " + r.beardHead.tri + " (it needs Eee and BigAah shapes).";
+				return;
+			}
+			g_cal.state = 2;
+			g_cal.who = act->GetFormID();
+			g_cal.profile = r.profile;
+			g_cal.name = nameOf(act);
+			g_cal.startedAt = g_cal.lastAt = g_clock;
+			g_cal.sumUp = g_cal.sumLo = g_cal.sumC = g_cal.sumT = 0.0;
+			g_cal.nUp = g_cal.nLo = g_cal.nC = g_cal.nT = g_cal.samples = 0;
+		}
+		if (act->GetFormID() != g_cal.who)
+			return;
+		if (g_clock - g_cal.startedAt > 90.0) {
+			g_cal.state = 3;
+			g_cal.status = "Stopped - the shaft was not in his mouth long enough. Press again during the scene.";
+			return;
+		}
+		if (!inMouth || g_clock - g_cal.lastAt < 0.1)
+			return;
+		g_cal.lastAt = g_clock;
+		std::vector<NiPoint3> v;
+		if (!dynVerts(r.beardHead.geo.get(), v))
+			return;
+		for (int q = 0; q < 6; ++q)
+			if (g_cal.lm[q] < 0 || static_cast<std::size_t>(g_cal.lm[q]) >= v.size())
+				return;
+		const NiTransform& H = r.head->world;
+		auto mouthSpace = [&](const NiPoint3& meshP) {
+			const NiPoint3 w = H * (r.beardHead.bind * meshP);
+			const NiPoint3 d = w - C;
+			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
+		};
+		NiPoint3 cA = mouthSpace(v[g_cal.lm[0]]), cB = mouthSpace(v[g_cal.lm[1]]);
+		if (cA.x > cB.x) std::swap(cA, cB);   // (cA the one to the left in the mouth's own frame)
+		const NiPoint3 up = mouthSpace(v[g_cal.lm[4]]), lo = mouthSpace(v[g_cal.lm[5]]);
+		// the shaft where each one is (the same slab and lane the fitting uses)
+		float top = -1e9f, bot = 1e9f, left = 1e9f, right = -1e9f;
+		for (auto& p : hs) {
+			if (std::fabs(p.y - up.y) < 0.8f && std::fabs(p.x - up.x) < 0.6f) top = std::max(top, p.z);
+			if (std::fabs(p.y - lo.y) < 0.8f && std::fabs(p.x - lo.x) < 0.6f) bot = std::min(bot, p.z);
+			if (std::fabs(p.y - cA.y) < 0.8f && std::fabs(p.z - cA.z) < 0.6f) left = std::min(left, p.x);
+			if (std::fabs(p.y - cB.y) < 0.8f && std::fabs(p.z - cB.z) < 0.6f) right = std::max(right, p.x);
+		}
+		if (top > -1e8f) { g_cal.sumUp += up.z - top; ++g_cal.nUp; }
+		if (bot < 1e8f) { g_cal.sumLo += bot - lo.z; ++g_cal.nLo; }
+		if (left < 1e8f && right > -1e8f) { g_cal.sumC += 0.5 * ((left - cA.x) + (cB.x - right)); ++g_cal.nC; }
+		{   // the shaft's height at the lips
+			float t = -1e9f, b = 1e9f;
+			for (auto& p : hs)
+				if (std::fabs(p.y) < 0.8f && std::fabs(p.x) < 0.6f) { t = std::max(t, p.z); b = std::min(b, p.z); }
+			if (t > b) shaftTall = t - b;
+		}
+		if (shaftTall > 0.1f) { g_cal.sumT += shaftTall; ++g_cal.nT; }
+		++g_cal.samples;
+		g_cal.status = std::format("Watching {}'s mouth... {}%", g_cal.name, g_cal.samples * 100 / kCalSamples);
+		if (g_cal.samples < kCalSamples)
+			return;
+		g_cal.state = 3;
+		if (g_cal.nUp < 10 || g_cal.nLo < 10) {
+			g_cal.status = g_cal.name + ": the shaft was not found under his lips often enough to measure - try a scene where it goes straight in.";
+			return;
+		}
+		const float gUp = static_cast<float>(g_cal.sumUp / g_cal.nUp), gLo = static_cast<float>(g_cal.sumLo / g_cal.nLo);
+		const float gC = g_cal.nC >= 10 ? static_cast<float>(g_cal.sumC / g_cal.nC) : 0.0f;
+		const float sT = g_cal.nT ? static_cast<float>(g_cal.sumT / g_cal.nT) : 0.0f;
+		const int   prof = g_cal.profile;
+		lk.unlock();
+		std::string rep;
+		Heads::ApplySceneCalibration(static_cast<std::size_t>(prof), gUp, gLo, gC, sT, rep);
+		lk.lock();
+		g_cal.status = rep;
+	}
+
 	void solve(Receiver& r, const std::vector<NiPoint3>& shaft, float delta, bool preview = false)
 	{
 		auto& cfg = cfgOf(r);
@@ -1790,6 +1898,9 @@ namespace
 				break;
 			}
 		}
+		if (!preview)   // 1.2.15: the in-scene calibration watches him (when asked)
+			if (auto a = r.actor.get())
+				calibStep(r, a.get(), hs, inMouth, C, X, Y, Z, 0.0f);
 		// 0.2.0: the mouth opens to the shaft: its height and width where it passes the lips, and how deep the tip is
 		float comp[kMaxSpecs] = {};   // how far the morphs already moved each lip (the bones then only make up the rest)
 		if (DeepFit::MouthNow()) {
@@ -8549,6 +8660,251 @@ float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_
 	logs::info("DeepFit: rig for {} made from {} ({} morphs, {} vertices, lined up to {:.2f}, jaw guide {}, mouth {}) - {} ({} ms)", a_headTri, a_refTri, nm, C.size(), med,
 		jr && jc ? "yes" : "no", lipsBent ? std::format("bent onto the reference's (up to {:.2f})", lipShift) : std::string("as it is"), a_outRelToMeshes, ms);
 	return med;
+}
+
+// 1.2.15 ------------------------------------------------------------------------------------------------------------------
+namespace
+{
+	std::string fileNameLower(const std::string& p)
+	{
+		std::string s = p;
+		for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		const auto sl = s.find_last_of("\\/");
+		return sl == std::string::npos ? s : s.substr(sl + 1);
+	}
+	// the expression .tri of a head profile's face: its own (a copy) or its races' face head part whose mesh it names
+	std::vector<std::string> profileTris(const HeadProfile& h)
+	{
+		std::vector<std::string> out;
+		if (!h.headTri.empty())
+			out.push_back(h.headTri);
+		// (a mesh named with its folder must match all of it - the game's malehead.nif and High Poly Head's share the name)
+		auto norm = [](std::string p) {
+			for (auto& c : p) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); if (c == '/') c = '\\'; }
+			if (p.rfind("meshes\\", 0) == 0) p = p.substr(7);
+			return p;
+		};
+		std::vector<std::string> want;
+		for (auto& m : h.meshes)
+			want.push_back(norm(m));
+		auto take = [&](BGSHeadPart* hp) {
+			if (!hp || hp->type.get() != BGSHeadPart::HeadPartType::kFace || !hp->GetModel())
+				return;
+			const std::string model = norm(hp->GetModel());
+			const std::string file = fileNameLower(model);
+			if (!want.empty() && std::none_of(want.begin(), want.end(), [&](const std::string& w) {
+					return w.find('\\') != std::string::npos ? (model == w || (model.size() > w.size() && model.ends_with(w) && model[model.size() - w.size() - 1] == '\\')) : file == w;
+				}))
+				return;
+			const char* t = hp->morphs[RE::BGSHeadPart::MorphIndex::kDefaultMorph].GetModel();
+			if (t && *t && std::find(out.begin(), out.end(), std::string(t)) == out.end())
+				out.emplace_back(t);
+		};
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh)
+			return out;
+		for (auto* race : dh->GetFormArray<RE::TESRace>()) {   // its races' own face parts first (High Poly Head's, when installed)
+			if (!race || !race->GetFormEditorID())
+				continue;
+			std::string ed = race->GetFormEditorID();
+			for (auto& c : ed) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			if (std::find(h.races.begin(), h.races.end(), ed) == h.races.end())
+				continue;
+			for (int sex = 0; sex < 2; ++sex) {
+				if ((h.sex == 0 && sex == 1) || (h.sex == 1 && sex == 0))
+					continue;
+				auto* fr = race->faceRelatedData[sex];
+				if (fr && fr->headParts)
+					for (auto* hp : *fr->headParts)
+						take(hp);
+			}
+		}
+		if (out.empty() && !want.empty())   // then any face head part with that mesh
+			for (auto* hp : dh->GetFormArray<RE::BGSHeadPart>())
+				take(hp);
+		return out;
+	}
+	// the lip corners (where Eee pulls furthest out) and the middles of the upper / lower lip (the front-most vertex at the
+	// mouth's middle that the jaw hardly moves / moves a lot) - as the rig transfer finds them (1.2.12)
+	bool lipPoints(const std::vector<NiPoint3>& V, const std::vector<NiPoint3>& ee, const std::vector<NiPoint3>& jaw, int out[4])
+	{
+		int cl = -1, cr = -1;
+		for (std::size_t i = 0; i < V.size(); ++i) {
+			if (cl < 0 || ee[i].x < ee[cl].x) cl = static_cast<int>(i);
+			if (cr < 0 || ee[i].x > ee[cr].x) cr = static_cast<int>(i);
+		}
+		if (cl < 0 || cl == cr || ee[cl].x >= 0.0f || ee[cr].x <= 0.0f)
+			return false;
+		float bmx = 0.0f;
+		for (auto& p : jaw) bmx = std::max(bmx, p.Length());
+		if (bmx <= 1e-6f)
+			return false;
+		const NiPoint3 mid = (V[cl] + V[cr]) * 0.5f;
+		int up = -1, lo = -1;
+		for (std::size_t i = 0; i < V.size(); ++i) {
+			const NiPoint3& p = V[i];
+			if (std::fabs(p.x - mid.x) >= 0.12f || std::fabs(p.z - mid.z) >= 2.5f || p.y <= mid.y - 1.0f)
+				continue;
+			const float b = jaw[i].Length() / bmx;
+			if (b < 0.25f && (up < 0 || p.y > V[up].y)) up = static_cast<int>(i);
+			if (b > 0.45f && (lo < 0 || p.y > V[lo].y)) lo = static_cast<int>(i);
+		}
+		if (up < 0 || lo < 0)
+			return false;
+		out[0] = cl; out[1] = cr; out[2] = up; out[3] = lo;
+		return true;
+	}
+}
+
+DeepFit::MouthMeasure DeepFit::MeasureHead(std::size_t a_profile)
+{
+	MouthMeasure m;
+	const auto& all = Heads::All();
+	if (a_profile >= all.size()) {
+		m.why = "no such head";
+		return m;
+	}
+	const HeadProfile& h = all[a_profile];
+	const auto tris = profileTris(h);
+	if (tris.empty()) {
+		m.why = "its head's .tri was not found (is the head's mod installed?)";
+		return m;
+	}
+	static const std::vector<std::string> base{ "Eee", "BigAah" };
+	static const std::vector<std::string> mouth{ "PPA_JawWide", "PPA_LipWiden", "PPA_LipStretch" };
+	for (const auto& tri : tris) {
+		TriFull head;
+		if (!readTriFull(tri, head, &base))
+			continue;
+		const auto* ee = triMorph(head, "Eee");
+		const auto* aah = triMorph(head, "BigAah");
+		if (!ee || !aah)
+			continue;
+		int lp[4];
+		if (!lipPoints(head.base, *ee, *aah, lp))
+			continue;
+		// its mouth morphs: in its rig .tri, an MFEE extension of it, or its own .tri
+		std::vector<std::string> files;
+		if (!h.rigTri.empty())
+			files.push_back(h.rigTri);
+		auto& ext = mfeeExtensions();
+		if (auto it = ext.find(lowerPath(tri)); it != ext.end())
+			for (auto& e : it->second) files.push_back(e);
+		files.push_back(tri);
+		const std::vector<NiPoint3>* jw = nullptr, *wd = nullptr, *st = nullptr;
+		std::vector<TriFull> keep;
+		keep.reserve(files.size());
+		for (auto& f : files) {
+			TriFull t;
+			if (!readTriFull(f, t, &mouth) || t.nv != head.nv)
+				continue;
+			keep.push_back(std::move(t));
+			if (!jw) jw = triMorph(keep.back(), "PPA_JawWide");
+			if (!wd) wd = triMorph(keep.back(), "PPA_LipWiden");
+			if (!st) st = triMorph(keep.back(), "PPA_LipStretch");
+		}
+		if (!jw) {
+			m.why = "its head has no PPA_JawWide shape (DeepFit cannot measure its mouth)";
+			continue;
+		}
+		const int cl = lp[0], cr = lp[1], up = lp[2], lo = lp[3];
+		m.tri = tri;
+		m.jaw = (*jw)[up].z - (*jw)[lo].z;
+		m.widen = wd ? (std::fabs((*wd)[cl].x) + std::fabs((*wd)[cr].x)) * 0.5f : 0.0f;
+		m.stretch = st ? ((*st)[cl].Length() + (*st)[cr].Length()) * 0.5f : 0.0f;
+		m.span = (head.base[cl] - head.base[cr]).Length();
+		// a rigged head: its corner rig morph's peak against its bone's move (Units at 100)
+		if (!h.rig.empty() && !h.rigTri.empty()) {
+			for (std::size_t k = 0; k < h.rig.size(); ++k) {
+				if (h.rig[k].name.find("Corner") == std::string::npos)
+					continue;
+				char nm[16];
+				std::snprintf(nm, sizeof(nm), "DFRig%02dXP", static_cast<int>(k));
+				const std::vector<std::string> one{ nm };
+				TriFull r;
+				if (readTriFull(h.rigTri, r, &one))
+					if (const auto* d = triMorph(r, nm)) {
+						float pk = 0.0f;
+						for (auto& p : *d) pk = std::max(pk, p.Length());
+						m.cornerRig = std::max(m.cornerRig, pk / std::max(h.rigUnits, 0.1f));
+					}
+			}
+		}
+		m.ok = m.jaw > 0.1f;
+		if (!m.ok)
+			m.why = "its jaw shape does not open the lips";
+		return m;
+	}
+	if (m.why.empty())
+		m.why = "its head's .tri has no Eee / BigAah shapes to find the lips with";
+	return m;
+}
+
+namespace
+{
+	// the lip points the in-scene calibration watches: the corners, the outer middles (as lipPoints), and the inner edge of
+	// each lip at its middle (the upper lip's lowest point that the jaw hardly moves, the lower lip's highest that it moves)
+	bool calibLandmarks(const std::string& tri, int out[6])
+	{
+		static const std::vector<std::string> base{ "Eee", "BigAah" };
+		TriFull head;
+		if (!readTriFull(tri, head, &base))
+			return false;
+		const auto* ee = triMorph(head, "Eee");
+		const auto* aah = triMorph(head, "BigAah");
+		int lp[4];
+		if (!ee || !aah || !lipPoints(head.base, *ee, *aah, lp))
+			return false;
+		const auto& V = head.base;
+		float bmx = 0.0f;
+		for (auto& p : *aah) bmx = std::max(bmx, p.Length());
+		const NiPoint3 mid = (V[lp[0]] + V[lp[1]]) * 0.5f;
+		int ui = -1, li = -1;
+		for (std::size_t i = 0; i < V.size(); ++i) {
+			const NiPoint3& p = V[i];
+			if (std::fabs(p.x - mid.x) >= 0.12f || std::fabs(p.z - mid.z) >= 2.5f || p.y <= mid.y - 1.5f)
+				continue;
+			const float b = (*aah)[i].Length() / bmx;
+			if (b < 0.25f && p.z >= mid.z - 0.6f && (ui < 0 || p.z < V[ui].z)) ui = static_cast<int>(i);
+			if (b > 0.45f && p.z <= mid.z + 0.6f && (li < 0 || p.z > V[li].z)) li = static_cast<int>(i);
+		}
+		if (ui < 0 || li < 0)
+			return false;
+		for (int q = 0; q < 4; ++q) out[q] = lp[q];
+		out[4] = ui;
+		out[5] = li;
+		return true;
+	}
+}
+
+void DeepFit::StartSceneCalibration()
+{
+	std::lock_guard lk(g_calLock);
+	g_cal = SceneCal{};
+	g_cal.state = 1;
+	g_cal.askedAt = g_clock;
+	g_cal.status = "Waiting for a man in a scene with the shaft in his mouth (you first)...";
+}
+
+void DeepFit::CancelSceneCalibration()
+{
+	std::lock_guard lk(g_calLock);
+	if (g_cal.state == 1 || g_cal.state == 2) {
+		g_cal.state = 3;
+		g_cal.status = "Stopped.";
+	}
+}
+
+bool DeepFit::SceneCalibrationRunning()
+{
+	std::lock_guard lk(g_calLock);
+	return g_cal.state == 1 || g_cal.state == 2;
+}
+
+std::string DeepFit::SceneCalibrationStatus()
+{
+	std::lock_guard lk(g_calLock);
+	return g_cal.status;
 }
 
 bool DeepFit::WriteGuardTri(const std::string& a_baseTri, const std::string& a_outRelToMeshes, const std::vector<std::string>& a_names)

@@ -107,6 +107,25 @@ namespace DeepFit
 	// 1.2.14: a "guard" .tri for a face part (brows, lashes, eyes...): its own geometry and the named morphs, all zero - so MFEE,
 	// which takes a morph from any .tri with the same vertex count when a part has none of its own (MorphByVertexCount), finds
 	// these and leaves the part still. Returns false if it could not
+	// 1.2.15: a head's mouth measured from its own shapes (for the Calibrate page): its lip corners and lip middles found from
+	// its Eee / BigAah, then how far its PPA_JawWide opens the lips, PPA_LipWiden spreads the corners, PPA_LipStretch moves
+	// them, the corners' span and (a rigged head) how much of a corner bone its rig morph carries
+	struct MouthMeasure
+	{
+		bool        ok = false;
+		std::string why;          // (not ok: what was missing)
+		std::string tri;          // the head's .tri it was read from
+		float       jaw = 0.0f, widen = 0.0f, stretch = 0.0f, span = 0.0f;
+		float       cornerRig = 0.0f;   // a rigged head: the corner rig morph's peak as a share of its bone's move (0: not rigged)
+	};
+	MouthMeasure MeasureHead(std::size_t a_profile);
+	// 1.2.15: the in-scene calibration - while a man DeepFit fits has the shaft in his mouth (the player first), how far his
+	// inner lips and corners really sit from the shaft is watched for a few seconds; then his head's closing settings are
+	// nudged toward lips that sit on it (Heads::ApplySceneCalibration). Press again to refine
+	void        StartSceneCalibration();
+	void        CancelSceneCalibration();
+	bool        SceneCalibrationRunning();
+	std::string SceneCalibrationStatus();
 	bool     WriteGuardTri(const std::string& a_baseTri, const std::string& a_outRelToMeshes, const std::vector<std::string>& a_names);   // 1.2.12: rigs made before this are made again (the mouth bent onto the reference's)
 	void     RequestBeardHandOver();   // 0.6.4: the Beards page's button - his beards' files handed to MFEE again, next frame
 	void     LinkStaticBeards();   // 0.6.6: at data loaded - static beard parts named their expression files

@@ -120,6 +120,9 @@ namespace
 					h.settingsFrom = v;
 				} else if (lk == "type") {
 					h.type = v;
+				} else if (lk == "followgroup") {   // 1.2.15
+					const std::string fv = lower(v);
+					h.followGroup = fv == "1" || fv == "true" || fv == "yes";
 				} else if (lk == "source") {
 					h.source = v;
 				} else if (lk == "auto") {
@@ -1041,6 +1044,8 @@ namespace Heads
 		return true;
 	}
 
+	namespace { std::string groupFile(const std::string& key); }   // 1.2.15 (below)
+
 	bool AddHphCopy(const HeadCandidate& c, std::string& file, bool automatic)
 	{
 		const auto& kinds = HphKinds();
@@ -1067,7 +1072,17 @@ namespace Heads
 		// a head tuned for their setup carries over; failing that, that profile as shipped (Heads\Defaults); failing that,
 		// none here - it then starts from the main set like any new head
 		std::string settings, from;
-		if (!k.settingsFrom.empty())
+		bool        follow = false;
+		// 1.2.15: its group has a default (the Calibrate page): it starts from that, and follows it
+		if (const std::string gf = groupFile(k.type); std::filesystem::exists(gf, ec)) {
+			settings = sectionText(gf, "Settings");
+			if (settings.find('=') != std::string::npos) {
+				from = "the " + k.type + " group default";
+				follow = true;
+			} else
+				settings.clear();
+		}
+		if (!follow && !k.settingsFrom.empty())
 			for (const auto& f : { std::filesystem::path(Dir()) / k.settingsFrom, std::filesystem::path(Dir()) / "Defaults" / k.settingsFrom }) {
 				settings = std::filesystem::exists(f, ec) ? sectionText(f.string(), "Settings") : std::string();
 				if (settings.find('=') != std::string::npos) {
@@ -1092,6 +1107,7 @@ namespace Heads
 			  << "Group = " << kGroupCustom << "\n"
 			  << "Custom = 1\n"
 			  << "Type = " << k.type << "\n"
+			  << (follow ? "FollowGroup = 1\n" : "")
 			  << "Source = " << c.source << "\n"
 			  << (automatic ? "Auto = 1\n" : "")
 			  << "Races = " << races << "\n"
@@ -1309,5 +1325,364 @@ namespace Heads
 		h.cfg.save();
 		logs::info("DeepFit: \"{}\" takes the settings of \"{}\" again", h.name, src ? src->name : std::string("the main set"));
 		return true;
+	}
+
+	// 1.2.15 ---------------------------------------------------------------------------------------------------------------
+	namespace
+	{
+		std::vector<std::pair<std::string, std::string>> g_undo;   // the files the last calibration changed, as they were
+		std::string groupFile(const std::string& key)
+		{
+			std::string safe;
+			for (char c : key)
+				safe += (std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_') ? c : '_';
+			return (std::filesystem::path(Dir()) / "Groups" / ((safe.empty() ? std::string("Group") : safe) + ".ini")).string();
+		}
+		std::string fileText(const std::string& path)
+		{
+			std::ifstream in(path, std::ios::binary);
+			return in ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string("\x01missing");
+		}
+		void remember(const std::string& path)
+		{
+			for (auto& [p, t] : g_undo)
+				if (p == path)
+					return;
+			g_undo.emplace_back(path, fileText(path));
+		}
+		// a [Head] key set in a profile file (added at the end of the section if it is not there)
+		void setHeadKey(const std::string& file, const std::string& key, const std::string& value)
+		{
+			std::vector<std::string> lines;
+			{
+				std::ifstream in(file);
+				std::string   l;
+				while (std::getline(in, l)) {
+					if (!l.empty() && l.back() == '\r') l.pop_back();
+					lines.push_back(l);
+				}
+			}
+			bool inHead = false, done = false;
+			std::size_t insertAt = std::string::npos;
+			for (std::size_t i = 0; i < lines.size(); ++i) {
+				const std::string t = trim(lines[i]);
+				if (!t.empty() && t.front() == '[' && t.back() == ']') {
+					if (inHead && insertAt == std::string::npos) insertAt = i;
+					inHead = lower(t) == "[head]";
+					continue;
+				}
+				if (!inHead) continue;
+				const auto eq = t.find('=');
+				if (eq != std::string::npos && lower(trim(t.substr(0, eq))) == lower(key)) {
+					lines[i] = key + " = " + value;
+					done = true;
+				}
+			}
+			if (!done) {
+				if (insertAt == std::string::npos) insertAt = lines.size();
+				while (insertAt > 0 && trim(lines[insertAt - 1]).empty()) --insertAt;   // (before the blank line ending [Head])
+				lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insertAt), key + " = " + value);
+			}
+			std::ofstream out(file, std::ios::binary | std::ios::trunc);
+			for (auto& l : lines) out << l << "\r\n";
+		}
+		int referenceHead()   // High Poly Head's human man - what every other head is scaled from
+		{
+			for (std::size_t i = 0; i < g_heads.size(); ++i)
+				if (lower(std::filesystem::path(g_heads[i].file).filename().string()) == "human (high poly head).ini")
+					return static_cast<int>(i);
+			return -1;
+		}
+		struct Ref
+		{
+			DeepFit::MouthMeasure m;
+			Config                cfg;
+		};
+		Ref reference()
+		{
+			Ref r;
+			r.m.ok = true;   // (measured on it, 1.2.15: the fallback if it cannot be read)
+			r.m.jaw = 4.38f; r.m.widen = 1.33f; r.m.stretch = 2.05f; r.m.span = 3.47f;
+			r.cfg.jawUnits = 4.40f; r.cfg.lipUnits = 6.00f; r.cfg.widenUnits = 2.30f;
+			const int i = referenceHead();
+			if (i >= 0) {
+				r.cfg = g_heads[i].cfg;
+				if (auto m = DeepFit::MeasureHead(static_cast<std::size_t>(i)); m.ok && m.widen > 0.05f && m.stretch > 0.05f)
+					r.m = m;
+			}
+			return r;
+		}
+		// the settings that follow from a head's measured mouth (and, with feel, the reach and closing ones)
+		void applyMeasure(Config& c, const DeepFit::MouthMeasure& m, const Ref& ref, bool feel, bool rigged)
+		{
+			c.jawUnits = ref.cfg.jawUnits * m.jaw / ref.m.jaw;
+			if (m.widen > 0.05f) c.widenUnits = ref.cfg.widenUnits * m.widen / ref.m.widen;
+			if (m.stretch > 0.05f) c.lipUnits = ref.cfg.lipUnits * m.stretch / ref.m.stretch;
+			c.rigCornerGain = (rigged && m.cornerRig > 0.01f) ? std::clamp(0.8f / m.cornerRig, 1.0f, 5.0f) : 1.0f;
+			if (!feel)
+				return;
+			const float s = std::clamp(m.span / ref.m.span, 0.4f, 2.5f);   // how wide its mouth is against High Poly Head's
+			const Config& r = ref.cfg;
+			c.upperLipMax = r.upperLipMax * s;
+			c.lowerLipMax = r.lowerLipMax * s;
+			c.cornerMax = r.cornerMax * s;
+			c.minOpen = r.minOpen * s;
+			c.minCorner = r.minCorner * s;
+			c.lipCloseMax = r.lipCloseMax * s;
+			c.cornerCloseMax = r.cornerCloseMax >= 0.0f ? r.cornerCloseMax * s : r.cornerCloseMax;
+			c.mouthWideMax = r.mouthWideMax * s;
+			c.lowerLipUp = r.lowerLipUp * s;
+			c.upperLipDown = r.upperLipDown * s;
+			c.lipMargin = r.lipMargin * s;
+			c.stretch = r.stretch * s;
+			c.mouthExtra = r.mouthExtra * s;
+			c.upperLipClose = r.upperLipClose;
+			c.lowerLipClose = r.lowerLipClose;
+			c.cornerClose = r.cornerClose;
+			c.mouthWideGain = r.mouthWideGain;
+			c.cornerOpen = r.cornerOpen;
+			c.lipRound = r.lipRound;
+		}
+		std::string describe(const HeadProfile& h, const DeepFit::MouthMeasure& m, const Config& before)
+		{
+			std::string t = std::format("{}: jaw {:.2f} -> {:.2f}, lips {:.2f} -> {:.2f}, corners {:.2f} -> {:.2f}", h.name, before.jawUnits, h.cfg.jawUnits,
+				before.lipUnits, h.cfg.lipUnits, before.widenUnits, h.cfg.widenUnits);
+			if (m.cornerRig > 0.01f)
+				t += std::format(", corner strength x{:.2f} -> x{:.2f}", before.rigCornerGain, h.cfg.rigCornerGain);
+			return t;
+		}
+		bool loadGroup(const std::string& key, Config& out)
+		{
+			const std::string f = groupFile(key);
+			if (!std::filesystem::exists(f))
+				return false;
+			out = Config::get();   // (the shared settings; its own per-head ones over them)
+			out.ownFile.clear();
+			out.npcKey.clear();
+			return out.loadFile(f, true);
+		}
+		bool saveGroup(const std::string& key, const Config& c)
+		{
+			const std::string f = groupFile(key);
+			std::error_code   ec;
+			std::filesystem::create_directories(std::filesystem::path(f).parent_path(), ec);
+			remember(f);
+			if (!std::filesystem::exists(f)) {
+				std::ofstream o(f, std::ios::binary);
+				o << "; DeepFit 1.2.15 - the default settings of the head group \"" << key << "\" (the Calibrate page).\r\n"
+				  << "; Heads of this group set to follow it (\"FollowGroup = 1\") take these, with their own measured mouth settings.\r\n\r\n[Settings]\r\n";
+			}
+			return c.saveTo(f, true);
+		}
+		// a follower takes the group default, then its own measured mouth settings
+		void takeGroup(std::size_t i, const Config& g, const Ref& ref)
+		{
+			auto& h = g_heads[i];
+			remember(h.file);
+			for (auto& [k, v] : g.keyValues(true))
+				h.cfg.applyKey(k, v);
+			if (auto m = DeepFit::MeasureHead(i); m.ok)
+				applyMeasure(h.cfg, m, ref, false, !h.rig.empty());
+			h.cfg.save();
+		}
+	}
+
+	std::string GroupKey(const HeadProfile& h) { return !h.type.empty() ? h.type : h.group; }
+
+	std::vector<std::string> GroupKeys()
+	{
+		std::vector<std::string> out;
+		for (const auto& h : g_heads)
+			if (!h.hidden)
+				if (const auto k = GroupKey(h); !k.empty() && std::find(out.begin(), out.end(), k) == out.end())
+					out.push_back(k);
+		std::sort(out.begin(), out.end());
+		return out;
+	}
+
+	bool GroupDefaultExists(const std::string& key) { return std::filesystem::exists(groupFile(key)); }
+
+	bool CalibrateHead(std::size_t i, bool feel, std::string& report)
+	{
+		if (i >= g_heads.size())
+			return false;
+		auto&      h = g_heads[i];
+		const auto m = DeepFit::MeasureHead(i);
+		if (!m.ok) {
+			report = h.name + ": " + m.why;
+			return false;
+		}
+		g_undo.clear();
+		remember(h.file);
+		const Ref    ref = reference();
+		const Config before = h.cfg;
+		applyMeasure(h.cfg, m, ref, feel, !h.rig.empty());
+		h.cfg.save();
+		report = describe(h, m, before) + (feel ? " (and its reach / closing settings, scaled to its mouth)" : "");
+		logs::info("DeepFit: calibrated {} (measured from {}: jaw {:.2f}, widen {:.2f}, stretch {:.2f}, span {:.2f}, corner rig {:.2f})", report, m.tri, m.jaw,
+			m.widen, m.stretch, m.span, m.cornerRig);
+		return true;
+	}
+
+	bool CalibrateGroup(const std::string& key, bool feel, bool allHeads, std::string& report)
+	{
+		std::vector<std::size_t>                                    members;
+		std::vector<std::pair<std::size_t, DeepFit::MouthMeasure>> measured;
+		std::vector<std::string>                                    failed;
+		for (std::size_t i = 0; i < g_heads.size(); ++i)
+			if (!g_heads[i].hidden && GroupKey(g_heads[i]) == key) {
+				members.push_back(i);
+				if (auto m = DeepFit::MeasureHead(i); m.ok)
+					measured.emplace_back(i, m);
+				else
+					failed.push_back(g_heads[i].name);
+			}
+		if (measured.empty()) {
+			report = "No head of \"" + key + "\" could be measured" + (failed.empty() ? std::string(".") : " (" + failed.front() + "...).");
+			return false;
+		}
+		g_undo.clear();
+		const Ref ref = reference();
+		// the group's default: as it was, or (new) the reference head's settings when it is in this group, else the first head's
+		Config g;
+		if (!loadGroup(key, g)) {
+			const int r = referenceHead();
+			g = (r >= 0 && GroupKey(g_heads[r]) == key) ? g_heads[r].cfg : g_heads[measured.front().first].cfg;
+		}
+		auto median = [&](float DeepFit::MouthMeasure::*f) {
+			std::vector<float> v;
+			for (auto& [i, m] : measured) v.push_back(m.*f);
+			std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+			return v[v.size() / 2];
+		};
+		DeepFit::MouthMeasure mid;
+		mid.ok = true;
+		mid.jaw = median(&DeepFit::MouthMeasure::jaw);
+		mid.widen = median(&DeepFit::MouthMeasure::widen);
+		mid.stretch = median(&DeepFit::MouthMeasure::stretch);
+		mid.span = median(&DeepFit::MouthMeasure::span);
+		mid.cornerRig = median(&DeepFit::MouthMeasure::cornerRig);
+		bool rigged = false;
+		for (auto& [i, m] : measured) rigged |= !g_heads[i].rig.empty();
+		applyMeasure(g, mid, ref, feel, rigged);
+		saveGroup(key, g);
+		int followers = 0;
+		// (measuring only reads the heads' shapes - no head is changed unless it follows the default, or "every head" is ticked)
+		for (auto i : members)
+			if (allHeads || g_heads[i].followGroup) {
+				takeGroup(i, g, ref);
+				++followers;
+			}
+		report = std::format("\"{}\": its default set from {} measured head(s) - jaw {:.2f}, lips {:.2f}, corners {:.2f}{}; {} head(s) took it{}, {} kept their own settings{}",
+			key, measured.size(), g.jawUnits, g.lipUnits, g.widenUnits, rigged ? std::format(", corner strength x{:.2f}", g.rigCornerGain) : std::string(), followers,
+			allHeads ? " (every head of the group)" : " (those following the default)", members.size() - followers,
+			failed.empty() ? std::string(".") : std::format(" ({} could not be measured).", failed.size()));
+		logs::info("DeepFit: calibrated group {}", report);
+		return true;
+	}
+
+	bool SaveAsGroupDefault(std::size_t i, std::string& report)
+	{
+		if (i >= g_heads.size())
+			return false;
+		g_undo.clear();
+		const std::string key = GroupKey(g_heads[i]);
+		const Config      g = g_heads[i].cfg;
+		saveGroup(key, g);
+		const Ref ref = reference();
+		int       n = 0;
+		for (std::size_t j = 0; j < g_heads.size(); ++j)
+			if (j != i && !g_heads[j].hidden && g_heads[j].followGroup && GroupKey(g_heads[j]) == key) {
+				takeGroup(j, g, ref);
+				++n;
+			}
+		report = std::format("\"{}\"'s settings are now the \"{}\" default; {} following head(s) took them.", g_heads[i].name, key, n);
+		return true;
+	}
+
+	void SetFollowGroup(std::size_t i, bool on)
+	{
+		if (i >= g_heads.size())
+			return;
+		auto& h = g_heads[i];
+		g_undo.clear();
+		remember(h.file);
+		setHeadKey(h.file, "FollowGroup", on ? "1" : "0");
+		h.followGroup = on;
+		Config g;
+		if (on && loadGroup(GroupKey(h), g))
+			takeGroup(i, g, reference());
+	}
+
+	bool ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, std::string& report)
+	{
+		if (i >= g_heads.size())
+			return false;
+		auto& h = g_heads[i];
+		g_undo.clear();
+		remember(h.file);
+		Config&      c = h.cfg;
+		const Config before = c;
+		const float  tgt = c.lipMargin + std::max(c.stretch, 0.0f);   // where DeepFit means each lip to sit off the shaft
+		const float  eU = gapUp - tgt, eL = gapLo - tgt, eC = gapCorner - tgt;
+		constexpr float tol = 0.12f;
+		const bool   rigged = !h.rig.empty();
+		// the jaw: both lips off the shaft - it opens further than DeepFit thinks it does (its units up); the lower lip
+		// pressed into the shaft with nothing left to bring up - it opens less (down)
+		if (eU > tol && eL > tol)
+			c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * std::min(eU, eL) / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
+		else if (eL < -tol && c.lowerLipUp <= 0.01f)
+			c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * eL / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
+		if (std::fabs(eU) > tol) {   // the upper lip down onto the shaft (or up off it)
+			c.upperLipDown = std::clamp(c.upperLipDown + 0.7f * eU, -2.0f, 3.0f);
+			if (eU > 0.0f) c.upperLipClose = std::clamp(c.upperLipClose * (1.0f + 0.5f * eU), 1.0f, 3.0f);
+		}
+		if (std::fabs(eL) > tol) {   // the lower lip up onto it
+			c.lowerLipUp = std::clamp(c.lowerLipUp + 0.7f * eL, 0.0f, 3.0f);
+			if (eL > 0.0f) c.lowerLipClose = std::clamp(c.lowerLipClose * (1.0f + 0.5f * eL), 1.0f, 3.0f);
+		}
+		if (gapCorner != 0.0f && std::fabs(eC) > tol) {
+			if (eC > 0.0f) {   // the corners stand off the shaft's sides: closed in harder (a rigged head's carry more of their bone)
+				c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * eC), 1.0f, 4.0f);
+				if (rigged) c.rigCornerGain = std::clamp(c.rigCornerGain * (1.0f + 0.5f * eC), 0.5f, 5.0f);
+			} else   // inside its sides: the widen shape spreads them less than DeepFit thinks
+				c.widenUnits = std::clamp(c.widenUnits * (1.0f + 0.4f * eC), 0.5f, 10.0f);
+		}
+		c.save();
+		std::string ch;
+		auto note = [&](const char* n, float a, float b) { if (std::fabs(a - b) > 0.005f) ch += std::format("{}{} {:.2f} -> {:.2f}", ch.empty() ? "" : ", ", n, a, b); };
+		note("Jaw units", before.jawUnits, c.jawUnits);
+		note("Upper lip pulled down", before.upperLipDown, c.upperLipDown);
+		note("Upper lip closes", before.upperLipClose, c.upperLipClose);
+		note("Lower lip pushed up", before.lowerLipUp, c.lowerLipUp);
+		note("Lower lip closes", before.lowerLipClose, c.lowerLipClose);
+		note("Corners close", before.cornerClose, c.cornerClose);
+		note("Corner strength", before.rigCornerGain, c.rigCornerGain);
+		note("Corners spread units", before.widenUnits, c.widenUnits);
+		report = std::format("{}: upper lip {:+.2f}, lower lip {:+.2f}, corners {} off the shaft (aim {:.2f}). {}", h.name, gapUp, gapLo,
+			gapCorner != 0.0f ? std::format("{:+.2f}", gapCorner) : std::string("not measured"), tgt,
+			ch.empty() ? std::string("Already about right - nothing changed.") : "Changed: " + ch + ". Press again in the scene to refine.");
+		logs::info("DeepFit: in-scene calibration - {}", report);
+		return true;
+	}
+
+	bool CanUndoCalibration() { return !g_undo.empty(); }
+
+	void UndoCalibration(std::string& report)
+	{
+		int n = 0;
+		for (auto& [p, t] : g_undo) {
+			std::error_code ec;
+			if (t == "\x01missing")
+				std::filesystem::remove(p, ec);
+			else {
+				std::ofstream o(p, std::ios::binary | std::ios::trunc);
+				o << t;
+			}
+			++n;
+		}
+		g_undo.clear();
+		Load();
+		report = std::format("Undone ({} file(s) put back).", n);
 	}
 }

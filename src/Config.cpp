@@ -31,7 +31,8 @@ static const std::unordered_set<std::string>& lookKeys()
 		"GulpSize", "GulpTime", "GagJaw", "GagSqueeze", "GagTime", "ShapeRidge", "ShapeKnob", "TeethOpen", "TeethMove", "TeethHide", "TeethDown",
 		"TeethBack", "FaceReact", "FaceEyes", "FaceBrows", "FaceGag", "LipDrag", "LipDragSpeed", "RecoverHold", "RecoverOpen",
 		"RecoverGulp", "AutoGagGulp", "AutoDeep", "AutoGagSpeed", "AutoGagCooldown", "AutoGulpHold",
-		"SoundGulp", "SoundGag", "SoundGasp", "SoundOwnOnly", "ExtraPush", "ExtraDepth", "ExtraChance", "ExtraHold", "ExtraSwell", "ShapeFlare", "ShapeKnotOpen" };
+		"SoundGulp", "SoundGag", "SoundGasp", "SoundOwnOnly", "ExtraPush", "ExtraDepth", "ExtraChance", "ExtraHold", "ExtraSwell", "ShapeFlare", "ShapeKnotOpen",
+		"RigCornerGain", "BrowsHide" };   // (1.2.15: the 1.2.14 two are per head too - they were not saved with a head)
 	return k;
 }
 bool Config::isLookKey(const std::string& k) { return lookKeys().contains(k); }
