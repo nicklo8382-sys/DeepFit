@@ -60,6 +60,8 @@ struct HeadProfile
 	std::string              source;           // 1.2.4: "Source = Children of the Hist" - the mod (plugin) its head part comes from
 	bool                     autoAdded = false;   // 1.2.4: "Auto = 1" - added by DeepFit's look at the game's start
 	std::string              settingsFrom;     // 1.2.4: a supported head copy - the profile file its settings came from (empty: the main set)
+	bool                     ownShaping = false;   // 1.2.16: "OwnShaping = 1" - its own schlong shaping rows, not its group's
+	bool                     locked = false;        // 1.2.16: "Locked = 1" - calibration, group defaults and learning never change it (the user's own tuning)
 	bool                     followGroup = false;   // 1.2.15: "FollowGroup = 1" - takes its group's default settings (Calibrate page)
 	Config                   cfg;          // its per-head settings (shared settings come from the main set)
 };
@@ -153,19 +155,44 @@ namespace Heads
 	// WidenUnits and a rigged head's corner strength - scaled from High Poly Head's human man's (with feel: the reach and
 	// closing settings too, scaled by how wide its mouth is)
 	std::string               GroupKey(const HeadProfile& h);
-	// 1.2.16: learning by itself - every scene, how his lips really sat on that shaft is kept per head and per kind of shaft
-	// ("thick-knot"), and the next scene with that kind of shaft starts from it. No calibrating each shaft by hand.
+	// 1.2.16: schlong shaping - per head group (like its lips / mouth settings) and per kind of shaft ("thick-knot"): how much
+	// further each lip comes onto the shaft, how far the lips stretch past it and how much the throat swells, on top of the
+	// head's settings. Learned by itself from scenes (when that is on) or set by hand; a head can have its own instead
+	// ("Own shaping"). Kept in Data\SKSE\Plugins\DeepFit\Shaping.ini.
 	struct Learned
 	{
 		float up = 0.0f, lo = 0.0f, corner = 0.0f;   // + : the lip brought further onto the shaft (upper down, lower up, corners in)
-		int   scenes = 0;
+		float stretch = 0.0f;                         // + : the lips stand further off the shaft (units)
+		float throat = 0.0f;                          // + : the throat swells more (x 1 + this)
+		float upD = 0.0f, loD = 0.0f, cornerD = 0.0f; // on deep strokes, on top of the above (by how deep: 0 shallow - 1 deep)
+		// how his lips react as a thicker part (a knot, a flared head, a ridge) passes them - by hand, not learned (DF_LipBulge,
+		// DF_LipRollOut / In: shapes DeepFit makes for his face). A row never set starts from its kind's defaults (KindDefaults)
+		float bulge = 0.0f, roll = 0.0f, ripple = 0.0f;
+		int   scenes = 0;                             // scenes it was learned from (0 and nothing set: not in use)
+		bool  locked = false;                         // learning leaves this row alone (set by hand)
+		bool  set() const { return scenes > 0 || up != 0.0f || lo != 0.0f || corner != 0.0f || stretch != 0.0f || throat != 0.0f || upD != 0.0f || loD != 0.0f || cornerD != 0.0f; }
 	};
+	extern const char* const kShaftClasses[12];
+	Learned                                        KindDefaults(const std::string& cls);   // a row's Bulge / Roll / Ripple before it is set                                                  // every kind of shaft, in menu order
 	std::string                                    ShaftClass(float tallAtLips, int shape);   // "thin-plain", "thick-knot"...
+	std::string                                    ShapingKey(std::size_t i);                 // its group, or the head itself with "Own shaping"
 	Learned                                        LearnedFor(std::size_t i, const std::string& cls);
-	void                                           Learn(std::size_t i, const std::string& cls, float gapUp, float gapLo, float gapCorner, int readings, std::string& report);
+	// gaps: + = off the shaft; the deep ones (NAN = not enough deep strokes) set the deep columns
+	void                                           Learn(std::size_t i, const std::string& cls, float gapUp, float gapLo, float gapCorner, float deepUp, float deepLo, float deepCorner, int readings, std::string& report);
+	// 1.2.16: the two rows either side of this thickness, blended (a shaft between thin and normal takes some of each); dominant: the one it is nearest
+	Learned                                        BlendedFor(std::size_t i, float tallAtLips, int shape, std::string& dominant, float& share);
 	std::vector<std::pair<std::string, Learned>>   LearnedAll(std::size_t i);
 	void                                           ForgetLearned(std::size_t i);
-	void                                           ApplyLearned(Config& c, const Learned& l);
+	void                                           ApplyLearned(Config& c, const Learned& l, float deep = 0.0f, bool rigged = false);   // the head's settings with it added (not saved); deep 0-1
+	bool                                           ExportShaping(const std::string& key, std::string& where);   // Shared\Shaping - <key>.ini
+	std::vector<std::string>                       SharedShaping();                                             // such files in Shared
+	bool                                           ImportShaping(const std::string& key, const std::string& file, std::string& report);
+	// the Schlong shaping page: a group's (or a head's) rows, by key
+	Learned                                        ShapingRow(const std::string& key, const std::string& cls);
+	void                                           SetShapingRow(const std::string& key, const std::string& cls, const Learned& l);
+	void                                           ForgetShaping(const std::string& key);
+	void                                           SetOwnShaping(std::size_t i, bool on);
+	std::uint32_t                                  ShapingStamp();   // changes whenever a row does (the game re-reads)
 	// 1.2.16: sharing a tuned head - Data\SKSE\Plugins\DeepFit\Shared\<profile file>.ini ([Settings] only)
 	bool                     ExportHead(std::size_t i, std::string& where);
 	std::vector<std::string> SharedFor(std::size_t i);   // file names in Shared made for this head
@@ -178,6 +205,7 @@ namespace Heads
 	bool                      ApplyHeadMeasure(std::size_t i, const DeepFit::MouthMeasure& m, bool feel, bool asDefault, bool allHeads, const std::string& race, bool fem, std::string& report);   // 1.2.16 race: the character's (an Argonian's / a Khajiit's feel from that race's own head)
 	bool                      CalibrateGroup(const std::string& key, bool feel, bool allHeads, std::string& report);   // allHeads: every head of it takes it (not only those following it)
 	bool                      SaveAsGroupDefault(std::size_t i, std::string& report);   // this head's settings become its group's default (followers take them)
+	void                      SetLocked(std::size_t i, bool on);   // 1.2.16
 	void                      SetFollowGroup(std::size_t i, bool on);                 // on: takes the group default now (and its own measured settings)
 	// 1.2.15: the in-scene calibration's result for head i: the average gaps (units; + = off the shaft, - = into it) of the
 	// upper / lower inner lip and the corners, the shaft's height at the lips

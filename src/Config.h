@@ -234,7 +234,9 @@ struct Config
 
 	// 0.4.4: his schlong's shape found by DeepFit itself (without Anatomica - with it, Anatomica says)
 	bool  detectShapes = true;
-	bool  autoLearn = true;        // 1.2.16: learn from every scene how the lips sit on each kind of shaft, per head (Learned.ini)
+	bool  autoLearn = true;        // 1.2.16: (kept for old DeepFit.ini files - LearnShaping = 0 when it is off)
+	int   learnShaping = 1;        // 1.2.16: schlong shaping learns from scenes of: 0 nobody, 1 you, 2 everyone, 3 the characters chosen (LearnFor)
+	std::string learnFor;          // 1.2.16: "00000014, 0001A6A5" - the characters chosen to learn from (LearnShaping = 3)
 	float farUpdate = 2000.0f;     // 1.2.16: men further than this from the camera are fitted every few frames, not every one (0 = always every frame)
 	float shapeFlare = 0.8f;       // a flared head swells this much more just behind the tip (units)
 	float shapeKnotOpen = 1.5f;    // a knot all the way in opens his mouth this much more (units)

@@ -291,7 +291,9 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "SoundGulp") fl(soundGulp);
 		else if (k == "ExtraPush") bl(extraPush);
 		else if (k == "DetectShapes") bl(detectShapes);
-		else if (k == "AutoLearn") bl(autoLearn);   // 1.2.16
+		else if (k == "AutoLearn") { bl(autoLearn); if (!autoLearn) learnShaping = 0; }   // 1.2.16
+		else if (k == "LearnShaping") { learnShaping = std::clamp(std::atoi(v.c_str()), 0, 3); }
+		else if (k == "LearnFor") learnFor = v;
 		else if (k == "FarUpdate") { fl(farUpdate); farUpdate = std::clamp(farUpdate, 0.0f, 20000.0f); }
 		else if (k == "ShapeFlare") fl(shapeFlare);
 		else if (k == "ShapeKnotOpen") fl(shapeKnotOpen);
@@ -382,7 +384,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "TeethOpen", b2(teethOpen) }, { "LipCloseMax", f2(lipCloseMax) }, { "UpperLipDown", f2(upperLipDown) }, { "UpperLipClose", f2(upperLipClose) }, { "LowerLipClose", f2(lowerLipClose) }, { "LipSmooth", f2(lipSmooth) }, { "PullOutHold", f2(pullOutHold) }, { "CornerClose", f2(cornerClose) }, { "JawFitShaft", f2(jawFitShaft) }, { "JawToUnderside", b2(jawToUnderside) }, { "TonguePush", f2(tonguePush) }, { "TongueHeight", f2(tongueHeight) }, { "TongueMax", f2(tongueMax) }, { "TongueUp", f2(tongueUp) }, { "TongueLick", f2(tongueLick) }, { "TongueLickRate", f2(tongueLickRate) }, { "OpenEase", f2(openEase) }, { "CornerCloseMax", f2(cornerCloseMax) }, { "LowerLipInward", f2(lowerLipInward) }, { "JawFollow", f2(jawFollow) }, { "JawFollowMax", f2(jawFollowMax) }, { "SmoothSpeed", f2(smoothSpeed) }, { "UpperJawDown", f2(upperJawDown) }, { "SideSeal", f2(sideSeal) }, { "CornerPull", f2(cornerPull) }, { "LipWave", f2(lipWave) }, { "LipBounce", f2(lipBounce) }, { "SuckPulse", f2(suckPulse) }, { "SuckRate", f2(suckRate) },
 		{ "LowerLipUp", f2(lowerLipUp) }, { "LowerLipRound", f2(lowerLipRound) }, { "LipsAlongShaft", b2(lipsAlongShaft) },
 		{ "ReadAfterPPA", b2(readAfterPpa) }, { "FollowAim", b2(followAim) }, { "AimRadius", f2(aimRadius) }, { "AimMaxDeg", f2(aimMaxDeg) },
-		{ "DetectShapes", b2(detectShapes) }, { "AutoLearn", b2(autoLearn) }, { "FarUpdate", f2(farUpdate) }, { "ShapeFlare", f2(shapeFlare) }, { "ShapeKnotOpen", f2(shapeKnotOpen) },
+		{ "DetectShapes", b2(detectShapes) }, { "LearnShaping", std::to_string(learnShaping) }, { "LearnFor", learnFor }, { "FarUpdate", f2(farUpdate) }, { "ShapeFlare", f2(shapeFlare) }, { "ShapeKnotOpen", f2(shapeKnotOpen) },
 		{ "ExtraPush", b2(extraPush) }, { "ExtraDepth", f2(extraDepth) }, { "ExtraChance", f2(extraChance) }, { "ExtraHold", f2(extraHold) }, { "ExtraSwell", f2(extraSwell) },
 		{ "SoundGulp", f2(soundGulp) }, { "SoundGag", f2(soundGag) }, { "SoundGasp", f2(soundGasp) },
 		{ "SoundOwnOnly", b2(soundOwnOnly) },

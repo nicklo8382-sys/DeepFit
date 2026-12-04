@@ -682,6 +682,13 @@ namespace DeepFit::Menu
 					// 0.5.2: this head back to its own defaults (as shipped - Heads\Defaults - or as installed)
 					if (ImGuiMCP::SmallButton(T("This head back to its defaults")))
 						h.cfg.resetDefaults();
+					{   // 1.2.16
+						bool lockIt = h.locked;
+						ImGuiMCP::SameLine();
+						if (ImGuiMCP::Checkbox(T("Locked###lock"), &lockIt))
+							Heads::SetLocked(i, lockIt);
+						Help("Locked: calibrating, group defaults and learning never change this head (your own tuning stays). The sliders here still work.");
+					}
 					if (h.custom)   // 1.2.1: only a head added from the menu - the heads DeepFit ships stay
 						DeleteCustomButton(h);
 					// 1.2.4: a supported head copy: its settings taken again from the head it copies, as that is set now (asked twice)
@@ -732,17 +739,17 @@ namespace DeepFit::Menu
 			ch |= Slider("Upper jaw tilts down (snouts)", &c.upperJawDown, 0.0f, 1.0f, "%.2f");
 			Help("A beast's whole upper snout tilts down onto the shaft as the jaw opens (1 = 10 degrees, about 1.8 units at the tip of an Argonian's). Only heads with DeepFit's DF_UpperJawDown shape (the Argonian High Poly Head) - others ignore it.");
 			ch |= Slider("Lips ripple along the jaw", &c.lipWave, 0.0f, 2.0f, "%.2f units");   // 1.2.16
-			Help("With each stroke the lips roll out (pulling back) or tuck in (pushing in) - the front of the mouth first, then the sides and the corners a moment later, so it runs back along the jaw like a wave. Strongest on a snout's long mouth. 0 = off.");
+			Help("With each stroke the lips roll out (pulling back) or tuck in (pushing in) - the front of the mouth first, then the sides and the corners a moment later, so it runs back along the jaw like a wave. Strongest on a snout's long mouth. 0 = off. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
 			ch |= Slider("Lips bounce", &c.lipBounce, 0.0f, 1.0f, "%.2f");
-			Help("When a stroke turns, the lips overshoot a little and settle, like loose flesh catching up. 0 = they just follow, 1 = loose. Works with the ripple above.");
+			Help("When a stroke turns, the lips overshoot a little and settle, like loose flesh catching up. 0 = they just follow, 1 = loose. Works with the ripple above. It also springs the lips' reaction to a knot or flared head passing them. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
 			ch |= Slider("Sucking pulse when still", &c.suckPulse, 0.0f, 1.0f, "%.2f units");
-			Help("Held still or stroking slowly (under 2 units a second for over half a second): his side lips, corners and cheeks pull in onto the shaft and let go, every so often. 0 = off.");
+			Help("Held still or stroking slowly (under 2 units a second for over half a second): his side lips, corners and cheeks pull in onto the shaft and let go, every so often. 0 = off. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
 			if (c.suckPulse > 0.0f)
 				ch |= Slider("Sucking pulse every", &c.suckRate, 0.5f, 5.0f, "%.1f s");
 			ch |= Slider("Corners pulled forward (snouts)", &c.cornerPull, 0.0f, 2.0f, "%.2f");   // 1.2.16
-			Help("A snout's lip corners sit far back along the jaw, where its own shapes barely reach. DeepFit makes his face a shape of its own (DF_CornerPull, made on this PC the first time he is in a scene, from his own face) that draws the skin round each corner forward towards the front of his lips - as far as his corners are meant to close in, times this. 0 = off. Only heads with Muzzle bones (Argonian, Khajiit).");
+			Help("A snout's lip corners sit far back along the jaw, where its own shapes barely reach. DeepFit makes his face a shape of its own (DF_CornerPull, made on this PC the first time he is in a scene, from his own face) that draws the skin round each corner forward towards the front of his lips - as far as his corners are meant to close in, times this. 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - it finds which heads are snouts by them, but the shape itself is a shape. [Shape: works on any head, rigged-only heads (COR...) too.]");
 			ch |= Slider("Side lips close behind the shaft (snouts)", &c.sideSeal, 0.0f, 1.0f, "%.2f");   // 1.2.16
-			Help("A snout's lips run far back along the jaw; the shaft only fills the front, and behind it the sides hung open with the jaw. This brings the upper and lower side lips (the head's \"Muzzle\" bones) together wherever the shaft is not, so the mouth closes along the jaw line and round the shaft's sides. 1 = they meet; 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - others ignore it.");
+			Help("A snout's lips run far back along the jaw; the shaft only fills the front, and behind it the sides hung open with the jaw. This brings the upper and lower side lips (the head's \"Muzzle\" bones) together wherever the shaft is not, so the mouth closes along the jaw line and round the shaft's sides. 1 = they meet; 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - others ignore it. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
 
 			Section("Lower lip");
 			ch |= Slider("Lower lip: furthest it moves", &c.lowerLipMax, 0.0f, 5.0f, "%.1f units");
@@ -1076,6 +1083,10 @@ namespace DeepFit::Menu
 						ImGuiMCP::TextWrapped("%s", st.c_str());
 					if (tp < static_cast<int>(heads.size())) {
 						auto& h = heads[tp];
+						bool  lockIt = h.locked;   // 1.2.16
+						if (ImGuiMCP::Checkbox(T("Lock this head's settings"), &lockIt))
+							Heads::SetLocked(static_cast<std::size_t>(tp), lockIt);
+						Help("Locked: calibrating (both parts), group defaults and learning never change this head - your own tuning stays as it is. You can still change its sliders yourself.");
 						bool  follow = h.followGroup;
 						if (ImGuiMCP::Checkbox(T("His head follows its group's default"), &follow))
 							Heads::SetFollowGroup(static_cast<std::size_t>(tp), follow);
@@ -1113,23 +1124,8 @@ namespace DeepFit::Menu
 					ImGuiMCP::TextWrapped("%s", st.c_str());
 			}
 
-			// 1.2.16: learning by itself
-			if (ImGuiMCP::CollapsingHeader(T("3. Learns by itself (every scene)###cal3"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
-				ImGuiMCP::TextWrapped("%s", T("No calibrating each schlong by hand: in every scene DeepFit reads where his lips sit on the shaft (four times a second, while it is in his mouth) and, when the scene ends, keeps a small correction for his head and that kind of shaft - thin, normal or thick, and plain, knotted or flared. The next scene with that kind of shaft starts from it, and each scene refines it (half way each time, at most 0.4 units a scene, 1.5 in all)."));
-				ImGuiMCP::TextWrapped("%s", T("It is added on top of the head's settings - they are not changed. Kept in Data\\SKSE\\Plugins\\DeepFit\\Learned.ini."));
-				auto& g = Config::get();
-				if (ImGuiMCP::Checkbox(T("Learn from every scene"), &g.autoLearn))
-					g.save();
-				if (tp >= 0) {
-					const auto all = Heads::LearnedAll(static_cast<std::size_t>(tp));
-					if (all.empty())
-						ImGuiMCP::TextDisabled("%s", T("Nothing learned for his head yet."));
-					for (auto& [cls, l] : all)
-						ImGuiMCP::TextDisabled("%s: %s %+.2f, %s %+.2f, %s %+.2f (%d %s)", cls.c_str(), T("upper lip"), l.up, T("lower lip"), l.lo, T("corners"), l.corner, l.scenes, T("scenes"));
-					if (!all.empty() && confirmed(7, "Forget what was learned for his head", "Forget everything learned for his head?"))
-						Heads::ForgetLearned(static_cast<std::size_t>(tp));
-				}
-			}
+			// 1.2.16: learning by itself - now on the Schlong shaping page
+			ImGuiMCP::TextDisabled("%s", T("Per kind of schlong (thin / thick, knotted, flared...): the Schlong shaping page - it can learn by itself from your scenes."));
 
 			// 1.2.16: sharing a tuned head
 			if (tp >= 0 && tp < static_cast<int>(heads.size()) && ImGuiMCP::CollapsingHeader(T("Share his head's settings###calshare"))) {
@@ -1153,6 +1149,151 @@ namespace DeepFit::Menu
 				ImGuiMCP::Separator();
 				ImGuiMCP::TextWrapped("%s", report.c_str());
 			}
+		}
+
+		// 1.2.16: Schlong shaping - per head group (or a head with its own) and kind of shaft, on top of the head's settings
+		void __stdcall DrawShaping()
+		{
+			auto&       heads = Heads::All();
+			auto&       g = Config::get();
+			static int  pending = 0;
+			auto        confirmed = [&](int id, const char* label, const char* question) {
+                if (pending != id) {
+                    if (ImGuiMCP::Button(T(label)))
+                        pending = id;
+                    return false;
+                }
+                ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.6f, 0.3f, 1.0f }, "%s", T(question));
+                ImGuiMCP::SameLine();
+                const bool yes = ImGuiMCP::SmallButton((std::string(T("Yes")) + "###sy" + std::to_string(id)).c_str());
+                ImGuiMCP::SameLine();
+                if (yes || ImGuiMCP::SmallButton((std::string(T("No")) + "###sn" + std::to_string(id)).c_str()))
+                    pending = 0;
+                return yes;
+			};
+			ImGuiMCP::TextWrapped("%s", T("A thin shaft, a thick one, a knot or a flared head each sit differently in the same mouth. Each row below is a small correction for one kind of schlong, on top of the head's own settings (Lips / Mouth pages), for a head group - the same groups as the head settings (Argonian (High Poly Head), Human (vanilla)...). A head can have its own rows instead. DeepFit tells the kind apart by itself: how thick the shaft is at his lips, and its shape."));
+
+			ImGuiMCP::SeparatorText(T("Learning"));
+			{
+				static const char* modes[] = { "Off", "You only", "Everyone", "Chosen characters" };
+				int m = std::clamp(g.learnShaping, 0, 3);
+				if (ImGuiMCP::BeginCombo(T("Learn from scenes of###lmode"), T(modes[m]))) {
+					for (int k = 0; k < 4; ++k)
+						if (ImGuiMCP::Selectable(T(modes[k]), k == m)) {
+							g.learnShaping = k;
+							g.save();
+						}
+					ImGuiMCP::EndCombo();
+				}
+				Help("While the shaft is in his mouth DeepFit reads where his lips sit on it; when the scene ends it moves that kind of schlong's row half way towards lips that sit on the shaft (at most 0.4 units a scene, 1.5 in all). Rows set by hand and locked are left alone, and so are locked heads.");
+				if (g.learnShaping == 3) {
+					ImGuiMCP::TextWrapped("%s %s", T("Chosen:"), g.learnFor.empty() ? T("(nobody yet)") : g.learnFor.c_str());
+					std::string   name;
+					const auto    id = DeepFit::ConsolePick(name);
+					char          hex[16];
+					std::snprintf(hex, sizeof(hex), "%08X", id);
+					if (id) {
+						const bool in = g.learnFor.find(hex) != std::string::npos;
+						if (ImGuiMCP::Button((std::string(in ? T("Remove ") : T("Add ")) + name + " (" + hex + ")###lpick").c_str())) {
+							if (in) {
+								std::string out, tok;
+								std::istringstream ss(g.learnFor);
+								while (std::getline(ss, tok, ','))
+									if (tok.find(hex) == std::string::npos && tok.find_first_not_of(' ') != std::string::npos)
+										out += (out.empty() ? "" : ", ") + tok.substr(tok.find_first_not_of(' '));
+								g.learnFor = out;
+							} else
+								g.learnFor += (g.learnFor.empty() ? "" : ", ") + std::string(hex);
+							g.save();
+						}
+					} else
+						ImGuiMCP::TextDisabled("%s", T("Pick a character in the console (open it, click him, close it) to add or remove him."));
+				}
+			}
+
+			ImGuiMCP::SeparatorText(T("Rows"));
+			// which rows: his head's (the console's pick, else you), or any group / head with its own
+			static std::string key;
+			const int          tp = DeepFit::CalibrationTargetProfile();
+			if (key.empty() && tp >= 0)
+				key = Heads::ShapingKey(static_cast<std::size_t>(tp));
+			std::vector<std::string> keys = Heads::GroupKeys();
+			for (std::size_t i = 0; i < heads.size(); ++i)
+				if (heads[i].ownShaping && !heads[i].hidden)
+					keys.push_back(Heads::ShapingKey(i));
+			if (ImGuiMCP::BeginCombo(T("Head group###skey"), key.empty() ? T("(pick)") : key.c_str())) {
+				for (auto& k : keys)
+					if (ImGuiMCP::Selectable(k.c_str(), k == key))
+						key = k;
+				ImGuiMCP::EndCombo();
+			}
+			if (tp >= 0 && tp < static_cast<int>(heads.size())) {
+				ImGuiMCP::TextDisabled("%s %s - %s", T("His head:"), heads[tp].name.c_str(), Heads::ShapingKey(static_cast<std::size_t>(tp)).c_str());
+				ImGuiMCP::SameLine();
+				if (ImGuiMCP::SmallButton(T("Show his rows")))
+					key = Heads::ShapingKey(static_cast<std::size_t>(tp));
+				bool own = heads[tp].ownShaping;
+				if (ImGuiMCP::Checkbox(T("His head has its own shaping"), &own)) {
+					Heads::SetOwnShaping(static_cast<std::size_t>(tp), own);
+					key = Heads::ShapingKey(static_cast<std::size_t>(tp));
+				}
+				Help("Off: his head uses its group's rows (every head of the group learns into them and uses them). On: his head keeps rows of its own - for a head you tune apart, like a character's own head.");
+			}
+			ImGuiMCP::TextWrapped("%s", DeepFit::ShapingNowText().c_str());
+			Help("What DeepFit reads in his mouth right now: how thick the shaft is at his lips and which row that is. Between two sizes both rows are used, blended by how close it is to each - so one just over the line does not jump to the next row.");
+			if (key.empty())
+				return;
+			static std::string shareReport;
+			if (ImGuiMCP::Button(T("Export this group's rows"))) {
+				std::string where;
+				shareReport = Heads::ExportShaping(key, where) ? std::string(T("Exported to ")) + where : std::string(T("Could not write the file."));
+			}
+			Help("Writes this group's rows to Data\\SKSE\\Plugins\\DeepFit\\Shared\\Shaping - <group>.ini - a small file you can give to others.");
+			{
+				const auto files = Heads::SharedShaping();
+				for (std::size_t n = 0; n < files.size(); ++n)
+					if (confirmed(100 + static_cast<int>(n), (std::string(T("Import ")) + files[n]).c_str(), "Replace this group's rows with the file's?")) {
+						Heads::ImportShaping(key, files[n], shareReport);
+					}
+			}
+			if (!shareReport.empty())
+				ImGuiMCP::TextDisabled("%s", shareReport.c_str());
+			for (int c = 0; c < 12; ++c) {
+				const std::string cls = Heads::kShaftClasses[c];
+				Heads::Learned    l = Heads::ShapingRow(key, cls);
+				std::string       head = cls + (l.scenes > 0 ? std::format("  ({} {})", l.scenes, T("scenes")) : std::string()) + (l.locked ? std::string(T("  - locked")) : std::string()) + "###row" + cls;
+				if (!ImGuiMCP::CollapsingHeader(head.c_str()))
+					continue;
+				ImGuiMCP::PushID(c + 5000);
+				bool ch = false;
+				ch |= Slider("Upper lip further down onto it", &l.up, -1.5f, 1.5f, "%+.2f units");
+				ch |= Slider("Lower lip further up onto it (- the jaw drops more)", &l.lo, -1.5f, 1.5f, "%+.2f units");
+				ch |= Slider("Corners further in (- spread more)", &l.corner, -1.5f, 1.5f, "%+.2f");
+				ch |= Slider("Lips stand off it more (- hug it)", &l.stretch, -0.5f, 0.5f, "%+.2f units");
+				ch |= Slider("Throat swells more", &l.throat, -0.5f, 1.0f, "%+.2f");
+				ImGuiMCP::TextDisabled("%s", T("As a thicker part (a knot, a flared head, a ridge) passes his lips - set by hand, not learned:"));
+				ch |= Slider("Lips bulge round it", &l.bulge, 0.0f, 1.5f, "%.2f");
+				Help("His lips pushed out round it as it passes (DF_LipBulge - a shape DeepFit makes for his face the first time he is in a scene), and held round a knot while he is tied. [Shape: works on any head, rigged-only heads (COR...) too.]");
+				ch |= Slider("Lips roll with it", &l.roll, 0.0f, 1.5f, "%.2f");
+				Help("Dragged out: the lips' edges turn out with it; pushed in: they tuck in (DF_LipRollOut / In). A knot or flared head pulled out of his lips pops (the knot sound, and OStrands hangs strings of spit from his lips). [Shape: works on any head, rigged-only heads (COR...) too.]");
+				ch |= Slider("Lips flutter on ridges", &l.ripple, 0.0f, 1.5f, "%.2f");
+				Help("Each ridge crossing his lips makes them flutter (a shape), and the lips catch on it and slip (bones). [Shape: works on any head, rigged-only heads (COR...) too.] [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
+				ImGuiMCP::TextDisabled("%s", T("With it: a big part shoved in makes him gag, a knot or flared head going on into his throat makes him swallow round it (shapes - any head); tied round a knot his cheeks fill (cheek bones - not on a rigged-only head without them)."));
+				ImGuiMCP::TextDisabled("%s", T("On deep strokes, on top of the above (by how deep he is):"));
+				ch |= Slider("Deep: upper lip further down", &l.upD, -1.5f, 1.5f, "%+.2f units");
+				ch |= Slider("Deep: lower lip further up", &l.loD, -1.5f, 1.5f, "%+.2f units");
+				ch |= Slider("Deep: corners further in", &l.cornerD, -1.5f, 1.5f, "%+.2f");
+				ch |= ImGuiMCP::Checkbox(T("Locked (learning leaves this row alone)"), &l.locked);
+				if (ImGuiMCP::SmallButton(T("Clear this row"))) {
+					l = Heads::KindDefaults(cls);
+					ch = true;
+				}
+				if (ch)
+					Heads::SetShapingRow(key, cls, l);
+				ImGuiMCP::PopID();
+			}
+			if (confirmed(1, "Forget every row of this group", "Clear every row of this group (learned and set by hand)?"))
+				Heads::ForgetShaping(key);
 		}
 
 		void __stdcall DrawLips() { Page(LipsBody); }
@@ -2160,6 +2301,7 @@ namespace DeepFit::Menu
 		SKSEMenuFramework::AddSectionItem("Lips", DrawLips);
 		SKSEMenuFramework::AddSectionItem("Mouth", DrawMouthPage);
 		SKSEMenuFramework::AddSectionItem("Calibrate", DrawCalibrate);   // 1.2.15
+		SKSEMenuFramework::AddSectionItem("Schlong shaping", DrawShaping);   // 1.2.16
 		SKSEMenuFramework::AddSectionItem("Face", DrawFace);
 		SKSEMenuFramework::AddSectionItem("Throat", DrawThroat);
 		SKSEMenuFramework::AddSectionItem("Beards", DrawBeards);   // 0.5.0

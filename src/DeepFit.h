@@ -85,6 +85,7 @@ namespace DeepFit
 	bool        MncFound();   // 0.6.9k: More Nasty Critters (MoreNastyCritters.esp) is loaded
 	TngSizes GetTngSizes();
 	int      SoundCount(const char* a_kind);
+	float    MouthPopOf(RE::Actor* a_actor);   // 1.2.16: for OStrands (DeepFit_MouthPop)
 	bool     MouthStateOf(RE::Actor* a_actor, float* a_out);   // 1.2.16: for OStrands (DeepFit_MouthState, float[18])
 	bool     MouthFrameOf(RE::Actor* a_actor, float* a_centre, float* a_forward, float* a_up);   // 0.6.9g: for Anatomica (DeepFit_MouthFrame)
 	bool     OStrandsFound();   // 0.6.9g: OStrands with face strands (drool)
@@ -127,6 +128,8 @@ namespace DeepFit
 	void        RequestHeadCalibration(bool feel, bool asDefault, bool allHeads);   // his head measured, his head profile set
 	std::string HeadCalibrationStatus();
 	std::string CalibrationTargetText();     // who, his head and its profile / group
+	std::uint32_t ConsolePick(std::string& name);
+	std::string ShapingNowText();   // 1.2.16: the kind of shaft DeepFit reads in his mouth (the console pick, else you) and the row in use   // 1.2.16: the actor picked in the console (0: none) and his name
 	int         CalibrationTargetProfile();  // his head profile (-1: none)
 	void        StartSceneCalibration(bool throat = false);   // 1.2.16 throat: the throat's settings too
 	void        FinishSceneCalibration();   // 1.2.16: use what has been seen so far
