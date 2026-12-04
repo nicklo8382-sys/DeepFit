@@ -116,6 +116,8 @@ struct Config
 	float throatMotion = 0.4f;     // 0.3.6: a ripple that slides along his throat with every stroke (units; 0 = off)
 	float throatMotionLen = 2.0f;  // 0.3.6: its length along the shaft (units)
 	float throatDetail = 1.6f;     // 0.3.5: a flare / ring / knot this many times more pronounced than the shaft's own
+	float rigCornerGain = 1.0f;    // 1.2.14: a rigged head (no mouth bones of its own): how far its mouth corners follow their bones (x)
+	bool  browsHide = false;       // 1.2.14: his brows and lashes hidden while he is in a scene (a failsafe - a head whose brows break)
 	bool  teethHide = false;       // 0.4.6: his teeth (and tongue - the TeethParts) hidden while he is in a scene (beast heads: the jaw drops past them)
 	bool  teethOpen = true;        // the SMP Head teeth-open modifier (12) while the shaft is in his mouth
 	int   teethMove = 1;           // 0.4.0: teeth moved down / back: 0 off, 1 while the mouth is full, 2 the whole scene (0.4.2)

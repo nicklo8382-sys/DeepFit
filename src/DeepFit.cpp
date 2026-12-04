@@ -300,6 +300,9 @@ namespace
 		struct TeethHook { NiPointer<BSGeometry> geo; std::uint32_t idx; NiPointer<NiAVObject> orig; };
 		std::vector<TeethHook> teethHooks;
 		std::vector<NiPointer<NiAVObject>> teethHidden;   // 0.4.6: his teeth / mouth parts hidden for the scene
+		bool                               guarded = false;   // 1.2.14: his face parts guarded against MFEE's by-vertex-count (once)
+		std::vector<NiPointer<NiAVObject>> browsCulled;   // 1.2.14: his brows and lashes, hidden for the scene (failsafe)
+		float                              browsScan = 0.0f;
 		std::vector<NiPointer<NiAVObject>> mawTeethCulled;   // 0.6.9h: DeepFit's maw teeth, hidden whole for the scene
 		std::vector<NiPointer<NiAVObject>> teethBones;    // 0.4.7: "DF Teeth Only" bones in his mouth parts (the teeth alone - the tongue stays)
 		float                  hideScan = 0.0f;
@@ -326,6 +329,7 @@ namespace
 			NiPointer<NiNode> node;
 			NiPoint3          rest;
 			int               sent[6]{ -1, -1, -1, -1, -1, -1 };
+			bool              corner = false;   // 1.2.14: a mouth corner (its morphs times "Rig: corner strength")
 		};
 		std::vector<RigNode>   rig;
 		float                  rigUnits = 8.0f;
@@ -1165,6 +1169,7 @@ namespace
 					Receiver::RigNode rn;
 					rn.node = n;
 					rn.rest = n->local.translate;
+					rn.corner = rb.name.find("Corner") != std::string::npos;   // 1.2.14
 					r.rig.push_back(rn);
 					const int i = matchSpec(rb.name.c_str(), r.specs);
 					if (i < 0)
@@ -3468,7 +3473,9 @@ namespace
 			const float    comp[3] = { off.x, off.y, off.z };
 			for (int a = 0; a < 3; ++a)
 				for (int in = 0; in < 2; ++in) {
-					const float raw = (in ? -comp[a] : comp[a]) / r.rigUnits * 100.0f;
+					// 1.2.14: a corner's morphs carry only about a quarter of its bone at their peak (High Poly Head's own weights) -
+					// "Rig: corner strength" makes them follow it further
+					const float raw = (in ? -comp[a] : comp[a]) / r.rigUnits * 100.0f * (rn.corner ? std::max(cfg.rigCornerGain, 0.0f) : 1.0f);
 					const int   v = std::clamp(static_cast<int>(std::lround(raw)), 0, 100);
 					int&        last = rn.sent[a * 2 + in];
 					if (last >= 0 && std::abs(v - last) < 2 && !(v == 0 && last != 0))
@@ -3854,6 +3861,47 @@ namespace
 		r.jawSetValid = true;
 		NiUpdateData ud{};
 		jaw->Update(ud);
+	}
+
+	// 1.2.14: a failsafe - his brows and lashes hidden while he is in a scene ("Hide his brows and lashes during a scene"),
+	// for a head whose brows break there (COR's man: dragged down over his eyes, cause not found yet)
+	void hideBrows(Receiver& r, Actor* act, float delta)
+	{
+		const auto& cfg = cfgOf(r);
+		if (!(cfg.browsHide && r.inScene)) {
+			for (auto& o : r.browsCulled)
+				if (o)
+					o->SetAppCulled(false);
+			r.browsCulled.clear();
+			r.browsScan = 0.0f;
+			return;
+		}
+		r.browsScan -= delta;
+		if (r.browsScan > 0.0f && !r.browsCulled.empty()) {
+			for (auto& o : r.browsCulled)   // (kept hidden - the game may show them again)
+				if (o)
+					o->SetAppCulled(true);
+			return;
+		}
+		r.browsScan = 2.0f;
+		auto* root = act ? act->Get3D(false) : nullptr;
+		if (!root)
+			return;
+		traverse(root, [&](NiAVObject* o) {
+			auto* g = o ? o->AsGeometry() : nullptr;
+			if (!g || !g->name.c_str())
+				return;
+			std::string lo = g->name.c_str();
+			for (auto& c : lo) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			if (lo.find("brows") == std::string::npos && lo.find("eyebrow") == std::string::npos && lo.find("lash") == std::string::npos)
+				return;   // ("brows", not "brow": "..._Brownbloodshot" eyes stay)
+			if (std::find_if(r.browsCulled.begin(), r.browsCulled.end(), [&](auto& x) { return x.get() == o; }) == r.browsCulled.end()) {
+				r.browsCulled.emplace_back(o);
+				if (cfg.debugLog)
+					logs::info("DeepFit: {:08X} - {} hidden for the scene (Hide his brows and lashes)", act->GetFormID(), g->name.c_str());
+			}
+			o->SetAppCulled(true);
+		});
 	}
 
 	void hideTeeth(Receiver& r, Actor* act, float delta)
@@ -4915,6 +4963,60 @@ namespace
 		std::ofstream out(kBeardIni, std::ios::binary | std::ios::trunc);
 		for (auto& l : lines)
 			out << l << "\r\n";
+	}
+
+	// 1.2.14: his face's other parts (brows, lashes, eyes, scars, hair lines...) guarded against MFEE's "by vertex count": a part
+	// with none of DeepFit's morphs took them from any .tri with its vertex count - COR's brows (141 vertices) took the game
+	// mouth's PPA_JawWide and were dragged down over his eyes. Each such part gets a guard .tri (its own shape, DeepFit's
+	// morphs all zero), handed to MFEE now and listed in DeepFit_Beards.ini for the next game start
+	void guardFaceParts(Receiver& r, Actor* act)
+	{
+		if (r.guarded || !act)
+			return;
+		r.guarded = true;
+		auto* base = act->GetActorBase();
+		if (!base || !base->headParts)
+			return;
+		static std::unordered_set<std::string> done;   // (each .tri once a game)
+		static const std::vector<std::string> names(std::begin(kMorphNames), std::end(kMorphNames));
+		std::vector<BGSHeadPart*> parts;
+		for (std::uint8_t i = 0; i < base->numHeadParts; ++i)
+			if (auto* hp = base->headParts[i]) {
+				parts.push_back(hp);
+				for (auto* x : hp->extraParts)
+					if (x)
+						parts.push_back(x);
+			}
+		for (auto* hp : parts) {
+			const auto type = hp->type.get();
+			if (type == BGSHeadPart::HeadPartType::kFace || type == BGSHeadPart::HeadPartType::kFacialHair)
+				continue;
+			const char* t = hp->morphs[RE::BGSHeadPart::MorphIndex::kDefaultMorph].GetModel();
+			if (!t || !*t)
+				continue;
+			const std::string tri = lowerPath(t);
+			if (tri.find("mouth") != std::string::npos || tri.find("deepfit") != std::string::npos || tri.find("beard") != std::string::npos)
+				continue;   // (his mouth and DeepFit's own parts take DeepFit's morphs; beards are handled as beards)
+			if (!done.insert(tri).second)
+				continue;
+			std::string safe = tri;
+			for (auto& c : safe)
+				if (c == '\\' || c == '/' || c == ' ' || c == ',' || c == ':')
+					c = '_';
+			const std::string ext = "DeepFit\\Guards\\" + safe;
+			if (!DeepFit::WriteGuardTri(tri, ext, names)) {
+				if (Config::get().debugLog)
+					logs::info("DeepFit: guard - {} could not be read", tri);
+				continue;
+			}
+			beardIniLine(tri, ext, true);
+			const bool atStart = beardsAtStart().contains(lowerPath(tri));
+			if (!atStart)
+				mfeeRegister(tri, ext, act);
+			if (Config::get().debugLog)
+				logs::info("DeepFit: guard - {} ({}) kept out of DeepFit's morphs{}", hp->formEditorID.c_str() ? hp->formEditorID.c_str() : "?", tri,
+					atStart ? " (already at the game's start)" : " - handed to MFEE now");
+		}
 	}
 
 	// the beard's own extension .tri: its expression .tri's vertices / triangles / UVs and DeepFit's morphs
@@ -8449,6 +8551,34 @@ float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_
 	return med;
 }
 
+bool DeepFit::WriteGuardTri(const std::string& a_baseTri, const std::string& a_outRelToMeshes, const std::vector<std::string>& a_names)
+{
+	TriFull t;
+	const std::vector<std::string> none;
+	if (!readTriFull(a_baseTri, t, &none) || t.nv <= 0)
+		return false;
+	std::vector<char>  out = t.geo;
+	const std::int32_t nm = static_cast<std::int32_t>(a_names.size());
+	std::memcpy(out.data() + 36, &nm, 4);
+	const float              k = 1e-6f;
+	const std::vector<char>  zeros(static_cast<std::size_t>(t.nv) * 6, 0);
+	for (auto& name : a_names) {
+		const std::string  nb = name + '\0';
+		const std::int32_t l = static_cast<std::int32_t>(nb.size());
+		const char*        lp = reinterpret_cast<const char*>(&l);
+		out.insert(out.end(), lp, lp + 4);
+		out.insert(out.end(), nb.begin(), nb.end());
+		const char* kp = reinterpret_cast<const char*>(&k);
+		out.insert(out.end(), kp, kp + 4);
+		out.insert(out.end(), zeros.begin(), zeros.end());
+	}
+	const std::filesystem::path file = std::filesystem::path("Data\\meshes") / a_outRelToMeshes;
+	std::error_code ec;
+	std::filesystem::create_directories(file.parent_path(), ec);
+	std::ofstream f(file, std::ios::binary | std::ios::trunc);
+	return f && f.write(out.data(), static_cast<std::streamsize>(out.size()));
+}
+
 void DeepFit::RequestBeardHandOver() { g_beardHandOver = true; }
 
 // 0.4.6: the Info page - which head profile the player's head uses
@@ -8876,6 +9006,9 @@ void DeepFit::OnFrame(float delta)
 		}
 		updateTeeth(*r, recv, delta);
 		hideTeeth(*r, recv, delta);
+		hideBrows(*r, recv, delta);   // 1.2.14
+		if (r->inScene)
+			guardFaceParts(*r, recv);   // 1.2.14
 		rigMouth(*r, recv, delta);   // 0.5.4
 		beardsFor(*r, recv, delta);   // 0.5.0
 		if (recv->IsPlayerRef())

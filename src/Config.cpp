@@ -237,6 +237,8 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "TeethOpen") bl(teethOpen);
 		else if (k == "LipCloseMax") fl(lipCloseMax);
 		else if (k == "TeethHide") bl(teethHide);
+		else if (k == "BrowsHide") bl(browsHide);   // 1.2.14
+		else if (k == "RigCornerGain") fl(rigCornerGain);   // 1.2.14
 		else if (k == "ReadAfterPPA") bl(readAfterPpa);
 		// (0.5.3: split into shorter chains - MSVC stops at 128 else-ifs in a row: "blocks nested too deeply")
 		if (k == "UpperLipClose") fl(upperLipClose);
@@ -346,7 +348,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "ThroatMorphMax", f2(throatMorphMax) }, { "ThroatFrom", f2(throatFrom) }, { "ThroatFull", f2(throatFull) },
 		{ "MalesOnly", b2(malesOnly) }, { "SceneOnly", b2(sceneOnly) }, { "ThroatAxisFit", b2(throatAxisFit) },
 		{ "GuessRigs", b2(guessRigs) }, { "AnyMeshAtLips", b2(anyMeshAtLips) },
-		{ "TeethMove", std::to_string(teethMove) }, { "TeethHide", b2(teethHide) }, { "TeethDown", f2(teethDown) }, { "TeethBack", f2(teethBack) }, { "TeethParts", teethParts },
+		{ "TeethMove", std::to_string(teethMove) }, { "TeethHide", b2(teethHide) }, { "BrowsHide", b2(browsHide) }, { "RigCornerGain", f2(rigCornerGain) }, { "TeethDown", f2(teethDown) }, { "TeethBack", f2(teethBack) }, { "TeethParts", teethParts },
 		{ "FaceReact", b2(faceReact) }, { "FaceEyes", f2(faceEyes) }, { "FaceBrows", f2(faceBrows) }, { "FaceGag", f2(faceGag) },
 		{ "MawSceneOnly", b2(mawSceneOnly) }, { "MawBrightness", f2(mawBright) }, { "BeardSolidFollow", f2(beardSolidFollow) }, { "OwnFluids", b2(ownFluids) }, { "Drool", b2(drool) }, { "DroolAmount", f2(droolAmount) }, { "DroolLength", f2(droolLength) }, { "PullOutStrand", b2(pullStrand) },
 		{ "FinishInMouth", b2(finishOn) }, { "FinishSpill", f2(finishSpill) }, { "FinishGulps", b2(finishGulps) }, { "FinishStrands", b2(finishStrands) }, { "FinishStrandLife", f2(finishStrandLife) },

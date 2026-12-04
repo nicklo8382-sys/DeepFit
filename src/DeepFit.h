@@ -103,7 +103,11 @@ namespace DeepFit
 	bool     TriInfo(const std::string& a_tri, int& a_verts, float a_size[3]);
 	float    TransferRigTri(const std::string& a_refTri, const std::string& a_headTri, const std::string& a_outRelToMeshes,
 		const std::string& a_refFeature, const std::string& a_feature, const std::vector<float>& a_refLips = {});
-	inline constexpr int kRigTriVersion = 2;   // 1.2.12: rigs made before this are made again (the mouth bent onto the reference's)
+	inline constexpr int kRigTriVersion = 2;
+	// 1.2.14: a "guard" .tri for a face part (brows, lashes, eyes...): its own geometry and the named morphs, all zero - so MFEE,
+	// which takes a morph from any .tri with the same vertex count when a part has none of its own (MorphByVertexCount), finds
+	// these and leaves the part still. Returns false if it could not
+	bool     WriteGuardTri(const std::string& a_baseTri, const std::string& a_outRelToMeshes, const std::vector<std::string>& a_names);   // 1.2.12: rigs made before this are made again (the mouth bent onto the reference's)
 	void     RequestBeardHandOver();   // 0.6.4: the Beards page's button - his beards' files handed to MFEE again, next frame
 	void     LinkStaticBeards();   // 0.6.6: at data loaded - static beard parts named their expression files
 	void     RequestMawUpdate();   // 0.6.5: the maw's settings changed - put on / taken off / tongue swapped, next frame

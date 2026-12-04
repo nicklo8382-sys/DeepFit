@@ -766,6 +766,8 @@ namespace DeepFit::Menu
 			Help("The corners pull out to the sides to the schlong's width (DeepFit's DF_MouthWide shape), so the mouth opens wide round it instead of puckering.");
 			ch |= Slider("Corners: out at most", &c.mouthWideMax, 0.0f, 3.0f, "%.1f units");
 			ch |= Slider("Corners: out with the jaw", &c.cornerOpen, 0.0f, 0.4f, "%.2f");
+			ch |= Slider("Corners: strength on a rigged head", &c.rigCornerGain, 0.5f, 5.0f, "x%.2f");   // 1.2.14
+			Help("Heads DeepFit moves through rig morphs (copies of High Poly Head without the mouth bones, COR's heads): their corners carry only about a quarter of their bone's move, so they barely close in or spread. Raise it (x3 or so) if the corners stay put. No effect on heads with their own mouth bones.");
 			Help("The corners also go out by this share of how far the mouth is open.");
 
 			Section("Timing");
@@ -853,6 +855,8 @@ namespace DeepFit::Menu
 			Help("The game's own teeth-open shape is set while the shaft is in his mouth, so the teeth part round it.");
 			ch |= Check("Hide his teeth during a scene", &c.teethHide);
 			Help("His teeth (the parts named in TeethParts) are hidden while he is in a scene and shown again after. Beast heads have it on: their jaw drops further than their teeth go with it.");
+			ch |= Check("Hide his brows and lashes during a scene", &c.browsHide);   // 1.2.14
+			Help("A failsafe: his eyebrows and eyelashes (the face parts with brows, eyebrow or lash in their name) are hidden while he is in a scene and shown again after - for a head whose brows break in scenes.");
 			Section("Tongue");
 			ch |= Slider("Tongue pushed down by the shaft", &c.tonguePush, 0.0f, 1.5f, "x%.2f");
 			Help("DeepFit's own mouths: the tongue is pushed down where the shaft lies on it (the floor and lower gums of the mouth go down and bend with the lower jaw). 0 = the tongue stays as it is.");
@@ -1557,6 +1561,8 @@ namespace DeepFit::Menu
 			Help("The game's own teeth-open shape is set while the shaft is in his mouth, so the teeth part round it. Off: held shut through the scene.");
 			ch |= Check("Hide his teeth during a scene", &c.teethHide);
 			Help("His teeth (the parts named in TeethParts) are hidden while he is in a scene and shown again after.");
+			ch |= Check("Hide his brows and lashes during a scene", &c.browsHide);   // 1.2.14
+			Help("A failsafe: his eyebrows and eyelashes (the face parts with brows, eyebrow or lash in their name) are hidden while he is in a scene and shown again after - for a head whose brows break in scenes.");
 			{
 				static const char* kTeeth[] = { "Off", "While the mouth is full", "The whole scene" };
 				ImGuiMCP::Text("%s", T("Move the teeth:"));
