@@ -2148,9 +2148,9 @@ namespace
 		const std::size_t n = r.lU.size() + r.lUd.size();
 		if (sceneOn || n < 40 || r.profile < 0 || r.learnClass.empty())
 			return;
-		// (each needs 10 seconds of readings - 40 - or it is left as it is; NAN = not enough)
-		auto med = [](const std::vector<float>& v) { return v.size() >= 40 ? median(v) : NAN; };
-		const float gC = r.lC.size() >= 40 ? median(r.lC) : NAN;
+		// (each set needs 5 seconds of readings - 20 - or it is left as it is; NAN = not enough)
+		auto med = [](const std::vector<float>& v) { return v.size() >= 20 ? median(v) : NAN; };
+		const float gC = med(r.lC);
 		std::string rep;
 		Heads::Learn(static_cast<std::size_t>(r.profile), r.learnClass, med(r.lU), med(r.lL), gC, med(r.lUd), med(r.lLd), med(r.lCd), static_cast<int>(n), rep);
 		logs::info("DeepFit: {} - {}", nameOf(act), rep);

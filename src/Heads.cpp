@@ -1768,8 +1768,9 @@ namespace Heads
 		if (!std::isnan(deepCorner) && deepCorner != 0.0f) step(l.cornerD, deepCorner - tgt);
 		++l.scenes;
 		learnSave();
-		report = std::format("learned for {} ({}, from {}): upper {:+.2f}, lower {:+.2f}, corners {:+.2f} ({} scenes; this one {} readings, the lips {:+.2f} / {:+.2f} / {:+.2f} off the shaft)",
-			key, cls, g_heads[i].name, l.up, l.lo, l.corner, l.scenes, readings, gapUp, gapLo, gapCorner);
+		auto g = [](float v) { return std::isnan(v) ? std::string("-") : std::format("{:+.2f}", v); };
+		report = std::format("learned for {} ({}, from {}): upper {:+.2f}, lower {:+.2f}, corners {:+.2f}; deep upper {:+.2f}, lower {:+.2f}, corners {:+.2f} ({} scenes; this one {} readings, the lips {} / {} / {} off the shaft, deep {} / {} / {}; - = too few readings)",
+			key, cls, g_heads[i].name, l.up, l.lo, l.corner, l.upD, l.loD, l.cornerD, l.scenes, readings, g(gapUp), g(gapLo), g(gapCorner), g(deepUp), g(deepLo), g(deepCorner));
 	}
 
 	std::vector<std::pair<std::string, Learned>> LearnedAll(std::size_t i)
@@ -2030,6 +2031,33 @@ namespace Heads
 			takeGroup(i, g, reference());
 	}
 
+	namespace
+	{
+		// 1.2.16: settings that cannot be right for this kind of head, put right by either part of the calibration (and
+		// said so in its report): a rigged head (COR...) moves its lips exactly as DeepFit's bones say, so the High Poly
+		// Head's make-up for half-weighted lips overshoots on it; and a throat that hardly swells at all
+		std::string sanity(HeadProfile& h)
+		{
+			Config&     c = h.cfg;
+			std::string fixed;
+			auto        set = [&](const char* name, float& v, float to) {
+                if (std::fabs(v - to) < 0.005f) return;
+                fixed += std::format("{}{} {:.2f} -> {:.2f}", fixed.empty() ? "" : ", ", name, v, to);
+                v = to;
+			};
+			if (!h.rig.empty()) {
+				if (c.upperLipClose > 1.0f) set("Upper lip closes", c.upperLipClose, 1.0f);
+				if (c.lowerLipClose > 1.0f) set("Lower lip closes", c.lowerLipClose, 1.0f);
+				if (c.upperLipDown > 0.8f) set("Upper lip pulled down", c.upperLipDown, 0.8f);
+				if (c.upperLipMax < 1.8f) set("Upper lip: furthest it moves", c.upperLipMax, 1.8f);
+				if (c.lowerLipMax < 2.5f) set("Lower lip: furthest it moves", c.lowerLipMax, 2.5f);
+			}
+			if (c.throatShape && c.throatShapeGain < 0.8f) set("Throat swells per unit of shaft", c.throatShapeGain, 1.0f);
+			if (c.minOpen > 1.0f) set("Lips open at least", c.minOpen, 1.0f);
+			return fixed.empty() ? std::string() : " Also put right (they cannot be right for this head): " + fixed + ".";
+		}
+	}
+
 	bool ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, float maxStep, const ThroatReading& th, std::string& report)
 	{
 		if (i >= g_heads.size())
@@ -2059,6 +2087,16 @@ namespace Heads
 			c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * std::min(eU, eL) / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
 		else if (eL < -tol && c.lowerLipUp <= 0.01f)
 			c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * eL / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
+		// 1.2.16: the upper lip pressed well into the shaft (up to 6 units - the shaft clipping through it): it is pulled down
+		// less and may rise further. (One standing far OFF it is still not trusted.)
+		const bool upIn = gapUp < -kFar && gapUp > -6.0f;
+		if (upIn) {
+			const float need = tgt - gapUp;
+			c.upperLipDown = std::clamp(c.upperLipDown - std::min(need * 0.7f, st), -2.0f, 3.0f);
+			c.upperLipMax = std::clamp(c.upperLipMax + std::min(need, st), 0.5f, 4.0f);
+		}
+		if (gapUp < -0.3f && gapUp > -6.0f)   // (pressed in at all: room to rise)
+			c.upperLipMax = std::clamp(std::max(c.upperLipMax, std::min(c.upperLipMax + 0.3f, 4.0f)), 0.5f, 4.0f);
 		if (std::fabs(eU) > tol) {   // the upper lip down onto the shaft (or up off it)
 			c.upperLipDown = std::clamp(c.upperLipDown + 0.7f * eU, -2.0f, 3.0f);
 			if (eU > 0.0f) c.upperLipClose = std::clamp(c.upperLipClose * (1.0f + 0.5f * eU), 1.0f, 3.0f);
@@ -2101,19 +2139,21 @@ namespace Heads
 				if (th.poke > 0.15f) {
 					c.throatShapeGain = std::clamp(c.throatShapeGain * (1.0f + std::min(0.5f * th.poke, 0.5f * st)), 0.2f, 5.0f);
 					c.throatShapeMax = std::clamp(std::max(c.throatShapeMax, c.throatShapeMax + std::min(th.poke, st)), 0.5f, 8.0f);
-				} else if (th.poke < -1.0f)
-					c.throatShapeGain = std::clamp(c.throatShapeGain * (1.0f - std::min(0.15f * (-th.poke - 1.0f), 0.25f)), 0.2f, 5.0f);
+				} else if (th.poke < -1.0f && c.throatShapeGain > 1.0f)   // (1.2.16: never below 1 by itself - the skin it reads may be his chin or beard)
+					c.throatShapeGain = std::max(1.0f, c.throatShapeGain * (1.0f - std::min(0.1f * (-th.poke - 1.0f), 0.15f)));
 			}
 			thNote = std::format(" Throat: the shaft's front {} before the swelling ({} readings) and {} along it ({} readings).",
 				th.nPre ? std::format("{:+.2f} past his neck", th.pre) : std::string("never reached"), th.nPre,
 				th.nPoke ? std::format("{:+.2f} past his neck", th.poke) : std::string("never reached"), th.nPoke);
 		}
+		const std::string sane = sanity(h);
 		c.save();
 		std::string ch;
 		auto note = [&](const char* n, float a, float b) { if (std::fabs(a - b) > 0.005f) ch += std::format("{}{} {:.2f} -> {:.2f}", ch.empty() ? "" : ", ", n, a, b); };
 		note("Jaw units", before.jawUnits, c.jawUnits);
 		note("Upper lip pulled down", before.upperLipDown, c.upperLipDown);
 		note("Upper lip closes", before.upperLipClose, c.upperLipClose);
+		note("Upper lip: furthest it moves", before.upperLipMax, c.upperLipMax);
 		note("Lower lip pushed up", before.lowerLipUp, c.lowerLipUp);
 		note("Lower lip closes", before.lowerLipClose, c.lowerLipClose);
 		note("Jaw drops with the lower lip", before.jawFollow, c.jawFollow);
@@ -2126,14 +2166,14 @@ namespace Heads
 		note("Corner strength", before.rigCornerGain, c.rigCornerGain);
 		note("Corners spread units", before.widenUnits, c.widenUnits);
 		std::string skipped;
-		if (!okU) skipped += " upper lip";
+		if (!okU && !upIn) skipped += " upper lip";
 		if (!okL && !jawIn) skipped += " lower lip";
 		if (gapCorner != 0.0f && !okC) skipped += " corners";
 		report = std::format("{}: upper lip {:+.2f}, lower lip {:+.2f}, corners {} off the shaft (aim {:.2f}). {}{}", h.name, gapUp, gapLo,
 			gapCorner != 0.0f ? std::format("{:+.2f}", gapCorner) : std::string("not measured"), tgt,
 			ch.empty() ? std::string("Nothing changed.") : "Changed: " + ch + ". Run it again in another scene to refine.",
 			skipped.empty() ? std::string() : " Left alone (found over 1.5 units off the shaft - its lip points may not fit this head, e.g. a snout):" + skipped + ".");
-		report += thNote;
+		report += thNote + sane;
 		logs::info("DeepFit: in-scene calibration - {}", report);
 		return true;
 	}
@@ -2164,8 +2204,9 @@ namespace Heads
 		} else if (feel)
 			feelNote = isBeast ? " (and its reach / closing settings, from " + beastFrom + " as shipped)" : " (and its reach / closing settings, scaled to its mouth)";
 		applyMeasure(h.cfg, m, ref, feel, !h.rig.empty(), isBeast ? &beast : nullptr);
+		const std::string sane = sanity(h);   // 1.2.16
 		h.cfg.save();
-		report = describe(h, m, before) + feelNote;
+		report = describe(h, m, before) + feelNote + sane;
 		logs::info("DeepFit: calibrated {} (measured on the character, from {}: jaw {:.2f}, widen {:.2f}, stretch {:.2f}, span {:.2f}, corner rig {:.2f})", report, m.tri,
 			m.jaw, m.widen, m.stretch, m.span, m.cornerRig);
 		if (asDefault) {

@@ -724,6 +724,11 @@ namespace DeepFit::Menu
 			Help("How far the lips may close in from where the open jaw left them, onto a shaft slimmer than the mouth. The \"closes onto the shaft\" settings below (upper lip, lower lip, corners) only work when this is above 0.");
 			ch |= Slider("Stretch past the shaft", &c.stretch, -1.0f, 1.0f, "%.2f");
 			Help("How tight the lips sit on the shaft: above 0 they open a little wider than it (the lips stretched round it), below 0 they press into it.");
+			ch |= Slider("Gap kept off the shaft", &c.lipMargin, 0.0f, 1.0f, "%.2f units");   // 1.2.16 (LipMargin - was only in the .ini)
+			Help("The small gap his lips keep from the shaft's surface (Stretch past the shaft is added to it). Lower = they sit right on it; too low and the skin clips into the shaft.");
+			ch |= Slider("Lips feel the shaft: along the mouth", &c.lipDepthSlab, 0.2f, 3.0f, "%.2f units");   // 1.2.16 (LipDepthSlab / LipLaneWidth - advanced)
+			Help("Advanced: how far in and out from each lip DeepFit looks for the shaft. Wider = smoother on a low-detail shaft, but less exact.");
+			ch |= Slider("Lips feel the shaft: across the lip", &c.lipLaneWidth, 0.2f, 3.0f, "%.2f units");
 			ch |= Slider("Lips round forward", &c.lipRound, 0.0f, 1.0f, "%.2f");
 			Help("How much the lips push forward into an O. Lower = less of a pucker, more of a wide-open mouth (1 = as before 0.3.8).");
 			ch |= Slider("Smooth the lips", &c.lipSmooth, 0.0f, 1.0f, "%.2f");
@@ -738,6 +743,9 @@ namespace DeepFit::Menu
 			Help("How hard the upper lip comes down onto the shaft. On a shallow stroke the thinner front of the shaft rides low and the lip has further to come. Its bones are only half weighted in the head, so they move about twice as far as the lip should: raise it if the upper lip floats above the shaft (2 = about right for High Poly Head).");
 			ch |= Slider("Upper jaw tilts down (snouts)", &c.upperJawDown, 0.0f, 1.0f, "%.2f");
 			Help("A beast's whole upper snout tilts down onto the shaft as the jaw opens (1 = 10 degrees, about 1.8 units at the tip of an Argonian's). Only heads with DeepFit's DF_UpperJawDown shape (the Argonian High Poly Head) - others ignore it.");
+			ch |= Slider("Nose rises with the upper lip", &c.noseFollow, 0.0f, 1.0f, "%.2f");   // 1.2.16 (NoseFollow / NoseMax)
+			Help("The base of his nose rises by this share of how far his upper lip is pushed up (heads with a nose bone).");
+			ch |= Slider("Nose rises at most", &c.noseMax, 0.0f, 2.0f, "%.2f units");
 			ch |= Slider("Lips ripple along the jaw", &c.lipWave, 0.0f, 2.0f, "%.2f units");   // 1.2.16
 			Help("With each stroke the lips roll out (pulling back) or tuck in (pushing in) - the front of the mouth first, then the sides and the corners a moment later, so it runs back along the jaw like a wave. Strongest on a snout's long mouth. 0 = off. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
 			ch |= Slider("Lips bounce", &c.lipBounce, 0.0f, 1.0f, "%.2f");
@@ -794,6 +802,10 @@ namespace DeepFit::Menu
 			Help("How fast the lips and jaw bones catch up with the shaft (per second). Lower is smoother on a shaft that is thicker in some places than others (a snout's lips jerked from one size to the next); higher sticks closer. Each head keeps its own.");
 			ch |= Slider("Opening ease", &c.openEase, 0.0f, 1.0f, "%.2f s");
 			Help("As the tip goes in, the jaw opens no faster than this many seconds for the whole way, so it does not jump open in one frame. Too high and a thick part pushes into the lips before the jaw is open. 0 = off; about 0.2-0.35 for a snout.");
+			ch |= Slider("Lips open at least", &c.minOpen, 0.0f, 3.0f, "%.2f units");   // 1.2.16 (was only in the head's .ini - MinOpen)
+			Help("While anything is in his mouth his lips stay at least this far open - lower it if a thin part (the end of the shaft on a pull-out) leaves a gap under his lips.");
+			ch |= Slider("Corners spread at least", &c.minCorner, 0.0f, 3.0f, "%.2f units");   // (MinCorner)
+			Help("The same for the corners of his mouth.");
 			ch |= Slider("Pull-out hold", &c.pullOutHold, 0.0f, 2.0f, "%.2f s");
 			Help("As he pulls back, only the thin tip is between the lips for a moment and the mouth snapped shut onto it and open again. With this the lips and jaw close no faster than this many seconds - they still open at once round a thicker part. 0 = off; about 0.4-0.8 for a snout.");
 
@@ -880,6 +892,8 @@ namespace DeepFit::Menu
 			ch |= Slider("Tongue pushed down by the shaft", &c.tonguePush, 0.0f, 1.5f, "x%.2f");
 			Help("DeepFit's own mouths: the tongue is pushed down where the shaft lies on it (the floor and lower gums of the mouth go down and bend with the lower jaw). 0 = the tongue stays as it is.");
 			ch |= Slider("Tongue pushed down at most", &c.tongueMax, 0.0f, 4.0f, "%.1f units");
+			ch |= Slider("Tongue height", &c.tongueHeight, 0.0f, 3.0f, "%.2f units");   // 1.2.16 (TongueHeight)
+			Help("How far the top of his tongue sits above the floor of his mouth - how far a shaft above it pushes it down.");
 			ch |= Slider("Tongue up to the shaft at most", &c.tongueUp, 0.0f, 2.0f, "%.1f units");
 			Help("When the shaft rides high in the mouth the tongue comes up to its underside, at most this far.");
 			ch |= Slider("Tongue licks", &c.tongueLick, 0.0f, 2.0f, "%.1f units");
@@ -985,6 +999,7 @@ namespace DeepFit::Menu
 			ch |= Slider("Gag: jaw drops", &c.gagJaw, 0.0f, 80.0f, "%.0f");
 			Help("When Anatomica makes him gag, his jaw drops a little further and his throat tightens for a moment.");
 			ch |= Slider("Gag: throat tightens", &c.gagSqueeze, 0.0f, 1.0f, "%.2f");
+			ch |= Slider("Gag: how long", &c.gagTime, 0.2f, 3.0f, "%.1f s");   // 1.2.16 (GagTime)
 			ch |= Check("Gags and swallows by themselves", &c.autoGagGulp);
 			Help("DeepFit makes him gag on a fast, deep thrust and swallow when it is held deep. When Anatomica sends its own gags and gulps, those are used instead.");
 			if (c.autoGagGulp) {
@@ -2274,6 +2289,16 @@ namespace DeepFit::Menu
 			Section("Performance");   // 1.2.16
 			ch |= Slider("Fit every frame within", &c.farUpdate, 0.0f, 8000.0f, "%.0f units");
 			Help("Men further than this from the camera (not you) are fitted ten times a second instead of every frame - their mouths are too small on screen to tell. 0 = everyone every frame. 2000 is about 28 metres.");
+			ch |= Slider("Partners counted within", &c.maxPartnerDistance, 50.0f, 1000.0f, "%.0f units");   // 1.2.16 (MaxPartnerDistance)
+			Help("How far a partner's pelvis may be from his head and still count (his schlong is read). Bigger only for very large partners.");
+			{   // 1.2.16 (MorphLerpMs - a whole number)
+				float ms = static_cast<float>(c.morphLerpMs);
+				if (Slider("Face shape blend time", &ms, 0.0f, 200.0f, "%.0f ms")) {
+					c.morphLerpMs = static_cast<int>(std::lround(ms));
+					ch = true;
+				}
+			}
+			Help("How long MFEE blends each change of his mouth's shapes. Higher = smoother but a little behind.");
 
 			Section("Other mods");
 			ImGuiMCP::TextWrapped("%s", T("Other mods can switch Mega mouth with a mod event: SendModEvent(\"DeepFit_MegaMouth\", \"\", 1.0) on, 0.0 off, -1.0 back to the setting here. \"DeepFit_Mouth\" the same for DeepFit opening the mouth at all."));
