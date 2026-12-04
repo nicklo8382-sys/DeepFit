@@ -1865,6 +1865,7 @@ namespace
 	// shaft): the one his lip bone moves most within a unit of it - the nearest alone was, on High Poly Head, the lower lip's
 	// inner edge for the upper lip (the lips meet there) - with each one's skin (sk) so it is read where it is drawn.
 	// Without it (the shape measuring, whose reference numbers were taken that way): the nearest vertex.
+	std::vector<float> rigScore(const Receiver& r, const std::string& bone);   // (below)
 	bool boneLandmarks(Receiver& r, int lm[4], LmSkin* sk = nullptr)
 	{
 		const int spec[4] = { kUpperCenter, kBottomCenter, 6, 7 };
@@ -1946,9 +1947,31 @@ namespace
 					const float bw = boneW(k);
 					if (bw > pw + 0.02f || (std::fabs(bw - pw) <= 0.02f && dd < pd)) { pw = bw; pd = dd; pick = static_cast<int>(i); sk[q] = k; }
 				}
+				// 1.2.16: a rigged head (its lips moved by its rig shapes - his lip bone is not in its skin): the vertex that
+				// bone's rig shapes move most, within a unit of it (the nearest was, on the game's heads, the front of the
+				// lower lip almost a unit below its edge)
+				float rigMove = 0.0f;
+				if (pick < 0 && b.node)
+					if (const auto rs = rigScore(r, b.node->name.c_str()); rs.size() == w.size()) {
+						float pd2 = 1e30f;
+						for (std::size_t i = 0; i < w.size(); ++i) {
+							const NiPoint3 d = w[i] - at;
+							const float    dd = d.x * d.x + d.y * d.y + d.z * d.z;
+							if (dd > 1.0f || rs[i] <= 0.0f)
+								continue;
+							if (rs[i] > rigMove + 0.02f || (std::fabs(rs[i] - rigMove) <= 0.02f && dd < pd2)) { rigMove = rs[i]; pd2 = dd; pick = static_cast<int>(i); }
+						}
+						if (pick >= 0) {
+							LmSkin k;
+							sk[q] = vertSkin(g, static_cast<std::uint32_t>(pick), local, k) ? k : LmSkin{};
+							lm[q] = pick;
+							pick = -2;   // (taken)
+						}
+					}
 				if (pick >= 0)
 					lm[q] = pick;
-				else   // (his lip bone moves none of them - a rigged head: its lips move by its shapes) - the nearest, skinned all the same
+				else if (pick == -2) {
+				} else   // (his lip bone moves none of them - a rigged head: its lips move by its shapes) - the nearest, skinned all the same
 					sk[q] = useB ? b2 : a;
 				// (a skin whose rest position is not on the face as drawn is not used)
 				if (sk[q].ok && len(drawnAt(r, v[lm[q]], sk[q]) - w[lm[q]]) > 1.0f + len(b.node ? b.node->world.translate - at : NiPoint3()))
@@ -1956,8 +1979,10 @@ namespace
 				if (Config::get().debugLog) {
 					float bwt = 0.0f;
 					if (sk[q].ok) bwt = boneW(sk[q]);
-					logs::info("DeepFit: lip point {} - vertex {} ({}), {:.2f} from his {} bone, {:.0f}% moved by it, {}", q, lm[q], asMade ? "as made" : "as now",
-						len(w[lm[q]] - at), b.node ? b.node->name.c_str() : "?", 100.0f * bwt, sk[q].ok ? "read skinned" : "read on his head");
+					logs::info("DeepFit: lip point {} - vertex {} ({}), {:.2f} from his {} bone, {}, {}", q, lm[q], asMade ? "as made" : "as now",
+						len(w[lm[q]] - at), b.node ? b.node->name.c_str() : "?",
+						rigMove > 0.0f ? std::format("its rig shapes move it {:.2f}", rigMove) : std::format("{:.0f}% moved by it", 100.0f * bwt),
+						sk[q].ok ? "read skinned" : "read on his head");
 				}
 			}
 		}
@@ -9183,6 +9208,44 @@ namespace
 			if (name == n)
 				return &d;
 		return nullptr;
+	}
+	// 1.2.16: on a rigged head, how far each of his face's vertices moves with one of DeepFit's bones - the largest of that
+	// bone's rig shapes (DFRig<nn><axis><P|N>) at it. Empty: no rig, or its shapes were not found.
+	std::vector<float> rigScore(const Receiver& r, const std::string& bone)
+	{
+		std::vector<float> out;
+		const auto& hs = Heads::All();
+		if (r.rig.empty() || r.profile < 0 || r.profile >= static_cast<int>(hs.size()) || r.beardHead.tri.empty())
+			return out;
+		const auto& h = hs[r.profile];
+		int         k = -1;
+		for (std::size_t i = 0; i < h.rig.size(); ++i)
+			if (h.rig[i].name == bone) { k = static_cast<int>(i); break; }
+		if (k < 0)
+			return out;
+		std::vector<std::string> names;
+		for (const char* ax : { "X", "Y", "Z" })
+			for (const char* sg : { "P", "N" })
+				names.push_back(std::format("DFRig{:02}{}{}", k, ax, sg));
+		std::vector<std::string> files;
+		if (!h.rigTri.empty()) files.push_back(h.rigTri);
+		auto& ext = mfeeExtensions();
+		if (auto it = ext.find(lowerPath(r.beardHead.tri)); it != ext.end())
+			for (auto& e : it->second) files.push_back(e);
+		files.push_back(r.beardHead.tri);
+		for (auto& f : files) {
+			TriFull t;
+			if (!readTriFull(f, t, &names))
+				continue;
+			for (auto& n : names)
+				if (const auto* d = triMorph(t, n); d && (out.empty() || d->size() == out.size())) {
+					if (out.empty()) out.assign(d->size(), 0.0f);
+					for (std::size_t i = 0; i < d->size(); ++i) out[i] = std::max(out[i], (*d)[i].Length());
+				}
+			if (!out.empty())
+				break;
+		}
+		return out;
 	}
 }
 
