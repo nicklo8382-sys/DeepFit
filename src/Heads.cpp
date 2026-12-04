@@ -1074,10 +1074,14 @@ namespace Heads
 		std::string settings, from;
 		bool        follow = false;
 		// 1.2.15: its group has a default (the Calibrate page): it starts from that, and follows it
-		if (const std::string gf = groupFile(k.type); std::filesystem::exists(gf, ec)) {
+		HeadProfile keyOf;   // 1.2.16: its group as GroupKey names it (the head it copies, and its kind)
+		keyOf.type = k.type;
+		keyOf.settingsFrom = k.settingsFrom;
+		const std::string gkey = GroupKey(keyOf);
+		if (const std::string gf = groupFile(gkey); !k.settingsFrom.empty() && std::filesystem::exists(gf, ec)) {
 			settings = sectionText(gf, "Settings");
 			if (settings.find('=') != std::string::npos) {
-				from = "the " + k.type + " group default";
+				from = "the " + gkey + " group default";
 				follow = true;
 			} else
 				settings.clear();
@@ -1386,6 +1390,20 @@ namespace Heads
 			std::ofstream out(file, std::ios::binary | std::ios::trunc);
 			for (auto& l : lines) out << l << "\r\n";
 		}
+		// 1.2.16: a head profile's settings as shipped (Heads\Defaults) - never as calibrated or tuned since
+		bool shippedCfg(const std::string& fileName, Config& out)
+		{
+			for (const auto& f : { std::filesystem::path(Dir()) / "Defaults" / fileName, std::filesystem::path(Dir()) / fileName }) {
+				if (!std::filesystem::exists(f))
+					continue;
+				out = Config::get();
+				out.ownFile.clear();
+				out.npcKey.clear();
+				if (out.loadFile(f.string(), true))
+					return true;
+			}
+			return false;
+		}
 		int referenceHead()   // High Poly Head's human man - what every other head is scaled from
 		{
 			for (std::size_t i = 0; i < g_heads.size(); ++i)
@@ -1403,14 +1421,32 @@ namespace Heads
 			Ref r;
 			r.m.ok = true;   // (measured on it, 1.2.15: the fallback if it cannot be read)
 			r.m.jaw = 4.28f; r.m.widen = 1.30f; r.m.stretch = 1.92f; r.m.span = 3.42f;   // (1.2.16: at the vertices nearest its lip and corner bones)
-			r.cfg.jawUnits = 4.40f; r.cfg.lipUnits = 6.00f; r.cfg.widenUnits = 2.30f;
-			const int i = referenceHead();
-			if (i >= 0)
-				r.cfg = g_heads[i].cfg;   // (1.2.16: its measure as above - measured on it once, the way a loaded character is)
+			// 1.2.16: as shipped (Heads\Defaults) - a calibration or a tuning of it never feeds into the next one
+			if (!shippedCfg("Human (High Poly Head).ini", r.cfg)) {
+				const int i = referenceHead();
+				if (i >= 0)
+					r.cfg = g_heads[i].cfg;
+				r.cfg.jawUnits = 4.40f; r.cfg.lipUnits = 7.70f; r.cfg.widenUnits = 2.30f;
+			}
 			return r;
 		}
-		// the settings that follow from a head's measured mouth (and, with feel, the reach and closing ones)
-		void applyMeasure(Config& c, const DeepFit::MouthMeasure& m, const Ref& ref, bool feel, bool rigged)
+		// 1.2.16: the feel of an Argonian or a Khajiit (the game's own races - not a custom beast race) comes from DeepFit's
+		// own Argonian / Khajiit High Poly Head profile as shipped (Heads\Defaults), not from a man's scaled up
+		bool beastFeel(const std::string& race, bool fem, Config& out, std::string& from)
+		{
+			const std::string r = lower(race);
+			const char*       base = r.rfind("argonianrace", 0) == 0 ? "Argonian" : r.rfind("khajiitrace", 0) == 0 ? "Khajiit" : nullptr;
+			if (!base)
+				return false;
+			const std::string name = std::string(base) + (fem ? " female" : "") + " (High Poly Head)";
+			if (!shippedCfg(name + ".ini", out))
+				return false;
+			from = name;
+			return true;
+		}
+		// the settings that follow from a head's measured mouth (and, with feel, the reach and closing ones). beast: the feel
+		// of that race's own head (as it is - no scaling)
+		void applyMeasure(Config& c, const DeepFit::MouthMeasure& m, const Ref& ref, bool feel, bool rigged, const Config* beast = nullptr)
 		{
 			c.jawUnits = ref.cfg.jawUnits * m.jaw / ref.m.jaw;
 			if (m.widen > 0.05f) c.widenUnits = ref.cfg.widenUnits * m.widen / ref.m.widen;
@@ -1418,8 +1454,8 @@ namespace Heads
 			c.rigCornerGain = (rigged && m.cornerRig > 0.01f) ? std::clamp(0.8f / m.cornerRig, 1.0f, 5.0f) : 1.0f;
 			if (!feel)
 				return;
-			const float s = std::clamp(m.span / ref.m.span, 0.6f, 1.6f);   // (1.2.16: was 0.4-2.5 - a snout's wide mouth pushed every reach 2.5 times)   // how wide its mouth is against High Poly Head's
-			const Config& r = ref.cfg;
+			const float s = beast ? 1.0f : std::clamp(m.span / ref.m.span, 0.6f, 1.6f);   // how wide its mouth is against High Poly Head's man
+			const Config& r = beast ? *beast : ref.cfg;
 			c.upperLipMax = r.upperLipMax * s;
 			c.lowerLipMax = r.lowerLipMax * s;
 			c.cornerMax = r.cornerMax * s;
@@ -1483,7 +1519,16 @@ namespace Heads
 		}
 	}
 
-	std::string GroupKey(const HeadProfile& h) { return !h.type.empty() ? h.type : h.group; }
+	// 1.2.16: a group is one head DeepFit ships and the copies made from it - "Argonian (High Poly Head)", "Human female
+	// (vanilla)" - never men and women, or humans, Argonians and Khajiit together; another kind of head (COR, UBE...)
+	// keeps its kind in front: "COR - Human (High Poly Head)"
+	std::string GroupKey(const HeadProfile& h)
+	{
+		const std::string stem = std::filesystem::path(!h.settingsFrom.empty() ? h.settingsFrom : h.file).stem().string();
+		if (!h.type.empty() && h.type != "High Poly Head" && h.type != "The game's own heads")
+			return h.type + " - " + stem;
+		return stem;
+	}
 
 	std::vector<std::string> GroupKeys()
 	{
@@ -1672,7 +1717,8 @@ namespace Heads
 		return true;
 	}
 
-	bool ApplyHeadMeasure(std::size_t i, const DeepFit::MouthMeasure& m, bool feel, bool asDefault, bool allHeads, std::string& report)
+	bool ApplyHeadMeasure(std::size_t i, const DeepFit::MouthMeasure& m, bool feel, bool asDefault, bool allHeads, const std::string& race, bool fem,
+		std::string& report)
 	{
 		if (i >= g_heads.size() || !m.ok)
 			return false;
@@ -1681,9 +1727,20 @@ namespace Heads
 		remember(h.file);
 		const Ref    ref = reference();
 		const Config before = h.cfg;
-		applyMeasure(h.cfg, m, ref, feel, !h.rig.empty());
+		// 1.2.16: the feel - an Argonian's / a Khajiit's from that race's own head; anyone else's from a man's, scaled to the
+		// mouth's width - unless the mouth is far from a man's (a custom beast race's snout): then it is left alone
+		Config      beast;
+		std::string beastFrom, feelNote;
+		const bool  isBeast = feel && beastFeel(race, fem, beast, beastFrom);
+		const float ratio = m.span / std::max(ref.m.span, 0.1f);
+		if (feel && !isBeast && (ratio > 1.6f || ratio < 0.6f)) {
+			feel = false;
+			feelNote = std::format(" (its reach / closing settings left alone: its mouth is {:.1f} times as wide as a man's - set them by eye)", ratio);
+		} else if (feel)
+			feelNote = isBeast ? " (and its reach / closing settings, from " + beastFrom + " as shipped)" : " (and its reach / closing settings, scaled to its mouth)";
+		applyMeasure(h.cfg, m, ref, feel, !h.rig.empty(), isBeast ? &beast : nullptr);
 		h.cfg.save();
-		report = describe(h, m, before) + (feel ? " (and its reach / closing settings, scaled to its mouth)" : "");
+		report = describe(h, m, before) + feelNote;
 		logs::info("DeepFit: calibrated {} (measured on the character, from {}: jaw {:.2f}, widen {:.2f}, stretch {:.2f}, span {:.2f}, corner rig {:.2f})", report, m.tri,
 			m.jaw, m.widen, m.stretch, m.span, m.cornerRig);
 		if (asDefault) {

@@ -1040,9 +1040,9 @@ namespace DeepFit::Menu
 				ImGuiMCP::TextWrapped("%s", T("What it does not set: how tight the lips sit, how far they stretch past the shaft, how hard the corners close - taste, best judged by eye in a scene (or by part 2)."));
 				static bool feel = false, asDefault = false, allHeads = false;
 				ImGuiMCP::Checkbox(T("Also set the feel settings (best guess)"), &feel);
-				Help("The reach and closing settings too (how far the lips and corners may move, close in, stretch past the shaft...), taken from High Poly Head's human man as you have it and scaled to how wide his mouth is. More likely to need tuning by eye after.");
+				Help("The reach and closing settings too (how far the lips and corners may move, close in, stretch past the shaft...). An Argonian or a Khajiit takes them from DeepFit's own Argonian / Khajiit head as shipped; anyone else from High Poly Head's human man as you have it, scaled to how wide his mouth is - unless his mouth is far wider or narrower than a man's (a custom beast race's snout): then they are left alone. More likely to need tuning by eye after.");
 				ImGuiMCP::Checkbox(T("Also make it his head group's default"), &asDefault);
-				Help("His head's settings also become its group's default (Heads\\Groups) - only that group; other groups (COR, UBE...) are left alone. Heads ticked to follow the group take it.");
+				Help("His head's settings also become its group's default (Heads\\Groups). A group is one head DeepFit ships and the copies made from it - e.g. Argonian (High Poly Head) with the Children of the Hist Argonian - so men and women, and humans, Argonians and Khajiit, never share one. Heads ticked to follow the group take it.");
 				if (asDefault) {
 					ImGuiMCP::Checkbox(T("Also apply it to every head of the group"), &allHeads);
 					Help("Every head of his group takes the new default - heads you have fine-tuned included (Undo puts them back).");
@@ -1177,7 +1177,7 @@ namespace DeepFit::Menu
 			ImGuiMCP::TextWrapped("%s", T("DeepFit decides where things happen at the mouth - it opens it, fits his lips round the shaft and moves them - and the other mods use that: OStrands draws the drool and cum at his lips as DeepFit has placed them (how much is OStrands' own settings), and Anatomica leaves the mouth to DeepFit (its anus and other effects are its own). These settings are for every head and race."));
 			sep("OStrands (drool and cum)");
 			ImGuiMCP::TextDisabled("%s", T(DeepFit::OStrandsFound() ? "OStrands found: it draws the drool and cum at his lips (its own amounts)." :
-			                                                              "OStrands (the build from the Anatomica installer) not found."));
+			                                                              "OStrands (the build from the DeepFit or Anatomica installer) not found."));
 			ch |= Check("DeepFit's own drool and cum too", &c.ownFluids);
 			Help("Off (recommended): OStrands alone decides how much drool and cum there is - set it on OStrands' page (its Oral settings) - and DeepFit only gives it the place (his lips where DeepFit has moved them). On: DeepFit adds its own strands and spills on top of OStrands': drool from the corners while he sucks, a strand on his lip when the shaft comes out, a spill from the corners and dribbles after a finish, strings inside his open mouth.");
 			if (c.ownFluids) {

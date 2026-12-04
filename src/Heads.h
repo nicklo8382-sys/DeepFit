@@ -147,7 +147,7 @@ namespace Heads
 	bool                      CalibrateHead(std::size_t i, bool feel, std::string& report);
 	// 1.2.16: head i's settings from a mouth measured on a loaded character (the console's pick, or you); asDefault: also its
 	// group's default; allHeads: and every head of the group takes that default
-	bool                      ApplyHeadMeasure(std::size_t i, const DeepFit::MouthMeasure& m, bool feel, bool asDefault, bool allHeads, std::string& report);
+	bool                      ApplyHeadMeasure(std::size_t i, const DeepFit::MouthMeasure& m, bool feel, bool asDefault, bool allHeads, const std::string& race, bool fem, std::string& report);   // 1.2.16 race: the character's (an Argonian's / a Khajiit's feel from that race's own head)
 	bool                      CalibrateGroup(const std::string& key, bool feel, bool allHeads, std::string& report);   // allHeads: every head of it takes it (not only those following it)
 	bool                      SaveAsGroupDefault(std::size_t i, std::string& report);   // this head's settings become its group's default (followers take them)
 	void                      SetFollowGroup(std::size_t i, bool on);                 // on: takes the group default now (and its own measured settings)

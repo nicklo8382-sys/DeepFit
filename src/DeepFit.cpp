@@ -1755,7 +1755,11 @@ namespace
 			if (!m.ok)
 				rep = nameOf(act) + ": " + m.why;
 			else
-				Heads::ApplyHeadMeasure(static_cast<std::size_t>(r.profile), m, req.feel, req.asDefault, req.allHeads, rep);
+			{
+				auto*       base = act->GetActorBase();
+				const char* race = act->GetRace() && act->GetRace()->GetFormEditorID() ? act->GetRace()->GetFormEditorID() : "";
+				Heads::ApplyHeadMeasure(static_cast<std::size_t>(r.profile), m, req.feel, req.asDefault, req.allHeads, race, base && base->GetSex() == SEX::kFemale, rep);
+			}
 		}
 		std::lock_guard lk(g_shapeLock);
 		g_shape.status = rep;
@@ -3005,7 +3009,7 @@ namespace
 			tried = true;
 			if (auto m = dfwin::Module(L"0_OStrands.dll"))
 				fn = reinterpret_cast<OSFaceStrandFn>(dfwin::Proc(m, "OStrands_FaceStrand"));
-			logs::info("DeepFit: OStrands {}", fn ? "found - it draws his drool" : "(0.8.0.9e or newer, the build from the Anatomica installer) not found - no drool");
+			logs::info("DeepFit: OStrands {}", fn ? "found - it draws his drool" : "(0.8.0.9e or newer, the build from the DeepFit or Anatomica installer) not found - no drool");
 		}
 		return fn;
 	}
