@@ -1622,8 +1622,8 @@ namespace Heads
 		const float  tgt = c.lipMargin + std::max(c.stretch, 0.0f);   // where DeepFit means each lip to sit off the shaft
 		// 1.2.16: a lip found far off the shaft (over 1.5 units) is not trusted - its lip point is likely not where the lips meet
 		// the shaft on this head (a snout's corners sit far behind the shaft) - and each step is kept small (press again)
-		constexpr float far = 1.5f;
-		const bool   okU = std::fabs(gapUp) <= far, okL = std::fabs(gapLo) <= far, okC = gapCorner != 0.0f && std::fabs(gapCorner) <= far;
+		constexpr float kFar = 1.5f;
+		const bool   okU = std::fabs(gapUp) <= kFar, okL = std::fabs(gapLo) <= kFar, okC = gapCorner != 0.0f && std::fabs(gapCorner) <= kFar;
 		const float  eU = okU ? std::clamp(gapUp - tgt, -0.5f, 0.5f) : 0.0f, eL = okL ? std::clamp(gapLo - tgt, -0.5f, 0.5f) : 0.0f,
 		             eC = okC ? std::clamp(gapCorner - tgt, -0.5f, 0.5f) : 0.0f;
 		constexpr float tol = 0.12f;
