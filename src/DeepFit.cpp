@@ -1680,8 +1680,86 @@ namespace
 	}
 
 	// 1.2.15: the in-scene calibration (one at a time)
-	bool calibLandmarks(const std::string& tri, int out[6]);   // (below: corners, outer and inner middles of the upper / lower lip)
 	bool dynVerts(BSGeometry* g, std::vector<NiPoint3>& out);  // (below)
+	DeepFit::MouthMeasure measureAt(const std::string& tri, const HeadProfile& h, const int lm[4]);   // (below)
+	// 1.2.16: the face vertices nearest his upper / lower lip middle and corner bones (where the lips really are on any head,
+	// snouts too) - his face as it is now: lm = upper, lower, corner, corner
+	bool boneLandmarks(Receiver& r, int lm[4])
+	{
+		const int spec[4] = { kUpperCenter, kBottomCenter, 6, 7 };
+		if (!r.head || !r.beardHead.geo || static_cast<int>(r.nspecs()) <= 7)
+			return false;
+		std::vector<NiPoint3> v;
+		if (!dynVerts(r.beardHead.geo.get(), v) || v.empty())
+			return false;
+		const NiTransform& H = r.head->world;
+		std::vector<NiPoint3> w(v.size());
+		for (std::size_t i = 0; i < v.size(); ++i)
+			w[i] = H * (r.beardHead.bind * v[i]);
+		for (int q = 0; q < 4; ++q) {
+			auto& b = r.bones[spec[q]];
+			if (!b.valid || !b.parent)
+				return false;
+			const NiPoint3 at = b.parent->world * b.restLocal;
+			float best = 1e30f;
+			int   bi = -1;
+			for (std::size_t i = 0; i < w.size(); ++i) {
+				const NiPoint3 d = w[i] - at;
+				const float    dd = d.x * d.x + d.y * d.y + d.z * d.z;
+				if (dd < best) { best = dd; bi = static_cast<int>(i); }
+			}
+			if (bi < 0 || best > 4.0f)   // (over 2 units from the bone: not his lip)
+				return false;
+			lm[q] = bi;
+		}
+		return true;
+	}
+	FormID calTarget()   // the console's pick (if it is an actor), else you
+	{
+		if (auto ref = RE::Console::GetSelectedRef(); ref && ref->As<RE::Actor>())
+			return ref->GetFormID();
+		auto* pc = RE::PlayerCharacter::GetSingleton();
+		return pc ? pc->GetFormID() : 0;
+	}
+	// 1.2.16: "Calibrate his head" - asked from the menu, done here (the game's thread) for that one character
+	struct ShapeCal
+	{
+		bool        pending = false, feel = false, asDefault = false, allHeads = false;
+		FormID      target = 0;
+		double      at = 0.0;
+		std::string status;
+	};
+	std::mutex g_shapeLock;
+	ShapeCal   g_shape;
+	void shapeCalStep(Receiver& r, Actor* act)
+	{
+		ShapeCal req;
+		{
+			std::lock_guard lk(g_shapeLock);
+			if (!g_shape.pending || !act || act->GetFormID() != g_shape.target)
+				return;
+			g_shape.pending = false;
+			req = g_shape;
+		}
+		std::string rep;
+		int         lm[4];
+		const auto& hs = Heads::All();
+		if (r.profile < 0 || r.profile >= static_cast<int>(hs.size()))
+			rep = nameOf(act) + ": DeepFit has no head profile for his head.";
+		else if (r.beardHead.tri.empty() || !r.beardHead.geo)
+			rep = nameOf(act) + ": his face has not been read yet - try again in a moment.";
+		else if (!boneLandmarks(r, lm))
+			rep = nameOf(act) + ": his lip bones were not found on his face (is he fitted? DeepFit fits men in scenes, or you on the Testing page).";
+		else {
+			const auto m = measureAt(r.beardHead.tri, hs[r.profile], lm);
+			if (!m.ok)
+				rep = nameOf(act) + ": " + m.why;
+			else
+				Heads::ApplyHeadMeasure(static_cast<std::size_t>(r.profile), m, req.feel, req.asDefault, req.allHeads, rep);
+		}
+		std::lock_guard lk(g_shapeLock);
+		g_shape.status = rep;
+	}
 	struct SceneCal
 	{
 		int         state = 0;   // 0 off, 1 waiting for a man with the shaft in his mouth, 2 watching, 3 done / failed
@@ -1689,7 +1767,8 @@ namespace
 		FormID      who = 0;
 		int         profile = -1;
 		std::string name, status;
-		int         lm[6]{};
+		int         lm[4]{};
+		FormID      target = 0;
 		double      sumUp = 0, sumLo = 0, sumC = 0, sumT = 0;
 		int         nUp = 0, nLo = 0, nC = 0, nT = 0, samples = 0;
 	};
@@ -1704,16 +1783,16 @@ namespace
 			return;
 		if (!act || !r.inScene || r.profile < 0)
 			return;
-		if (g_cal.state == 1) {   // the player first; anyone else after two seconds
-			if (!inMouth || (!act->IsPlayerRef() && g_clock - g_cal.askedAt < 2.0))
+		if (g_cal.state == 1) {   // 1.2.16: only the character asked for (the console's pick, or you)
+			if (act->GetFormID() != g_cal.target || !inMouth)
 				return;
 			if (!r.beardHead.geo || r.beardHead.tri.empty()) {
 				g_cal.status = "Waiting - his face has not been read yet.";
 				return;
 			}
-			if (!calibLandmarks(r.beardHead.tri, g_cal.lm)) {
+			if (!boneLandmarks(r, g_cal.lm)) {
 				g_cal.state = 3;
-				g_cal.status = nameOf(act) + ": his head's lips could not be found in " + r.beardHead.tri + " (it needs Eee and BigAah shapes).";
+				g_cal.status = nameOf(act) + ": his lip bones were not found on his face.";
 				return;
 			}
 			g_cal.state = 2;
@@ -1737,7 +1816,7 @@ namespace
 		std::vector<NiPoint3> v;
 		if (!dynVerts(r.beardHead.geo.get(), v))
 			return;
-		for (int q = 0; q < 6; ++q)
+		for (int q = 0; q < 4; ++q)
 			if (g_cal.lm[q] < 0 || static_cast<std::size_t>(g_cal.lm[q]) >= v.size())
 				return;
 		const NiTransform& H = r.head->world;
@@ -1746,9 +1825,9 @@ namespace
 			const NiPoint3 d = w - C;
 			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
 		};
-		NiPoint3 cA = mouthSpace(v[g_cal.lm[0]]), cB = mouthSpace(v[g_cal.lm[1]]);
+		NiPoint3 cA = mouthSpace(v[g_cal.lm[2]]), cB = mouthSpace(v[g_cal.lm[3]]);
 		if (cA.x > cB.x) std::swap(cA, cB);   // (cA the one to the left in the mouth's own frame)
-		const NiPoint3 up = mouthSpace(v[g_cal.lm[4]]), lo = mouthSpace(v[g_cal.lm[5]]);
+		const NiPoint3 up = mouthSpace(v[g_cal.lm[0]]), lo = mouthSpace(v[g_cal.lm[1]]);
 		// the shaft where each one is (the same slab and lane the fitting uses)
 		float top = -1e9f, bot = 1e9f, left = 1e9f, right = -1e9f;
 		for (auto& p : hs) {
@@ -8673,9 +8752,9 @@ namespace
 		return sl == std::string::npos ? s : s.substr(sl + 1);
 	}
 	// the expression .tri of a head profile's face: its own (a copy) or its races' face head part whose mesh it names
-	std::vector<std::string> profileTris(const HeadProfile& h)
+	std::vector<std::string> profileTris(const HeadProfile& h, std::size_t idx)
 	{
-		std::vector<std::string> out;
+		std::vector<std::string> out, other;
 		if (!h.headTri.empty())
 			out.push_back(h.headTri);
 		// (a mesh named with its folder must match all of it - the game's malehead.nif and High Poly Head's share the name)
@@ -8687,41 +8766,32 @@ namespace
 		std::vector<std::string> want;
 		for (auto& m : h.meshes)
 			want.push_back(norm(m));
-		auto take = [&](BGSHeadPart* hp) {
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh)
+			return out;
+		// 1.2.16: every face head part with its mesh - first those DeepFit itself would fit with this very profile (the game's
+		// MaleHeadArgonian.nif and High Poly Head's have the same name: 1.2.15 measured the game's head for High Poly Head's)
+		const std::string race = h.races.empty() ? std::string() : h.races.front();
+		for (auto* hp : dh->GetFormArray<RE::BGSHeadPart>()) {
 			if (!hp || hp->type.get() != BGSHeadPart::HeadPartType::kFace || !hp->GetModel())
-				return;
+				continue;
 			const std::string model = norm(hp->GetModel());
 			const std::string file = fileNameLower(model);
 			if (!want.empty() && std::none_of(want.begin(), want.end(), [&](const std::string& w) {
 					return w.find('\\') != std::string::npos ? (model == w || (model.size() > w.size() && model.ends_with(w) && model[model.size() - w.size() - 1] == '\\')) : file == w;
 				}))
-				return;
+				continue;
 			const char* t = hp->morphs[RE::BGSHeadPart::MorphIndex::kDefaultMorph].GetModel();
-			if (t && *t && std::find(out.begin(), out.end(), std::string(t)) == out.end())
+			if (!t || !*t || std::find(out.begin(), out.end(), std::string(t)) != out.end() || std::find(other.begin(), other.end(), std::string(t)) != other.end())
+				continue;
+			const bool fem = h.sex == 1 || (h.sex == -1 && hp->flags.any(BGSHeadPart::Flag::kFemale) && !hp->flags.any(BGSHeadPart::Flag::kMale));
+			if (Heads::Find(race, hp->GetModel(), fem) == static_cast<int>(idx))
 				out.emplace_back(t);
-		};
-		auto* dh = RE::TESDataHandler::GetSingleton();
-		if (!dh)
-			return out;
-		for (auto* race : dh->GetFormArray<RE::TESRace>()) {   // its races' own face parts first (High Poly Head's, when installed)
-			if (!race || !race->GetFormEditorID())
-				continue;
-			std::string ed = race->GetFormEditorID();
-			for (auto& c : ed) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-			if (std::find(h.races.begin(), h.races.end(), ed) == h.races.end())
-				continue;
-			for (int sex = 0; sex < 2; ++sex) {
-				if ((h.sex == 0 && sex == 1) || (h.sex == 1 && sex == 0))
-					continue;
-				auto* fr = race->faceRelatedData[sex];
-				if (fr && fr->headParts)
-					for (auto* hp : *fr->headParts)
-						take(hp);
-			}
+			else
+				other.emplace_back(t);
 		}
-		if (out.empty() && !want.empty())   // then any face head part with that mesh
-			for (auto* hp : dh->GetFormArray<RE::BGSHeadPart>())
-				take(hp);
+		if (out.empty())
+			out = other;   // (nothing DeepFit would fit with it - the nearest there is)
 		return out;
 	}
 	// the lip corners (where Eee pulls furthest out) and the middles of the upper / lower lip (the front-most vertex at the
@@ -8765,7 +8835,7 @@ DeepFit::MouthMeasure DeepFit::MeasureHead(std::size_t a_profile)
 		return m;
 	}
 	const HeadProfile& h = all[a_profile];
-	const auto tris = profileTris(h);
+	const auto tris = profileTris(h, a_profile);
 	if (tris.empty()) {
 		m.why = "its head's .tri was not found (is the head's mod installed?)";
 		return m;
@@ -8842,39 +8912,125 @@ DeepFit::MouthMeasure DeepFit::MeasureHead(std::size_t a_profile)
 
 namespace
 {
-	// the lip points the in-scene calibration watches: the corners, the outer middles (as lipPoints), and the inner edge of
-	// each lip at its middle (the upper lip's lowest point that the jaw hardly moves, the lower lip's highest that it moves)
-	bool calibLandmarks(const std::string& tri, int out[6])
+	// 1.2.16: his mouth measured at the given vertices (upper, lower, corner, corner - found from his bones) in his .tri files
+	DeepFit::MouthMeasure measureAt(const std::string& tri, const HeadProfile& h, const int lm[4])
 	{
-		static const std::vector<std::string> base{ "Eee", "BigAah" };
+		DeepFit::MouthMeasure m;
+		m.tri = tri;
+		static const std::vector<std::string> mouth{ "PPA_JawWide", "PPA_LipWiden", "PPA_LipStretch" };
 		TriFull head;
-		if (!readTriFull(tri, head, &base))
-			return false;
-		const auto* ee = triMorph(head, "Eee");
-		const auto* aah = triMorph(head, "BigAah");
-		int lp[4];
-		if (!ee || !aah || !lipPoints(head.base, *ee, *aah, lp))
-			return false;
-		const auto& V = head.base;
-		float bmx = 0.0f;
-		for (auto& p : *aah) bmx = std::max(bmx, p.Length());
-		const NiPoint3 mid = (V[lp[0]] + V[lp[1]]) * 0.5f;
-		int ui = -1, li = -1;
-		for (std::size_t i = 0; i < V.size(); ++i) {
-			const NiPoint3& p = V[i];
-			if (std::fabs(p.x - mid.x) >= 0.12f || std::fabs(p.z - mid.z) >= 2.5f || p.y <= mid.y - 1.5f)
-				continue;
-			const float b = (*aah)[i].Length() / bmx;
-			if (b < 0.25f && p.z >= mid.z - 0.6f && (ui < 0 || p.z < V[ui].z)) ui = static_cast<int>(i);
-			if (b > 0.45f && p.z <= mid.z + 0.6f && (li < 0 || p.z > V[li].z)) li = static_cast<int>(i);
+		static const std::vector<std::string> none;
+		if (!readTriFull(tri, head, &none)) {
+			m.why = "his head's .tri (" + tri + ") could not be read";
+			return m;
 		}
-		if (ui < 0 || li < 0)
-			return false;
-		for (int q = 0; q < 4; ++q) out[q] = lp[q];
-		out[4] = ui;
-		out[5] = li;
-		return true;
+		for (int q = 0; q < 4; ++q)
+			if (lm[q] < 0 || lm[q] >= head.nv) {
+				m.why = "his face mesh and its .tri do not match";
+				return m;
+			}
+		std::vector<std::string> files;
+		if (!h.rigTri.empty()) files.push_back(h.rigTri);
+		auto& ext = mfeeExtensions();
+		if (auto it = ext.find(lowerPath(tri)); it != ext.end())
+			for (auto& e : it->second) files.push_back(e);
+		files.push_back(tri);
+		std::vector<TriFull> keep;
+		keep.reserve(files.size());
+		const std::vector<NiPoint3>* jw = nullptr, *wd = nullptr, *st = nullptr;
+		for (auto& f : files) {
+			TriFull t;
+			if (!readTriFull(f, t, &mouth) || t.nv != head.nv)
+				continue;
+			keep.push_back(std::move(t));
+			if (!jw) jw = triMorph(keep.back(), "PPA_JawWide");
+			if (!wd) wd = triMorph(keep.back(), "PPA_LipWiden");
+			if (!st) st = triMorph(keep.back(), "PPA_LipStretch");
+		}
+		if (!jw) {
+			m.why = "his head has no PPA_JawWide shape (DeepFit cannot measure its mouth)";
+			return m;
+		}
+		const int up = lm[0], lo = lm[1], cl = lm[2], cr = lm[3];
+		m.jaw = (*jw)[up].z - (*jw)[lo].z;
+		m.widen = wd ? (std::fabs((*wd)[cl].x) + std::fabs((*wd)[cr].x)) * 0.5f : 0.0f;
+		m.stretch = st ? ((*st)[cl].Length() + (*st)[cr].Length()) * 0.5f : 0.0f;
+		m.span = (head.base[cl] - head.base[cr]).Length();
+		if (!h.rig.empty() && !h.rigTri.empty())
+			for (std::size_t k = 0; k < h.rig.size(); ++k) {
+				if (h.rig[k].name.find("Corner") == std::string::npos)
+					continue;
+				char nm[16];
+				std::snprintf(nm, sizeof(nm), "DFRig%02dXP", static_cast<int>(k));
+				const std::vector<std::string> one{ nm };
+				TriFull r;
+				if (readTriFull(h.rigTri, r, &one))
+					if (const auto* d = triMorph(r, nm)) {
+						float pk = 0.0f;
+						for (auto& p : *d) pk = std::max(pk, p.Length());
+						m.cornerRig = std::max(m.cornerRig, pk / std::max(h.rigUnits, 0.1f));
+					}
+			}
+		m.ok = m.jaw > 0.1f;
+		if (!m.ok)
+			m.why = "his jaw shape does not open his lips at his lip bones";
+		return m;
 	}
+}
+
+void DeepFit::RequestHeadCalibration(bool feel, bool asDefault, bool allHeads)
+{
+	std::lock_guard lk(g_shapeLock);
+	g_shape.pending = true;
+	g_shape.feel = feel;
+	g_shape.asDefault = asDefault;
+	g_shape.allHeads = allHeads;
+	g_shape.target = calTarget();
+	g_shape.at = g_clock;
+	g_shape.status = "Measuring...";
+}
+
+std::string DeepFit::HeadCalibrationStatus()
+{
+	std::lock_guard lk(g_shapeLock);
+	if (g_shape.pending && g_clock - g_shape.at > 3.0)
+		return "Waiting - DeepFit has not looked at him yet (he is fitted in scenes, or you on the Testing page; or open a scene).";
+	return g_shape.status;
+}
+
+std::string DeepFit::CalibrationTargetText()
+{
+	const FormID id = calTarget();
+	auto*        a = id ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr;
+	if (!a)
+		return "nobody";
+	std::string t = nameOf(a) + (a->IsPlayerRef() ? " (you)" : " (picked in the console)");
+	if (auto* base = a->GetActorBase())
+		if (auto* hp = base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace)) {
+			t += std::string(" - head ") + (hp->formEditorID.c_str() ? hp->formEditorID.c_str() : "?") + " (" + (hp->GetModel() ? hp->GetModel() : "?") + ")";
+			bool fem = base->GetSex() == SEX::kFemale;
+			if (hp->flags.any(BGSHeadPart::Flag::kFemale) && !hp->flags.any(BGSHeadPart::Flag::kMale)) fem = true;
+			const int pi = Heads::Find(a->GetRace() && a->GetRace()->GetFormEditorID() ? a->GetRace()->GetFormEditorID() : "", hp->GetModel() ? hp->GetModel() : "", fem);
+			const auto& hs = Heads::All();
+			if (pi >= 0 && pi < static_cast<int>(hs.size()))
+				t += " - profile \"" + hs[pi].name + "\", group \"" + Heads::GroupKey(hs[pi]) + "\"";
+			else
+				t += " - no head profile";
+		}
+	return t;
+}
+
+int DeepFit::CalibrationTargetProfile()
+{
+	const FormID id = calTarget();
+	auto*        a = id ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr;
+	auto*        base = a ? a->GetActorBase() : nullptr;
+	auto*        hp = base ? base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace) : nullptr;
+	if (!hp)
+		return -1;
+	bool fem = base->GetSex() == SEX::kFemale;
+	if (hp->flags.any(BGSHeadPart::Flag::kFemale) && !hp->flags.any(BGSHeadPart::Flag::kMale)) fem = true;
+	return Heads::Find(a->GetRace() && a->GetRace()->GetFormEditorID() ? a->GetRace()->GetFormEditorID() : "", hp->GetModel() ? hp->GetModel() : "", fem);
 }
 
 void DeepFit::StartSceneCalibration()
@@ -8883,7 +9039,9 @@ void DeepFit::StartSceneCalibration()
 	g_cal = SceneCal{};
 	g_cal.state = 1;
 	g_cal.askedAt = g_clock;
-	g_cal.status = "Waiting for a man in a scene with the shaft in his mouth (you first)...";
+	g_cal.target = calTarget();
+	auto* who = g_cal.target ? RE::TESForm::LookupByID<RE::Actor>(g_cal.target) : nullptr;
+	g_cal.status = "Waiting for " + std::string(who ? nameOf(who) : "him") + " to be in a scene with the shaft in his mouth...";
 }
 
 void DeepFit::CancelSceneCalibration()
@@ -9363,6 +9521,7 @@ void DeepFit::OnFrame(float delta)
 		updateTeeth(*r, recv, delta);
 		hideTeeth(*r, recv, delta);
 		hideBrows(*r, recv, delta);   // 1.2.14
+		shapeCalStep(*r, recv);   // 1.2.16
 		if (r->inScene)
 			guardFaceParts(*r, recv);   // 1.2.14
 		rigMouth(*r, recv, delta);   // 0.5.4

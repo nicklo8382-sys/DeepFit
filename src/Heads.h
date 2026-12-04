@@ -1,5 +1,6 @@
 #pragma once
 #include "Config.h"
+namespace DeepFit { struct MouthMeasure; }   // (DeepFit.h - 1.2.16)
 
 // 0.4.6: head profiles - one file per head in Data\SKSE\Plugins\DeepFit\Heads\*.ini. Each says which races (or head
 // meshes) it is for, which bones its head has and which way each one pushes, and keeps its own copy of the per-head
@@ -144,6 +145,9 @@ namespace Heads
 	std::vector<std::string>  GroupKeys();
 	bool                      GroupDefaultExists(const std::string& key);
 	bool                      CalibrateHead(std::size_t i, bool feel, std::string& report);
+	// 1.2.16: head i's settings from a mouth measured on a loaded character (the console's pick, or you); asDefault: also its
+	// group's default; allHeads: and every head of the group takes that default
+	bool                      ApplyHeadMeasure(std::size_t i, const DeepFit::MouthMeasure& m, bool feel, bool asDefault, bool allHeads, std::string& report);
 	bool                      CalibrateGroup(const std::string& key, bool feel, bool allHeads, std::string& report);   // allHeads: every head of it takes it (not only those following it)
 	bool                      SaveAsGroupDefault(std::size_t i, std::string& report);   // this head's settings become its group's default (followers take them)
 	void                      SetFollowGroup(std::size_t i, bool on);                 // on: takes the group default now (and its own measured settings)

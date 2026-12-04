@@ -122,6 +122,11 @@ namespace DeepFit
 	// 1.2.15: the in-scene calibration - while a man DeepFit fits has the shaft in his mouth (the player first), how far his
 	// inner lips and corners really sit from the shaft is watched for a few seconds; then his head's closing settings are
 	// nudged toward lips that sit on it (Heads::ApplySceneCalibration). Press again to refine
+	// 1.2.16: everything is done on one loaded character - the console's pick, or you - and his own head
+	void        RequestHeadCalibration(bool feel, bool asDefault, bool allHeads);   // his head measured, his head profile set
+	std::string HeadCalibrationStatus();
+	std::string CalibrationTargetText();     // who, his head and its profile / group
+	int         CalibrationTargetProfile();  // his head profile (-1: none)
 	void        StartSceneCalibration();
 	void        CancelSceneCalibration();
 	bool        SceneCalibrationRunning();

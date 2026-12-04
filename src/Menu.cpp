@@ -1014,8 +1014,6 @@ namespace DeepFit::Menu
 			auto&              heads = Heads::All();
 			static bool        feel = false;
 			static std::string report;
-			static int         headSel = -1;
-			static std::string groupSel;
 			static int         pending = 0;   // the button waiting for "Yes": 1 calibrate head, 2 save as group default, 3 calibrate group
 			// a button that asks "are you sure" first (true once confirmed)
 			auto confirmed = [&](int id, const char* label, const char* question) {
@@ -1032,81 +1030,45 @@ namespace DeepFit::Menu
 					pending = 0;
 				return yes;
 			};
-			// 1. from the head's shapes (any time)  2. in a scene (finer) - the same results / Undo below both
-			if (ImGuiMCP::CollapsingHeader(T("1. From the head's shapes (any time)###cal1"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
-			ImGuiMCP::TextWrapped("%s", T("Calibration measures a head's own mouth shapes - how far its jaw-open shape opens the lips, how far its widen and stretch shapes move the corners, and on a rigged head how much of a corner bone its corner shape carries - and sets the settings that follow from them (Jaw, Lips and Corners units per 100, and the corner strength on a rigged head), scaled from High Poly Head's human man. No scene is needed. Fine-tune by eye after."));
-			ImGuiMCP::TextWrapped("%s", T("What it sets: Jaw / Lips / Corners units per 100 (how far this head's jaw-open, stretch and widen shapes really move its lips) and, on a rigged head (COR, High Poly Head copies), the corner strength."));
-			ImGuiMCP::TextWrapped("%s", T("What it does not: how tight the lips sit, how far they stretch past the shaft, how hard the corners close - taste, best judged by eye in a scene (or by part 2)."));
-			ImGuiMCP::TextWrapped("%s", T("A group: its default is written (Heads\\Groups); heads ticked to follow it take it; tick \"Also apply it to every head\" for all of them. Reading the heads changes nothing."));
-			ImGuiMCP::Checkbox(T("Also set the feel settings (best guess)"), &feel);
-			Help("The reach and closing settings too (how far the lips and corners may move, close in, stretch past the shaft...), taken from High Poly Head's human man as you have it and scaled to how wide this head's mouth is. More likely to need tuning by eye after.");
-			ImGuiMCP::Separator();
-
-			ImGuiMCP::SeparatorText(T("One head"));
-			{
-				const char* cur = headSel >= 0 && headSel < static_cast<int>(heads.size()) ? heads[headSel].name.c_str() : T("(pick a head)");
-				if (ImGuiMCP::BeginCombo(T("Head###calhead"), cur)) {
-					std::vector<std::size_t> order;
-					for (std::size_t i = 0; i < heads.size(); ++i)
-						if (!heads[i].hidden) order.push_back(i);
-					std::sort(order.begin(), order.end(), [&](auto a, auto b) { return heads[a].name < heads[b].name; });
-					for (auto i : order)
-						if (ImGuiMCP::Selectable((heads[i].name + "###ch" + std::to_string(i)).c_str(), headSel == static_cast<int>(i))) {
-							headSel = static_cast<int>(i);
-							pending = 0;
-						}
-					ImGuiMCP::EndCombo();
-				}
-				if (headSel >= 0 && headSel < static_cast<int>(heads.size())) {
-					auto&             h = heads[headSel];
-					const std::string key = Heads::GroupKey(h);
-					ImGuiMCP::TextDisabled("%s %s", T("Its group:"), key.c_str());
-					if (confirmed(1, "Calibrate this head", "Calibrate this head? Its mouth settings are replaced (Undo puts them back)."))
-						Heads::CalibrateHead(static_cast<std::size_t>(headSel), feel, report);
-					bool follow = h.followGroup;
-					if (ImGuiMCP::Checkbox(T("Follows its group's default"), &follow))
-						Heads::SetFollowGroup(static_cast<std::size_t>(headSel), follow);
-					Help("On: this head takes its group's default settings whenever that is calibrated or saved, with its own measured mouth settings over them. Off: it keeps its own settings (a head you have fine-tuned).");
-					if (confirmed(2, "Save this head's settings as its group's default", "Make these the group's default? The heads following it take them (Undo puts them back)."))
-						Heads::SaveAsGroupDefault(static_cast<std::size_t>(headSel), report);
-					Help("This head's settings (as on the Lips / Mouth pages) become the group's default; the heads following it take them (each with its own measured mouth settings). Copies of this head type added later start from it.");
-				}
-			}
-
-			ImGuiMCP::SeparatorText(T("Head group"));
-			{
-				const auto keys = Heads::GroupKeys();
-				if (ImGuiMCP::BeginCombo(T("Group###calgrp"), groupSel.empty() ? T("(pick a group)") : groupSel.c_str())) {
-					for (auto& k : keys)
-						if (ImGuiMCP::Selectable(k.c_str(), groupSel == k)) {
-							groupSel = k;
-							pending = 0;
-						}
-					ImGuiMCP::EndCombo();
-				}
-				if (!groupSel.empty()) {
-					int n = 0, f = 0;
-					for (auto& h : heads)
-						if (!h.hidden && Heads::GroupKey(h) == groupSel) {
-							++n;
-							f += h.followGroup ? 1 : 0;
-						}
-					ImGuiMCP::TextDisabled(T("%d heads, %d following the group default%s"), n, f, Heads::GroupDefaultExists(groupSel) ? "" : T(" (no default yet)"));
-					static bool allHeads = false;
-					ImGuiMCP::Checkbox(T("Also apply it to every head of this group"), &allHeads);
-					Help("Off: only the group's default is written (heads ticked to follow it take it too). On: every head of this group takes the new default, each with its own measured mouth settings - heads you have fine-tuned included (Undo puts them back).");
-					if (confirmed(3, "Calibrate this head group", allHeads ? "Calibrate the group and apply it to EVERY head of it? Fine-tuned heads included (Undo puts them back)."
-					                                                      : "Calibrate the group's default? Heads following it take it (Undo puts them back)."))
-						Heads::CalibrateGroup(groupSel, feel, allHeads, report);
-					Help("Reads this group's heads' mouth shapes (nothing is changed by reading) and writes the group's default from them. Only this group - other groups (COR, UBE...) are left alone.");
-				}
-			}
-
+			// 1.2.16: one loaded character - the one picked in the console, else you - and the head he really has on
+			ImGuiMCP::SeparatorText(T("Who"));
+			ImGuiMCP::TextWrapped("%s", DeepFit::CalibrationTargetText().c_str());
+			ImGuiMCP::TextWrapped("%s", T("Calibration works on one character: the one picked in the console (open it, click him, close it), else you. His head is the one he really has on - vanilla, High Poly Head, COR, UBE... - and the settings go to that head's profile."));
+			const int tp = DeepFit::CalibrationTargetProfile();
+			if (ImGuiMCP::CollapsingHeader(T("1. From his head's shapes (any time)###cal1"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGuiMCP::TextWrapped("%s", T("Finds his lips on his real face (the vertices at his lip bones) and measures how far his head's jaw-open, widen and stretch shapes move them there, and on a rigged head how much of a corner bone its corner shape carries. It sets Jaw / Lips / Corners units per 100 (and the corner strength on a rigged head), scaled from High Poly Head's human man. No scene is needed, but he must be fitted (in a scene, or you on the Testing page)."));
+				ImGuiMCP::TextWrapped("%s", T("What it does not set: how tight the lips sit, how far they stretch past the shaft, how hard the corners close - taste, best judged by eye in a scene (or by part 2)."));
+				static bool feel = false, asDefault = false, allHeads = false;
+				ImGuiMCP::Checkbox(T("Also set the feel settings (best guess)"), &feel);
+				Help("The reach and closing settings too (how far the lips and corners may move, close in, stretch past the shaft...), taken from High Poly Head's human man as you have it and scaled to how wide his mouth is. More likely to need tuning by eye after.");
+				ImGuiMCP::Checkbox(T("Also make it his head group's default"), &asDefault);
+				Help("His head's settings also become its group's default (Heads\\Groups) - only that group; other groups (COR, UBE...) are left alone. Heads ticked to follow the group take it.");
+				if (asDefault) {
+					ImGuiMCP::Checkbox(T("Also apply it to every head of the group"), &allHeads);
+					Help("Every head of his group takes the new default - heads you have fine-tuned included (Undo puts them back).");
+				} else
+					allHeads = false;
+				if (tp >= 0) {
+					if (confirmed(1, "Calibrate his head", allHeads ? "Calibrate his head and apply it to EVERY head of its group? (Undo puts them back)"
+					                                                : "Calibrate his head? Its mouth settings are replaced (Undo puts them back)."))
+						DeepFit::RequestHeadCalibration(feel, asDefault, allHeads);
+					if (const std::string st = DeepFit::HeadCalibrationStatus(); !st.empty())
+						ImGuiMCP::TextWrapped("%s", st.c_str());
+					if (tp < static_cast<int>(heads.size())) {
+						auto& h = heads[tp];
+						bool  follow = h.followGroup;
+						if (ImGuiMCP::Checkbox(T("His head follows its group's default"), &follow))
+							Heads::SetFollowGroup(static_cast<std::size_t>(tp), follow);
+						Help("On: his head takes its group's default whenever that is calibrated or saved, with its own measured mouth settings over them. Off: it keeps its own settings (a head you have fine-tuned).");
+						if (confirmed(2, "Save his head's settings as its group's default", "Make these the group's default? The heads following it take them (Undo puts them back)."))
+							Heads::SaveAsGroupDefault(static_cast<std::size_t>(tp), report);
+					}
+				} else
+					ImGuiMCP::TextDisabled("%s", T("His head has no DeepFit head profile - nothing to calibrate."));
 			}   // (1.)
 
 			if (ImGuiMCP::CollapsingHeader(T("2. In a scene (finer)###cal2"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
-				ImGuiMCP::TextWrapped("%s", T("Run this during a scene, with the shaft in his mouth (you, or else the first man DeepFit fits). For about five seconds DeepFit watches where his inner lips and corners really sit against the shaft, then nudges his head's settings (jaw units, upper / lower lip pulled down / pushed up and how hard they close, corners closing / strength / spread) toward lips that sit on it. Calibrate from the head's shapes first; press this again to refine. A scene where the shaft goes straight in works best."));
-				ImGuiMCP::TextWrapped("%s", T("Who: you, if the shaft is in your mouth - else the first man DeepFit fits."));
+				ImGuiMCP::TextWrapped("%s", T("Run this during a scene, with the shaft in his mouth (the one picked in the console, else you). For about five seconds DeepFit watches where his inner lips and corners really sit against the shaft, then nudges his head's settings (jaw units, upper / lower lip pulled down / pushed up and how hard they close, corners closing / strength / spread) toward lips that sit on it. Calibrate from the head's shapes first; press this again to refine. A scene where the shaft goes straight in works best."));
 				ImGuiMCP::TextWrapped("%s", T("How: for about five seconds with the shaft in his mouth, his real face is read every tenth of a second - how far his inner upper lip, inner lower lip and corners sit from the shaft (+ = off it, - = pressed into it), averaged."));
 				ImGuiMCP::TextWrapped("%s", T("Then: both lips off the shaft - Jaw units up; each lip - pulled down / pushed up and how hard it closes; corners off it - close harder (and corner strength up on a rigged head); corners inside it - Corners spread units down."));
 				ImGuiMCP::TextWrapped("%s", T("It shows each gap and every setting it changed (old -> new); within about 0.1 units nothing is changed. Press again to refine."));

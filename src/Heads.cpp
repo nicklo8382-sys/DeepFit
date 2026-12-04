@@ -1402,14 +1402,11 @@ namespace Heads
 		{
 			Ref r;
 			r.m.ok = true;   // (measured on it, 1.2.15: the fallback if it cannot be read)
-			r.m.jaw = 4.38f; r.m.widen = 1.33f; r.m.stretch = 2.05f; r.m.span = 3.47f;
+			r.m.jaw = 4.28f; r.m.widen = 1.30f; r.m.stretch = 1.92f; r.m.span = 3.42f;   // (1.2.16: at the vertices nearest its lip and corner bones)
 			r.cfg.jawUnits = 4.40f; r.cfg.lipUnits = 6.00f; r.cfg.widenUnits = 2.30f;
 			const int i = referenceHead();
-			if (i >= 0) {
-				r.cfg = g_heads[i].cfg;
-				if (auto m = DeepFit::MeasureHead(static_cast<std::size_t>(i)); m.ok && m.widen > 0.05f && m.stretch > 0.05f)
-					r.m = m;
-			}
+			if (i >= 0)
+				r.cfg = g_heads[i].cfg;   // (1.2.16: its measure as above - measured on it once, the way a loaded character is)
 			return r;
 		}
 		// the settings that follow from a head's measured mouth (and, with feel, the reach and closing ones)
@@ -1421,7 +1418,7 @@ namespace Heads
 			c.rigCornerGain = (rigged && m.cornerRig > 0.01f) ? std::clamp(0.8f / m.cornerRig, 1.0f, 5.0f) : 1.0f;
 			if (!feel)
 				return;
-			const float s = std::clamp(m.span / ref.m.span, 0.4f, 2.5f);   // how wide its mouth is against High Poly Head's
+			const float s = std::clamp(m.span / ref.m.span, 0.6f, 1.6f);   // (1.2.16: was 0.4-2.5 - a snout's wide mouth pushed every reach 2.5 times)   // how wide its mouth is against High Poly Head's
 			const Config& r = ref.cfg;
 			c.upperLipMax = r.upperLipMax * s;
 			c.lowerLipMax = r.lowerLipMax * s;
@@ -1481,8 +1478,7 @@ namespace Heads
 			remember(h.file);
 			for (auto& [k, v] : g.keyValues(true))
 				h.cfg.applyKey(k, v);
-			if (auto m = DeepFit::MeasureHead(i); m.ok)
-				applyMeasure(h.cfg, m, ref, false, !h.rig.empty());
+			(void)ref;   // (1.2.16: other heads are not measured - only the character calibrated is)
 			h.cfg.save();
 		}
 	}
@@ -1624,7 +1620,12 @@ namespace Heads
 		Config&      c = h.cfg;
 		const Config before = c;
 		const float  tgt = c.lipMargin + std::max(c.stretch, 0.0f);   // where DeepFit means each lip to sit off the shaft
-		const float  eU = gapUp - tgt, eL = gapLo - tgt, eC = gapCorner - tgt;
+		// 1.2.16: a lip found far off the shaft (over 1.5 units) is not trusted - its lip point is likely not where the lips meet
+		// the shaft on this head (a snout's corners sit far behind the shaft) - and each step is kept small (press again)
+		constexpr float far = 1.5f;
+		const bool   okU = std::fabs(gapUp) <= far, okL = std::fabs(gapLo) <= far, okC = gapCorner != 0.0f && std::fabs(gapCorner) <= far;
+		const float  eU = okU ? std::clamp(gapUp - tgt, -0.5f, 0.5f) : 0.0f, eL = okL ? std::clamp(gapLo - tgt, -0.5f, 0.5f) : 0.0f,
+		             eC = okC ? std::clamp(gapCorner - tgt, -0.5f, 0.5f) : 0.0f;
 		constexpr float tol = 0.12f;
 		const bool   rigged = !h.rig.empty();
 		// the jaw: both lips off the shaft - it opens further than DeepFit thinks it does (its units up); the lower lip
@@ -1641,7 +1642,7 @@ namespace Heads
 			c.lowerLipUp = std::clamp(c.lowerLipUp + 0.7f * eL, 0.0f, 3.0f);
 			if (eL > 0.0f) c.lowerLipClose = std::clamp(c.lowerLipClose * (1.0f + 0.5f * eL), 1.0f, 3.0f);
 		}
-		if (gapCorner != 0.0f && std::fabs(eC) > tol) {
+		if (okC && std::fabs(eC) > tol) {
 			if (eC > 0.0f) {   // the corners stand off the shaft's sides: closed in harder (a rigged head's carry more of their bone)
 				c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * eC), 1.0f, 4.0f);
 				if (rigged) c.rigCornerGain = std::clamp(c.rigCornerGain * (1.0f + 0.5f * eC), 0.5f, 5.0f);
@@ -1659,10 +1660,43 @@ namespace Heads
 		note("Corners close", before.cornerClose, c.cornerClose);
 		note("Corner strength", before.rigCornerGain, c.rigCornerGain);
 		note("Corners spread units", before.widenUnits, c.widenUnits);
-		report = std::format("{}: upper lip {:+.2f}, lower lip {:+.2f}, corners {} off the shaft (aim {:.2f}). {}", h.name, gapUp, gapLo,
+		std::string skipped;
+		if (!okU) skipped += " upper lip";
+		if (!okL) skipped += " lower lip";
+		if (gapCorner != 0.0f && !okC) skipped += " corners";
+		report = std::format("{}: upper lip {:+.2f}, lower lip {:+.2f}, corners {} off the shaft (aim {:.2f}). {}{}", h.name, gapUp, gapLo,
 			gapCorner != 0.0f ? std::format("{:+.2f}", gapCorner) : std::string("not measured"), tgt,
-			ch.empty() ? std::string("Already about right - nothing changed.") : "Changed: " + ch + ". Press again in the scene to refine.");
+			ch.empty() ? std::string("Nothing changed.") : "Changed: " + ch + ". Press again in the scene to refine.",
+			skipped.empty() ? std::string() : " Left alone (found over 1.5 units off the shaft - its lip points may not fit this head, e.g. a snout):" + skipped + ".");
 		logs::info("DeepFit: in-scene calibration - {}", report);
+		return true;
+	}
+
+	bool ApplyHeadMeasure(std::size_t i, const DeepFit::MouthMeasure& m, bool feel, bool asDefault, bool allHeads, std::string& report)
+	{
+		if (i >= g_heads.size() || !m.ok)
+			return false;
+		auto& h = g_heads[i];
+		g_undo.clear();
+		remember(h.file);
+		const Ref    ref = reference();
+		const Config before = h.cfg;
+		applyMeasure(h.cfg, m, ref, feel, !h.rig.empty());
+		h.cfg.save();
+		report = describe(h, m, before) + (feel ? " (and its reach / closing settings, scaled to its mouth)" : "");
+		logs::info("DeepFit: calibrated {} (measured on the character, from {}: jaw {:.2f}, widen {:.2f}, stretch {:.2f}, span {:.2f}, corner rig {:.2f})", report, m.tri,
+			m.jaw, m.widen, m.stretch, m.span, m.cornerRig);
+		if (asDefault) {
+			const std::string key = GroupKey(h);
+			saveGroup(key, h.cfg);
+			int n = 0;
+			for (std::size_t j = 0; j < g_heads.size(); ++j)
+				if (j != i && !g_heads[j].hidden && GroupKey(g_heads[j]) == key && (allHeads || g_heads[j].followGroup)) {
+					takeGroup(j, h.cfg, ref);
+					++n;
+				}
+			report += std::format(". Now the \"{}\" default; {} other head(s) took it{}.", key, n, allHeads ? " (every head of the group)" : " (those following it)");
+		}
 		return true;
 	}
 
