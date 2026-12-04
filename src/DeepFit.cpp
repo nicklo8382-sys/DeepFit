@@ -1874,12 +1874,22 @@ namespace
 		if (!dynVerts(r.beardHead.geo.get(), v) || v.empty())
 			return false;
 		// 1.2.16: as made (no shapes), when the skin has them - else as his face is now
+		// (a copy is only used if it IS his face: most of it within a unit of his face as it is now - on High Poly Head's face
+		// the skin's copy holds no real positions, and his lip points were not found at all)
+		auto isHisFace = [&](const std::vector<NiPoint3>& c) {
+			if (c.size() != v.size() || v.empty())
+				return false;
+			std::size_t close = 0, n = 0;
+			for (std::size_t i = 0; i < v.size(); i += 7, ++n)
+				if (len(c[i] - v[i]) < 1.0f) ++close;
+			return n > 0 && close * 10 >= n * 7;   // (70% - his mouth and brows may be moving)
+		};
 		std::vector<NiPoint3> rp;
-		bool                  asMade = restVerts(r.beardHead.geo.get(), rp) && rp.size() == v.size();
-		if (!asMade && !r.beardHead.tri.empty()) {   // (the skin has no copy of them: his .tri's own shape)
+		bool                  asMade = restVerts(r.beardHead.geo.get(), rp) && isHisFace(rp);
+		if (!asMade && !r.beardHead.tri.empty()) {   // his .tri's own shape
 			static const std::vector<std::string> none;
 			TriFull t;
-			asMade = readTriFull(r.beardHead.tri, t, &none) && t.base.size() == v.size();
+			asMade = readTriFull(r.beardHead.tri, t, &none) && isHisFace(t.base);
 			if (asMade)
 				rp = std::move(t.base);
 		}
