@@ -122,7 +122,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "MawSkinSmart") bl(mawSkinSmart);
 		else if (k == "MawStyle") { try { mawStyle = std::clamp(std::stoi(v), 0, 7); } catch (...) {} }
 		else if (k == "TeethLook") { try { teethLook = std::clamp(std::stoi(v), 0, 16); } catch (...) {} }
-		else if (k == "VampireTeethMask") { try { vampTeeth = std::stoi(v) & 0x3FF; } catch (...) {} }   // 0.6.9f: ticks (the old VampireTeeth is not read)
+		else if (k == "VampireTeethMask") { try { vampTeeth = std::stoi(v) & 0xFFF; } catch (...) {} }   // 0.6.9f: ticks (the old VampireTeeth is not read)
 		else if (k == "MawWet") fl(mawWet);
 		else if (k == "TipOn") bl(tipOn);
 		else if (k == "NpcMaws") bl(npcMaws);
@@ -144,7 +144,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		}
 		else if (k == "TipStrength") fl(tipStrength);
 		else if (k == "TipHueShift") fl(tipHueShift);
-		else if (k == "MawTeeth") { try { mawTeeth = std::clamp(std::stoi(v), 0, 9); } catch (...) {} }
+		else if (k == "MawTeeth") { try { mawTeeth = std::clamp(std::stoi(v), 0, 11); } catch (...) {} }
 		else if (k == "MawHueShift") fl(mawHueShift);
 		else if (k == "TongueHueShift") fl(tongueHueShift);
 		else if (k == "MawRestore") mawRestore = v;

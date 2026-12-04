@@ -214,6 +214,15 @@ namespace
 		       (m >= kKnob0 && m < kKnob0 + kBands);
 	}
 
+	// 1.2.16: a lip point's skin (the bones that move its vertex, and how much) - read once when his lip points are found, so
+	// where it is drawn can be worked out (the face's vertices are read before the skin moves them: on a head whose lips
+	// DeepFit moves by bones, without it his lips were read where they would be with no bones at all)
+	struct LmSkin
+	{
+		std::uint16_t bone[4]{};
+		float         w[4]{};
+		bool          ok = false;
+	};
 	struct Receiver
 	{
 		NiAVObject*           root = nullptr;  // identity of the 3D we cached from
@@ -253,6 +262,7 @@ namespace
 		std::string           learnClass;
 		mutable Heads::Learned learnNow;
 		int                   learnLm[4]{ -1, -1, -1, -1 };
+		LmSkin                learnSk[4];   // 1.2.16
 		const void*           learnGeo = nullptr;
 		mutable Config        learnCfg;
 		mutable const Config* learnBase = nullptr;
@@ -1748,7 +1758,76 @@ namespace
 	DeepFit::MouthMeasure measureAt(const std::string& tri, const HeadProfile& h, const int lm[4]);   // (below)
 	// 1.2.16: the face vertices nearest his upper / lower lip middle and corner bones (where the lips really are on any head,
 	// snouts too) - his face as it is now: lm = upper, lower, corner, corner
-	bool boneLandmarks(Receiver& r, int lm[4])
+	// 1.2.16: a vertex's skin on his face (its bones in the skin's own list, and their weights). nb: how many bones the skin
+	// has; a mesh split in partitions may number its bones within each (both are tried by the caller)
+	bool vertSkin(BSGeometry* g, std::uint32_t vi, bool local, LmSkin& out)
+	{
+		out = {};
+		auto* si = g ? g->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		auto* sd = si ? si->skinData.get() : nullptr;
+		auto* sp = si ? si->skinPartition.get() : nullptr;
+		if (!sd || !sp || sp->numPartitions == 0 || !si->bones || !sd->boneData || vi >= sp->vertexCount)
+			return false;
+		auto& part = sp->partitions[0];
+		if (!(part.vertexDesc.GetFlags() & BSGraphics::Vertex::VF_SKINNED) || !part.buffData || !part.buffData->rawVertexData)
+			return false;
+		const std::uint8_t*  v = part.buffData->rawVertexData + static_cast<std::size_t>(vi) * part.vertexDesc.GetSize();
+		const std::uint16_t* hw = reinterpret_cast<const std::uint16_t*>(v + part.vertexDesc.GetAttributeOffset(BSGraphics::Vertex::VA_SKINNING));
+		const std::uint8_t*  bi0 = reinterpret_cast<const std::uint8_t*>(hw + 4);
+		int pi = -1;
+		if (local && sp->numPartitions > 1)
+			for (std::uint32_t q = 0; q < sp->numPartitions && pi < 0; ++q) {
+				auto&                pp = sp->partitions[q];
+				const std::uint16_t* idx = (pp.buffData && pp.buffData->rawIndexData) ? pp.buffData->rawIndexData : pp.triList;
+				if (!idx) continue;
+				for (std::uint32_t t = 0; t < static_cast<std::uint32_t>(pp.triangles) * 3u; ++t)
+					if (idx[t] == vi) { pi = static_cast<int>(q); break; }
+			}
+		float tot = 0.0f;
+		for (int k = 0; k < 4; ++k) {
+			std::uint32_t b = bi0[k];
+			if (pi >= 0) {
+				auto& pp = sp->partitions[pi];
+				b = (pp.bones && b < pp.numBones) ? pp.bones[b] : 0xFFFF;
+			}
+			float w = half2float(hw[k]);
+			if (!(w > 0.0f) || b >= sd->bones || !si->bones[b])
+				w = 0.0f, b = 0;
+			out.bone[k] = static_cast<std::uint16_t>(b);
+			out.w[k] = w;
+			tot += w;
+		}
+		if (tot <= 0.0f)
+			return false;
+		for (float& w : out.w)
+			w /= tot;
+		out.ok = true;
+		return true;
+	}
+	// where a vertex of his face is drawn: skinned (k.ok), else as the face sits on his head (a rigged head - its lips move by
+	// its shapes, already in the vertices)
+	NiPoint3 drawnAt(const Receiver& r, const NiPoint3& meshP, const LmSkin& k)
+	{
+		auto* g = r.beardHead.geo.get();
+		auto* si = (k.ok && g) ? g->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		auto* sd = si ? si->skinData.get() : nullptr;
+		if (!sd || !si->bones || !sd->boneData)
+			return r.head->world * (r.beardHead.bind * meshP);
+		NiPoint3 out(0.0f, 0.0f, 0.0f);
+		for (int q = 0; q < 4; ++q) {
+			const std::uint16_t b = k.bone[q];
+			if (k.w[q] <= 0.0f || b >= sd->bones || !si->bones[b])
+				continue;
+			const NiTransform& bw = (si->boneWorldTransforms && si->boneWorldTransforms[b]) ? tOf(si->boneWorldTransforms[b]) : wOf(si->bones[b]);
+			out += ((bw * sd->boneData[b].skinToBone) * meshP) * k.w[q];
+		}
+		return out;
+	}
+	// his lip points: the vertices at his lip bones (upper, lower, two corners). byWeight (1.2.16, for where his lips sit on the
+	// shaft): the one his lip bone moves most within a unit of it - the nearest alone was, on High Poly Head, the lower lip's
+	// inner edge for the upper lip (the lips meet there) - with each one's skin (sk) so it is read where it is drawn.
+	// Without it (the shape measuring, whose reference numbers were taken that way): the nearest vertex.
+	bool boneLandmarks(Receiver& r, int lm[4], LmSkin* sk = nullptr)
 	{
 		const int spec[4] = { kUpperCenter, kBottomCenter, 6, 7 };
 		if (!r.head || !r.beardHead.geo || static_cast<int>(r.nspecs()) <= 7)
@@ -1775,6 +1854,46 @@ namespace
 			if (bi < 0 || best > 4.0f)   // (over 2 units from the bone: not his lip)
 				return false;
 			lm[q] = bi;
+			if (sk) {
+				sk[q] = {};
+				auto* g = r.beardHead.geo.get();
+				// the skin read as one list, or per partition: the way whose rest position lands on the face as drawn
+				LmSkin a, b2;
+				const bool okA = vertSkin(g, static_cast<std::uint32_t>(bi), false, a), okB = vertSkin(g, static_cast<std::uint32_t>(bi), true, b2);
+				auto off = [&](const LmSkin& k) { return len(drawnAt(r, v[bi], k) - w[bi]); };
+				const bool useB = okB && (!okA || off(b2) < off(a) * 0.7f);
+				const bool local = useB;
+				auto* si = g ? g->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+				auto boneW = [&](const LmSkin& k) {   // how much his lip bone (by name) moves this vertex
+					float x = 0.0f;
+					if (!si || !si->bones || !b.node) return x;
+					for (int c = 0; c < 4; ++c)
+						if (k.w[c] > 0.0f && si->bones[k.bone[c]] && si->bones[k.bone[c]]->name == b.node->name)
+							x += k.w[c];
+					return x;
+				};
+				// the vertex his lip bone moves most, within a unit of the bone (ties: the nearer)
+				int   pick = -1;
+				float pw = 0.05f, pd = 1e30f;
+				for (std::size_t i = 0; i < w.size(); ++i) {
+					const NiPoint3 d = w[i] - at;
+					const float    dd = d.x * d.x + d.y * d.y + d.z * d.z;
+					if (dd > 1.0f)
+						continue;
+					LmSkin k;
+					if (!vertSkin(g, static_cast<std::uint32_t>(i), local, k))
+						continue;
+					const float bw = boneW(k);
+					if (bw > pw + 0.02f || (std::fabs(bw - pw) <= 0.02f && dd < pd)) { pw = bw; pd = dd; pick = static_cast<int>(i); sk[q] = k; }
+				}
+				if (pick >= 0)
+					lm[q] = pick;
+				else if (useB ? okB : okA)   // (his lip bone moves none of them - a rigged head: its lips move by its shapes)
+					sk[q] = {};
+				// (a skin whose rest position is not on the face as drawn is not used)
+				if (sk[q].ok && len(drawnAt(r, v[lm[q]], sk[q]) - w[lm[q]]) > 1.0f + len(b.node ? b.node->world.translate - at : NiPoint3()))
+					sk[q] = {};
+			}
 		}
 		return true;
 	}
@@ -1836,6 +1955,7 @@ namespace
 		int         profile = -1;
 		std::string name, status;
 		int         lm[4]{};
+		LmSkin      sk[4];   // 1.2.16
 		FormID      target = 0;
 		// 1.2.16: the whole scene is watched - every reading kept, the middle one (median) used at the end, so a bad moment
 		// (a crooked angle, the shaft half out) does not pull it
@@ -1991,7 +2111,7 @@ namespace
 				g_cal.status = "Waiting - his face has not been read yet.";
 				return;
 			}
-			if (!boneLandmarks(r, g_cal.lm)) {
+			if (!boneLandmarks(r, g_cal.lm, g_cal.sk)) {
 				g_cal.state = 3;
 				g_cal.status = nameOf(act) + ": his lip bones were not found on his face.";
 				return;
@@ -2021,9 +2141,13 @@ namespace
 			const NiPoint3 d = w - C;
 			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
 		};
-		NiPoint3 cA = mouthSpace(v[g_cal.lm[2]]), cB = mouthSpace(v[g_cal.lm[3]]);
+		auto lipAt = [&](int q) {   // 1.2.16: where his lip point is drawn (its skin - the bones DeepFit moves)
+			const NiPoint3 d = drawnAt(r, v[g_cal.lm[q]], g_cal.sk[q]) - C;
+			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
+		};
+		NiPoint3 cA = lipAt(2), cB = lipAt(3);
 		if (cA.x > cB.x) std::swap(cA, cB);   // (cA the one to the left in the mouth's own frame)
-		const NiPoint3 up = mouthSpace(v[g_cal.lm[0]]), lo = mouthSpace(v[g_cal.lm[1]]);
+		const NiPoint3 up = lipAt(0), lo = lipAt(1);
 		// the shaft where each one is (the same slab and lane the fitting uses)
 		float top = -1e9f, bot = 1e9f, left = 1e9f, right = -1e9f;
 		for (auto& p : hs) {
@@ -2106,7 +2230,7 @@ namespace
 		}
 		if (r.learnGeo != r.beardHead.geo.get()) {   // his face (re)loaded: its lip vertices found again
 			r.learnGeo = r.beardHead.geo.get();
-			if (!boneLandmarks(r, r.learnLm))
+			if (!boneLandmarks(r, r.learnLm, r.learnSk))
 				r.learnLm[0] = -1;
 		}
 		if (r.learnLm[0] < 0)
@@ -2117,13 +2241,12 @@ namespace
 		for (int q = 0; q < 4; ++q)
 			if (r.learnLm[q] < 0 || static_cast<std::size_t>(r.learnLm[q]) >= v.size())
 				return;
-		const NiTransform& H = r.head->world;
-		auto ms = [&](const NiPoint3& meshP) {
-			const NiPoint3 d = H * (r.beardHead.bind * meshP) - C;
+		auto lipAt = [&](int q) {   // 1.2.16: where his lip point is drawn (its skin - the bones DeepFit moves)
+			const NiPoint3 d = drawnAt(r, v[r.learnLm[q]], r.learnSk[q]) - C;
 			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
 		};
-		const NiPoint3 up = ms(v[r.learnLm[0]]), lo = ms(v[r.learnLm[1]]);
-		NiPoint3       cA = ms(v[r.learnLm[2]]), cB = ms(v[r.learnLm[3]]);
+		const NiPoint3 up = lipAt(0), lo = lipAt(1);
+		NiPoint3       cA = lipAt(2), cB = lipAt(3);
 		if (cA.x > cB.x) std::swap(cA, cB);
 		float top = -1e9f, bot = 1e9f, left = 1e9f, right = -1e9f;
 		for (auto& p : hs) {
@@ -7112,9 +7235,9 @@ namespace
 	const char* const kStyleNames[8] = { "natural", "ribbed", "soft", "pebbled", "veined", "reptile", "dragon", "human" };
 	BGSHeadPart*      g_tongueAlt[kMawKinds * 4]{};   // 0.6.8: per maw, its broad and pointed tongue (0.6.8: and thick, serpent)
 	BGSHeadPart*      g_tongueTip[kMawKinds * 7]{};   // 0.6.8: per maw and tongue, the tip colour (a see-through layer over its tip)
-	BGSHeadPart*      g_mawTeethAlt[kMawKinds * 9]{};   // 0.6.8: per maw, its other teeth (0.6.9e: + extra fangs, brutal; 0.6.9f: + shark, serpent, tusks, werewolf, filed - 9 a maw)
-	const char* const kTeethNames[10] = { "", " (thick teeth)", " (fangs)", " (extra fangs)", " (brutal fangs)", " (shark teeth)", " (serpent fangs)", " (tusks)", " (werewolf teeth)", " (filed teeth)" };
-	constexpr int     kTeethKinds = 10;
+	BGSHeadPart*      g_mawTeethAlt[kMawKinds * 11]{};   // 0.6.8: per maw, its other teeth (0.6.9e: + extra fangs, brutal; 0.6.9f: + shark, serpent, tusks, werewolf, filed; 1.2.16: + human, hybrid - 11 a maw)
+	const char* const kTeethNames[12] = { "", " (thick teeth)", " (fangs)", " (extra fangs)", " (brutal fangs)", " (shark teeth)", " (serpent fangs)", " (tusks)", " (werewolf teeth)", " (filed teeth)", " (human teeth)", " (hybrid teeth)" };
+	constexpr int     kTeethKinds = 12;
 	BGSHeadPart*      g_mawGum[kMawKinds]{};         // 0.6.9f: each maw's gum (its own part - in the mouth's colour)
 	constexpr int     kLooks = 17;
 	BGSTextureSet*    g_teethTex[3 * kLooks]{};   // 0.6.9f: the teeth's looks per teeth texture (human, cat, Argonian) - 0.6.9g: 17 of them
@@ -7167,12 +7290,13 @@ namespace
 	}
 	BGSHeadPart* mawTeeth(int kind, int v)   // 0 as made (the maw's own), 1 thick, 2 fangs, 3 extra fangs, 4 brutal (0.6.9e)
 	{
-		if (v <= 0 || v >= kTeethKinds)
+		// 1.2.16: human (10) and hybrid (11) teeth - the Argonian and Khajiit maws' own (a human maw's are human as made)
+		if (v <= 0 || v >= kTeethKinds || (v >= 10 && kind != 0 && kind != 3 && kind != 4))
 			return g_mawParts[kind * 5 + 1];
-		auto*& p = g_mawTeethAlt[kind * 9 + v - 1];
+		auto*& p = g_mawTeethAlt[kind * 11 + v - 1];
 		if (!p)
 			if (auto* dh = TESDataHandler::GetSingleton())
-				p = dh->LookupForm<BGSHeadPart>(kind == 4 ? 0x910 + v - 1 : v < 3 ? 0x830 + kind * 2 + v - 1 : v < 5 ? 0x8A1 + kind * 2 + v - 3 : 0x8B0 + kind * 5 + v - 5, kMawPlugin);   // (0.6.9l: the Khajiit woman's block)
+				p = dh->LookupForm<BGSHeadPart>(v >= 10 ? (kind == 0 ? 0x919 : kind == 3 ? 0x91A : 0x91B) + (v - 10) * 3 : kind == 4 ? 0x910 + v - 1 : v < 3 ? 0x830 + kind * 2 + v - 1 : v < 5 ? 0x8A1 + kind * 2 + v - 3 : 0x8B0 + kind * 5 + v - 5, kMawPlugin);   // (0.6.9l: the Khajiit woman's block)
 		return p ? p : g_mawParts[kind * 5 + 1];
 	}
 	bool mawTexFound()
@@ -7947,7 +8071,7 @@ namespace
 			m.wet = std::clamp(w, -1.0f, 1.0f);
 		}
 		m.tongue = std::clamp(m.tongue, 0, 6);
-		m.teeth = std::clamp(m.teeth, 0, 9);
+		m.teeth = std::clamp(m.teeth, 0, 11);
 		m.mawTex = std::clamp(m.mawTex, 0, 7);
 		m.tongueTex = std::clamp(m.tongueTex, 0, 7);
 		m.look = std::clamp(m.look, 0, kLooks - 1);
@@ -8136,7 +8260,7 @@ namespace
 	{
 		static const char* const tongue[7] = { "an ordinary", "a long", "a forked", "a broad, flat", "a pointed", "a thick", "a long, thin, deeply forked serpent's" };
 		static const char* const tTex[8] = { "", "velvety", "smooth", "rough, barbed", "scaled", "ridged", "two-toned", "hard-scaled" };
-		static const char* const teeth[10] = { "sharp", "thick, sturdy", "long-fanged", "double-fanged", "brutal, jagged", "rows of serrated shark", "serpent-fanged", "tusked", "heavy werewolf", "filed, pointed" };
+		static const char* const teeth[12] = { "sharp", "thick, sturdy", "long-fanged", "double-fanged", "brutal, jagged", "rows of serrated shark", "serpent-fanged", "tusked", "heavy werewolf", "filed, pointed", "human-like", "half-human, half-beast" };
 		static const char* const look[kLooks] = { "clean", "slightly stained", "worn and chipped", "gold-capped", "gappy", "ivory", "bone-coloured", "pearly white", "nicotine-yellow", "rotten", "bloodstained", "glossy black", "silver-capped", "jewelled", "tribal-etched", "glowing-tipped", "venom-green" };
 		static const char* const mTex[8] = { "", "ribbed", "soft", "pebbled", "veined", "reptilian", "draconic, ridged", "human-like" };
 		const auto  clamp = [](int v, int n) { return std::clamp(v, 0, n - 1); };
@@ -8149,7 +8273,7 @@ namespace
 		std::string mouth = colourWord(m.col[0]);
 		if (*mTex[clamp(m.mawTex, 8)])
 			mouth = std::string(mTex[clamp(m.mawTex, 8)]) + ", " + mouth;
-		const int tv = clamp(m.teeth, 10);
+		const int tv = clamp(m.teeth, 12);
 		// (as made: an Argonian's are sharp, a Khajiit's a cat's, a human's plain)
 		const char*       t0 = tv ? teeth[tv] : kind == 0 ? "sharp" : kind == 3 ? "cat's" : "";
 		const std::string tt = tv == 5 ? std::format("{} teeth ({})", teeth[tv], look[clamp(m.look, kLooks)]) :
@@ -10250,7 +10374,7 @@ void DeepFit::OnFrame(float delta)
 				r->lipWOk = dynVerts(r->beardHead.geo.get(), fv);
 				for (int q = 0; q < 4 && r->lipWOk; ++q) {
 					if (r->learnLm[q] < 0 || static_cast<std::size_t>(r->learnLm[q]) >= fv.size()) { r->lipWOk = false; break; }
-					r->lipW[q] = r->head->world * (r->beardHead.bind * fv[r->learnLm[q]]);
+					r->lipW[q] = drawnAt(*r, fv[r->learnLm[q]], r->learnSk[q]);   // (1.2.16: as drawn - its skin)
 				}
 			}
 			MouthFrame m{ (r->bones[kUpperCenter].node->world.translate + r->bones[kBottomCenter].node->world.translate) * 0.5f, r->fy, r->fz, g_clock };
