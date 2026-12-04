@@ -731,6 +731,18 @@ namespace DeepFit::Menu
 			Help("How hard the upper lip comes down onto the shaft. On a shallow stroke the thinner front of the shaft rides low and the lip has further to come. Its bones are only half weighted in the head, so they move about twice as far as the lip should: raise it if the upper lip floats above the shaft (2 = about right for High Poly Head).");
 			ch |= Slider("Upper jaw tilts down (snouts)", &c.upperJawDown, 0.0f, 1.0f, "%.2f");
 			Help("A beast's whole upper snout tilts down onto the shaft as the jaw opens (1 = 10 degrees, about 1.8 units at the tip of an Argonian's). Only heads with DeepFit's DF_UpperJawDown shape (the Argonian High Poly Head) - others ignore it.");
+			ch |= Slider("Lips ripple along the jaw", &c.lipWave, 0.0f, 2.0f, "%.2f units");   // 1.2.16
+			Help("With each stroke the lips roll out (pulling back) or tuck in (pushing in) - the front of the mouth first, then the sides and the corners a moment later, so it runs back along the jaw like a wave. Strongest on a snout's long mouth. 0 = off.");
+			ch |= Slider("Lips bounce", &c.lipBounce, 0.0f, 1.0f, "%.2f");
+			Help("When a stroke turns, the lips overshoot a little and settle, like loose flesh catching up. 0 = they just follow, 1 = loose. Works with the ripple above.");
+			ch |= Slider("Sucking pulse when still", &c.suckPulse, 0.0f, 1.0f, "%.2f units");
+			Help("Held still or stroking slowly (under 2 units a second for over half a second): his side lips, corners and cheeks pull in onto the shaft and let go, every so often. 0 = off.");
+			if (c.suckPulse > 0.0f)
+				ch |= Slider("Sucking pulse every", &c.suckRate, 0.5f, 5.0f, "%.1f s");
+			ch |= Slider("Corners pulled forward (snouts)", &c.cornerPull, 0.0f, 2.0f, "%.2f");   // 1.2.16
+			Help("A snout's lip corners sit far back along the jaw, where its own shapes barely reach. DeepFit makes his face a shape of its own (DF_CornerPull, made on this PC the first time he is in a scene, from his own face) that draws the skin round each corner forward towards the front of his lips - as far as his corners are meant to close in, times this. 0 = off. Only heads with Muzzle bones (Argonian, Khajiit).");
+			ch |= Slider("Side lips close behind the shaft (snouts)", &c.sideSeal, 0.0f, 1.0f, "%.2f");   // 1.2.16
+			Help("A snout's lips run far back along the jaw; the shaft only fills the front, and behind it the sides hung open with the jaw. This brings the upper and lower side lips (the head's \"Muzzle\" bones) together wherever the shaft is not, so the mouth closes along the jaw line and round the shaft's sides. 1 = they meet; 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - others ignore it.");
 
 			Section("Lower lip");
 			ch |= Slider("Lower lip: furthest it moves", &c.lowerLipMax, 0.0f, 5.0f, "%.1f units");
@@ -1035,8 +1047,16 @@ namespace DeepFit::Menu
 			ImGuiMCP::TextWrapped("%s", DeepFit::CalibrationTargetText().c_str());
 			ImGuiMCP::TextWrapped("%s", T("Calibration works on one character: the one picked in the console (open it, click him, close it), else you. His head is the one he really has on - vanilla, High Poly Head, COR, UBE... - and the settings go to that head's profile."));
 			const int tp = DeepFit::CalibrationTargetProfile();
+			// 1.2.16: both parts in one go - his head's shapes now, then the rest of this scene watched (lips and throat)
+			if (tp >= 0 && !DeepFit::SceneCalibrationRunning()) {
+				if (confirmed(6, "Fit this scene (both parts)", "Calibrate his head now, then watch the rest of this scene and fit his lips and throat? (Undo puts them back)")) {
+					DeepFit::RequestHeadCalibration(false, false, false);
+					DeepFit::StartSceneCalibration(true);
+				}
+				Help("Part 1 (his head's shapes, without the feel settings) right away, then part 2 with his throat for the rest of the scene - the results show under each part. Start it before or during a scene.");
+			}
 			if (ImGuiMCP::CollapsingHeader(T("1. From his head's shapes (any time)###cal1"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
-				ImGuiMCP::TextWrapped("%s", T("Finds his lips on his real face (the vertices at his lip bones) and measures how far his head's jaw-open, widen and stretch shapes move them there, and on a rigged head how much of a corner bone its corner shape carries. It sets Jaw / Lips / Corners units per 100 (and the corner strength on a rigged head), scaled from High Poly Head's human man. No scene is needed, but he must be fitted (in a scene, or you on the Testing page)."));
+				ImGuiMCP::TextWrapped("%s", T("Finds his lips on his real face (the vertices at his lip bones) and measures how far his head's jaw-open, widen and stretch shapes move them there, and on a rigged head how much of a corner bone its corner shape carries. It sets Jaw / Lips / Corners units per 100 (and the corner strength on a rigged head), scaled from High Poly Head's human man. It does not need oral - it reads his head's shapes, not the shaft - so it finishes straight away, even at the start of a scene or outside one. DeepFit only has to have his face loaded: any scene, or you on the Testing page (if he has not been, it waits until he is)."));
 				ImGuiMCP::TextWrapped("%s", T("What it does not set: how tight the lips sit, how far they stretch past the shaft, how hard the corners close - taste, best judged by eye in a scene (or by part 2)."));
 				static bool feel = false, asDefault = false, allHeads = false;
 				ImGuiMCP::Checkbox(T("Also set the feel settings (best guess)"), &feel);
@@ -1068,19 +1088,60 @@ namespace DeepFit::Menu
 			}   // (1.)
 
 			if (ImGuiMCP::CollapsingHeader(T("2. In a scene (finer)###cal2"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
-				ImGuiMCP::TextWrapped("%s", T("Run this during a scene, with the shaft in his mouth (the one picked in the console, else you). For about five seconds DeepFit watches where his inner lips and corners really sit against the shaft, then nudges his head's settings (jaw units, upper / lower lip pulled down / pushed up and how hard they close, corners closing / strength / spread) toward lips that sit on it. Calibrate from the head's shapes first; press this again to refine. A scene where the shaft goes straight in works best."));
-				ImGuiMCP::TextWrapped("%s", T("How: for about five seconds with the shaft in his mouth, his real face is read every tenth of a second - how far his inner upper lip, inner lower lip and corners sit from the shaft (+ = off it, - = pressed into it), averaged."));
-				ImGuiMCP::TextWrapped("%s", T("Then: both lips off the shaft - Jaw units up; each lip - pulled down / pushed up and how hard it closes; corners off it - close harder (and corner strength up on a rigged head); corners inside it - Corners spread units down."));
-				ImGuiMCP::TextWrapped("%s", T("It shows each gap and every setting it changed (old -> new); within about 0.1 units nothing is changed. Press again to refine."));
-				ImGuiMCP::TextWrapped("%s", T("It changes the head's settings (the head profile), not one character's own. \"Undo the last calibration\" below covers both parts."));
+				ImGuiMCP::TextWrapped("%s", T("Do part 1 first, then start this before or during a scene (the one picked in the console, else you). DeepFit watches his mouth for the whole scene: every tenth of a second the shaft is in his mouth, it reads how far his inner upper lip, inner lower lip and corners sit from the shaft (+ = off it, - = pressed into it)."));
+				ImGuiMCP::TextWrapped("%s", T("When the scene ends (or you press Finish now) it takes the middle reading of each - so a crooked moment or the shaft half out does not pull it - and nudges his head's settings toward lips that sit on the shaft: Jaw units, each lip pulled down / pushed up and how hard it closes, the corners closing (and corner strength on a rigged head) and their spread."));
+				ImGuiMCP::TextWrapped("%s", T("It needs at least 3 seconds with the shaft in his mouth. The longer and steadier the scene, the further it may move a setting in one go. A lip found far off the shaft (a snout's corners) is left alone. It shows every reading and every setting it changed (old -> new). Run it again in another scene to refine."));
+				ImGuiMCP::TextWrapped("%s", T("It changes his head's settings (the head profile), not one character's own. \"Undo the last calibration\" below covers both parts."));
 				const bool running = DeepFit::SceneCalibrationRunning();
+				static bool throat = true;   // 1.2.16
+				if (!running)
+					ImGuiMCP::Checkbox(T("Also calibrate his throat"), &throat);
+				Help("On deep strokes it also checks whether the shaft's front pokes out through his neck (his face mesh as it is, with the throat's swelling). Poking out just before the swelling starts: \"Throat starts at\" comes sooner. Poking out along the swelling: it swells more per unit of shaft (and may swell further). His neck standing well clear of the shaft (over a unit): it swells less. Needs at least 3 seconds of deep strokes.");
 				if (!running) {
-					if (confirmed(5, "Calibrate in this scene", "Watch his mouth now and adjust his head's settings? (Undo puts them back)"))
-						DeepFit::StartSceneCalibration();
-				} else if (ImGuiMCP::Button(T("Stop")))
-					DeepFit::CancelSceneCalibration();
+					if (confirmed(5, "Watch this scene", "Watch his mouth for the rest of this scene, then adjust his head's settings? (Undo puts them back)"))
+						DeepFit::StartSceneCalibration(throat);
+				} else {
+					if (ImGuiMCP::Button(T("Finish now")))
+						DeepFit::FinishSceneCalibration();
+					Help("Use what has been seen so far (at least 3 seconds with the shaft in his mouth) and set his head now, without waiting for the scene to end.");
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::Button(T("Stop")))
+						DeepFit::CancelSceneCalibration();
+					Help("Stop watching and change nothing.");
+				}
 				if (const std::string st = DeepFit::SceneCalibrationStatus(); !st.empty())
 					ImGuiMCP::TextWrapped("%s", st.c_str());
+			}
+
+			// 1.2.16: learning by itself
+			if (ImGuiMCP::CollapsingHeader(T("3. Learns by itself (every scene)###cal3"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGuiMCP::TextWrapped("%s", T("No calibrating each schlong by hand: in every scene DeepFit reads where his lips sit on the shaft (four times a second, while it is in his mouth) and, when the scene ends, keeps a small correction for his head and that kind of shaft - thin, normal or thick, and plain, knotted or flared. The next scene with that kind of shaft starts from it, and each scene refines it (half way each time, at most 0.4 units a scene, 1.5 in all)."));
+				ImGuiMCP::TextWrapped("%s", T("It is added on top of the head's settings - they are not changed. Kept in Data\\SKSE\\Plugins\\DeepFit\\Learned.ini."));
+				auto& g = Config::get();
+				if (ImGuiMCP::Checkbox(T("Learn from every scene"), &g.autoLearn))
+					g.save();
+				if (tp >= 0) {
+					const auto all = Heads::LearnedAll(static_cast<std::size_t>(tp));
+					if (all.empty())
+						ImGuiMCP::TextDisabled("%s", T("Nothing learned for his head yet."));
+					for (auto& [cls, l] : all)
+						ImGuiMCP::TextDisabled("%s: %s %+.2f, %s %+.2f, %s %+.2f (%d %s)", cls.c_str(), T("upper lip"), l.up, T("lower lip"), l.lo, T("corners"), l.corner, l.scenes, T("scenes"));
+					if (!all.empty() && confirmed(7, "Forget what was learned for his head", "Forget everything learned for his head?"))
+						Heads::ForgetLearned(static_cast<std::size_t>(tp));
+				}
+			}
+
+			// 1.2.16: sharing a tuned head
+			if (tp >= 0 && tp < static_cast<int>(heads.size()) && ImGuiMCP::CollapsingHeader(T("Share his head's settings###calshare"))) {
+				ImGuiMCP::TextWrapped("%s", T("Export writes his head's settings to Data\\SKSE\\Plugins\\DeepFit\\Shared\\<head>.ini - a small file you can give to others. Import takes such a file (dropped in that folder) for the same head."));
+				if (ImGuiMCP::Button(T("Export his head's settings"))) {
+					std::string where;
+					report = Heads::ExportHead(static_cast<std::size_t>(tp), where) ? std::string(T("Exported to ")) + where : std::string(T("Could not write the file."));
+				}
+				const auto files = Heads::SharedFor(static_cast<std::size_t>(tp));
+				for (std::size_t n = 0; n < files.size(); ++n)
+					if (confirmed(100 + static_cast<int>(n), (std::string(T("Import ")) + files[n]).c_str(), "Replace his head's settings with this file's? (Undo puts them back)"))
+						Heads::ImportHead(static_cast<std::size_t>(tp), files[n], report);
 			}
 
 			if (Heads::CanUndoCalibration()) {
@@ -2068,6 +2129,10 @@ namespace DeepFit::Menu
 				ch |= Check("Find each schlong's shape", &c.detectShapes);
 				Help("Without Anatomica, DeepFit finds the partner's schlong shape itself: a keyword on the schlong (DeepFit_Shape_Flared / _Knotted / _Ridged / _Segmented / _Tentacle / _Plain, or Anatomica's Anatomica_Shape_ ones), its name (horse, canine, knot, argonian, ...), then his race. What it found shows under \"What DeepFit found\".");
 			}
+
+			Section("Performance");   // 1.2.16
+			ch |= Slider("Fit every frame within", &c.farUpdate, 0.0f, 8000.0f, "%.0f units");
+			Help("Men further than this from the camera (not you) are fitted ten times a second instead of every frame - their mouths are too small on screen to tell. 0 = everyone every frame. 2000 is about 28 metres.");
 
 			Section("Other mods");
 			ImGuiMCP::TextWrapped("%s", T("Other mods can switch Mega mouth with a mod event: SendModEvent(\"DeepFit_MegaMouth\", \"\", 1.0) on, 0.0 off, -1.0 back to the setting here. \"DeepFit_Mouth\" the same for DeepFit opening the mouth at all."));

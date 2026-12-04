@@ -16,6 +16,17 @@ struct HeadBone
 // 1.1: a head without DeepFit's mouth bones (the game's own heads): DeepFit makes the bones itself, at these places
 // (head-bone space), and moves the face with them through morphs - one per bone and direction ("DFRig<nn><axis><P|N>",
 // the bone moved Units units that way at 100) in the head's DeepFit .tri
+namespace Heads
+{
+	// 1.2.16: the throat as the in-scene calibration saw it (middle readings over the scene): how far the shaft's front stood
+	// past the outside of his neck just before the swelling starts (pre) and along the swelling (poke); + = it poked out
+	struct ThroatReading
+	{
+		bool  on = false;
+		float pre = 0.0f, poke = 0.0f;
+		int   nPre = 0, nPoke = 0;
+	};
+}
 struct RigBone
 {
 	std::string name;
@@ -142,6 +153,23 @@ namespace Heads
 	// WidenUnits and a rigged head's corner strength - scaled from High Poly Head's human man's (with feel: the reach and
 	// closing settings too, scaled by how wide its mouth is)
 	std::string               GroupKey(const HeadProfile& h);
+	// 1.2.16: learning by itself - every scene, how his lips really sat on that shaft is kept per head and per kind of shaft
+	// ("thick-knot"), and the next scene with that kind of shaft starts from it. No calibrating each shaft by hand.
+	struct Learned
+	{
+		float up = 0.0f, lo = 0.0f, corner = 0.0f;   // + : the lip brought further onto the shaft (upper down, lower up, corners in)
+		int   scenes = 0;
+	};
+	std::string                                    ShaftClass(float tallAtLips, int shape);   // "thin-plain", "thick-knot"...
+	Learned                                        LearnedFor(std::size_t i, const std::string& cls);
+	void                                           Learn(std::size_t i, const std::string& cls, float gapUp, float gapLo, float gapCorner, int readings, std::string& report);
+	std::vector<std::pair<std::string, Learned>>   LearnedAll(std::size_t i);
+	void                                           ForgetLearned(std::size_t i);
+	void                                           ApplyLearned(Config& c, const Learned& l);
+	// 1.2.16: sharing a tuned head - Data\SKSE\Plugins\DeepFit\Shared\<profile file>.ini ([Settings] only)
+	bool                     ExportHead(std::size_t i, std::string& where);
+	std::vector<std::string> SharedFor(std::size_t i);   // file names in Shared made for this head
+	bool                     ImportHead(std::size_t i, const std::string& file, std::string& report);   // the head's settings with it added (not saved)
 	std::vector<std::string>  GroupKeys();
 	bool                      GroupDefaultExists(const std::string& key);
 	bool                      CalibrateHead(std::size_t i, bool feel, std::string& report);
@@ -153,7 +181,7 @@ namespace Heads
 	void                      SetFollowGroup(std::size_t i, bool on);                 // on: takes the group default now (and its own measured settings)
 	// 1.2.15: the in-scene calibration's result for head i: the average gaps (units; + = off the shaft, - = into it) of the
 	// upper / lower inner lip and the corners, the shaft's height at the lips
-	bool                      ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, std::string& report);
+	bool                      ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, float maxStep, const ThroatReading& throat, std::string& report);   // 1.2.16 maxStep: how far each setting may move (0.5 - 1)
 	bool                      CanUndoCalibration();
 	void                      UndoCalibration(std::string& report);       // (a head profile's settings were saved)
 }

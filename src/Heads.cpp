@@ -1522,6 +1522,199 @@ namespace Heads
 	// 1.2.16: a group is one head DeepFit ships and the copies made from it - "Argonian (High Poly Head)", "Human female
 	// (vanilla)" - never men and women, or humans, Argonians and Khajiit together; another kind of head (COR, UBE...)
 	// keeps its kind in front: "COR - Human (High Poly Head)"
+	// 1.2.16: learning by itself (see Heads.h)
+	namespace
+	{
+		std::mutex                                           g_learnLock;
+		bool                                                 g_learnLoaded = false;
+		std::map<std::string, std::map<std::string, Learned>> g_learn;   // profile file name -> class -> what was learned
+		const char*                                          learnFile() { return "Data/SKSE/Plugins/DeepFit/Learned.ini"; }
+		std::string learnKey(std::size_t i) { return i < g_heads.size() ? std::filesystem::path(g_heads[i].file).filename().string() : std::string(); }
+		void learnLoad()
+		{
+			if (g_learnLoaded)
+				return;
+			g_learnLoaded = true;
+			std::ifstream in(learnFile());
+			std::string   line, sec;
+			while (std::getline(in, line)) {
+				if (!line.empty() && line.back() == '\r') line.pop_back();
+				if (line.empty() || line[0] == ';') continue;
+				if (line[0] == '[') { sec = line.substr(1, line.find(']') - 1); continue; }
+				const auto eq = line.find('=');
+				if (eq == std::string::npos || sec.empty()) continue;
+				std::string cls = line.substr(0, eq);
+				while (!cls.empty() && cls.back() == ' ') cls.pop_back();
+				Learned l;
+				std::istringstream v(line.substr(eq + 1));
+				v >> l.up >> l.lo >> l.corner >> l.scenes;
+				g_learn[sec][cls] = l;
+			}
+		}
+		void learnSave()
+		{
+			std::error_code ec;
+			std::filesystem::create_directories(std::filesystem::path(learnFile()).parent_path(), ec);
+			std::ofstream o(learnFile(), std::ios::binary | std::ios::trunc);
+			o << "; DeepFit 1.2.16 - what DeepFit learned by itself from your scenes: per head profile and kind of shaft, how much\r\n"
+			  << "; further each lip is brought onto the shaft (upper lip down, lower lip up, corners in - units) and from how many scenes.\r\n"
+			  << "; Delete this file (or \"Forget what was learned\" on the Calibrate page) to start again.\r\n";
+			for (auto& [sec, m] : g_learn) {
+				o << "\r\n[" << sec << "]\r\n";
+				for (auto& [cls, l] : m)
+					o << cls << " = " << std::format("{:.3f} {:.3f} {:.3f} {}", l.up, l.lo, l.corner, l.scenes) << "\r\n";
+			}
+		}
+	}
+
+	std::string ShaftClass(float tall, int shape)
+	{
+		const char* size = tall <= 0.1f ? "normal" : tall < 3.6f ? "thin" : tall < 5.6f ? "normal" : "thick";
+		const char* kind = shape == 4 ? "knot" : shape == 3 ? "flare" : "plain";
+		return std::string(size) + "-" + kind;
+	}
+
+	Learned LearnedFor(std::size_t i, const std::string& cls)
+	{
+		std::lock_guard lk(g_learnLock);
+		learnLoad();
+		const auto k = learnKey(i);
+		if (auto it = g_learn.find(k); it != g_learn.end())
+			if (auto jt = it->second.find(cls); jt != it->second.end())
+				return jt->second;
+		return {};
+	}
+
+	void Learn(std::size_t i, const std::string& cls, float gapUp, float gapLo, float gapCorner, int readings, std::string& report)
+	{
+		if (i >= g_heads.size())
+			return;
+		const Config& c = g_heads[i].cfg;
+		const float   tgt = c.lipMargin + std::max(c.stretch, 0.0f);
+		std::lock_guard lk(g_learnLock);
+		learnLoad();
+		Learned& l = g_learn[learnKey(i)][cls];
+		// each scene moves it half way towards what would have put the lips on the shaft, at most 0.4 a scene and 1.5 in all;
+		// a reading far off (over 3 units - not his lip on the shaft) is left out
+		auto step = [](float& v, float err) {
+			if (std::fabs(err) > 3.0f || std::fabs(err) < 0.08f) return;
+			v = std::clamp(v + std::clamp(0.5f * err, -0.4f, 0.4f), -1.5f, 1.5f);
+		};
+		step(l.up, gapUp - tgt);
+		step(l.lo, gapLo - tgt);
+		if (gapCorner != 0.0f) step(l.corner, gapCorner - tgt);
+		++l.scenes;
+		learnSave();
+		report = std::format("learned for {} ({}): upper {:+.2f}, lower {:+.2f}, corners {:+.2f} ({} scenes; this one {} readings, the lips {:+.2f} / {:+.2f} / {:+.2f} off the shaft)",
+			g_heads[i].name, cls, l.up, l.lo, l.corner, l.scenes, readings, gapUp, gapLo, gapCorner);
+	}
+
+	std::vector<std::pair<std::string, Learned>> LearnedAll(std::size_t i)
+	{
+		std::lock_guard lk(g_learnLock);
+		learnLoad();
+		std::vector<std::pair<std::string, Learned>> out;
+		if (auto it = g_learn.find(learnKey(i)); it != g_learn.end())
+			for (auto& kv : it->second) out.push_back(kv);
+		return out;
+	}
+
+	void ForgetLearned(std::size_t i)
+	{
+		std::lock_guard lk(g_learnLock);
+		learnLoad();
+		g_learn.erase(learnKey(i));
+		learnSave();
+	}
+
+	void ApplyLearned(Config& c, const Learned& l)
+	{
+		if (l.scenes <= 0)
+			return;
+		c.upperLipDown += l.up;   // (+ = further down onto the shaft)
+		if (l.lo >= 0.0f)
+			c.lowerLipUp += l.lo;
+		else {   // the lower lip pressed into the shaft: the jaw drops further with it, the lip pushed up less
+			c.jawFollow = std::clamp(c.jawFollow + (-l.lo) / std::max(c.lowerLipMax, 1.0f), 0.0f, 2.0f);
+			c.lowerLipUp = std::max(0.0f, c.lowerLipUp + l.lo);
+		}
+		if (l.corner > 0.0f)
+			c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * l.corner), 1.0f, 4.0f);
+		else if (l.corner < 0.0f)
+			c.widenUnits = std::clamp(c.widenUnits * (1.0f + 0.4f * l.corner), 0.5f, 10.0f);
+	}
+
+	namespace { const char* sharedDir() { return "Data/SKSE/Plugins/DeepFit/Shared"; } }
+	bool ExportHead(std::size_t i, std::string& where)
+	{
+		if (i >= g_heads.size())
+			return false;
+		const auto& h = g_heads[i];
+		std::error_code ec;
+		std::filesystem::create_directories(sharedDir(), ec);
+		const auto stem = std::filesystem::path(h.file).stem().string();
+		const std::string f = (std::filesystem::path(sharedDir()) / (stem + ".ini")).string();
+		{
+			std::ofstream o(f, std::ios::binary | std::ios::trunc);
+			if (!o)
+				return false;
+			o << "; DeepFit 1.2.16 - shared head settings for \"" << h.name << "\" (" << std::filesystem::path(h.file).filename().string() << ").\r\n"
+			  << "; Drop this file in Data\\SKSE\\Plugins\\DeepFit\\Shared and use Import on the Calibrate page with that head on.\r\n"
+			  << "; Head = " << std::filesystem::path(h.file).filename().string() << "\r\n\r\n[Settings]\r\n";
+		}
+		if (!h.cfg.saveTo(f, true))
+			return false;
+		where = f;
+		return true;
+	}
+
+	std::vector<std::string> SharedFor(std::size_t i)
+	{
+		std::vector<std::string> out;
+		if (i >= g_heads.size())
+			return out;
+		const std::string mine = lower(std::filesystem::path(g_heads[i].file).filename().string());
+		std::error_code ec;
+		if (!std::filesystem::is_directory(sharedDir(), ec))
+			return out;
+		for (auto& e : std::filesystem::directory_iterator(sharedDir(), ec)) {
+			if (!e.is_regular_file() || lower(e.path().extension().string()) != ".ini")
+				continue;
+			std::ifstream in(e.path());
+			std::string   line;
+			for (int n = 0; n < 6 && std::getline(in, line); ++n)
+				if (const auto p = line.find("; Head = "); p != std::string::npos) {
+					std::string hd = line.substr(p + 9);
+					while (!hd.empty() && (hd.back() == '\r' || hd.back() == ' ')) hd.pop_back();
+					if (lower(hd) == mine)
+						out.push_back(e.path().filename().string());
+					break;
+				}
+		}
+		return out;
+	}
+
+	bool ImportHead(std::size_t i, const std::string& file, std::string& report)
+	{
+		if (i >= g_heads.size())
+			return false;
+		auto&  h = g_heads[i];
+		Config in = h.cfg;
+		in.ownFile.clear();
+		in.npcKey.clear();
+		if (!in.loadFile((std::filesystem::path(sharedDir()) / file).string(), true)) {
+			report = "Could not read " + file + ".";
+			return false;
+		}
+		g_undo.clear();
+		remember(h.file);
+		for (auto& [k, v] : in.keyValues(true))
+			h.cfg.applyKey(k, v);
+		h.cfg.save();
+		report = h.name + ": settings taken from " + file + " (Undo puts them back).";
+		return true;
+	}
+
 	std::string GroupKey(const HeadProfile& h)
 	{
 		const std::string stem = std::filesystem::path(!h.settingsFrom.empty() ? h.settingsFrom : h.file).stem().string();
@@ -1655,7 +1848,7 @@ namespace Heads
 			takeGroup(i, g, reference());
 	}
 
-	bool ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, std::string& report)
+	bool ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, float maxStep, const ThroatReading& th, std::string& report)
 	{
 		if (i >= g_heads.size())
 			return false;
@@ -1669,8 +1862,9 @@ namespace Heads
 		// the shaft on this head (a snout's corners sit far behind the shaft) - and each step is kept small (press again)
 		constexpr float kFar = 1.5f;
 		const bool   okU = std::fabs(gapUp) <= kFar, okL = std::fabs(gapLo) <= kFar, okC = gapCorner != 0.0f && std::fabs(gapCorner) <= kFar;
-		const float  eU = okU ? std::clamp(gapUp - tgt, -0.5f, 0.5f) : 0.0f, eL = okL ? std::clamp(gapLo - tgt, -0.5f, 0.5f) : 0.0f,
-		             eC = okC ? std::clamp(gapCorner - tgt, -0.5f, 0.5f) : 0.0f;
+		const float  st = std::clamp(maxStep, 0.5f, 1.0f);   // (1.2.16: a whole scene's readings may move it further than a few seconds')
+		const float  eU = okU ? std::clamp(gapUp - tgt, -st, st) : 0.0f, eL = okL ? std::clamp(gapLo - tgt, -st, st) : 0.0f,
+		             eC = okC ? std::clamp(gapCorner - tgt, -st, st) : 0.0f;
 		constexpr float tol = 0.12f;
 		const bool   rigged = !h.rig.empty();
 		// the jaw: both lips off the shaft - it opens further than DeepFit thinks it does (its units up); the lower lip
@@ -1687,12 +1881,40 @@ namespace Heads
 			c.lowerLipUp = std::clamp(c.lowerLipUp + 0.7f * eL, 0.0f, 3.0f);
 			if (eL > 0.0f) c.lowerLipClose = std::clamp(c.lowerLipClose * (1.0f + 0.5f * eL), 1.0f, 3.0f);
 		}
+		// 1.2.16: the lower lip pressed well into the shaft (the shaft running through his lower jaw - a snout's jaw shape
+		// opens only so far): his jaw bones drop further with the lower lip ("Jaw drops with the lower lip" up, and "Jaw
+		// drops at most" if it runs out). A pressed-in reading is trusted up to 6 units (one standing far OFF it is not).
+		const bool jawIn = gapLo < -0.3f && gapLo > -6.0f;
+		if (jawIn) {
+			const float need = tgt - gapLo;   // (how far the lower jaw has to come down)
+			c.jawFollow = std::clamp(c.jawFollow + std::min(need / std::max(c.lowerLipMax, 1.0f), st), 0.0f, 2.0f);
+			if (need > 0.5f)
+				c.jawFollowMax = std::clamp(c.jawFollowMax + std::min(need, st), 0.0f, 5.0f);
+		}
 		if (okC && std::fabs(eC) > tol) {
 			if (eC > 0.0f) {   // the corners stand off the shaft's sides: closed in harder (a rigged head's carry more of their bone)
 				c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * eC), 1.0f, 4.0f);
 				if (rigged) c.rigCornerGain = std::clamp(c.rigCornerGain * (1.0f + 0.5f * eC), 0.5f, 5.0f);
 			} else   // inside its sides: the widen shape spreads them less than DeepFit thinks
 				c.widenUnits = std::clamp(c.widenUnits * (1.0f + 0.4f * eC), 0.5f, 10.0f);
+		}
+		// 1.2.16: the throat (when ticked). Poking out just before the swelling starts: it starts sooner (Throat starts at,
+		// down). Poking out along the swelling: it swells more per unit of shaft (and may swell further). The skin standing
+		// well clear of the shaft (over a unit): it swells less. A step at a time, like the lips.
+		std::string thNote;
+		if (th.on) {
+			if (th.nPre >= 30 && th.pre > 0.15f)
+				c.throatFrom = std::clamp(c.throatFrom - std::min(th.pre + 0.5f, st * 2.0f), 2.0f, 20.0f);
+			if (th.nPoke >= 30) {
+				if (th.poke > 0.15f) {
+					c.throatShapeGain = std::clamp(c.throatShapeGain * (1.0f + std::min(0.5f * th.poke, 0.5f * st)), 0.2f, 5.0f);
+					c.throatShapeMax = std::clamp(std::max(c.throatShapeMax, c.throatShapeMax + std::min(th.poke, st)), 0.5f, 8.0f);
+				} else if (th.poke < -1.0f)
+					c.throatShapeGain = std::clamp(c.throatShapeGain * (1.0f - std::min(0.15f * (-th.poke - 1.0f), 0.25f)), 0.2f, 5.0f);
+			}
+			thNote = std::format(" Throat: the shaft's front {} before the swelling ({} readings) and {} along it ({} readings).",
+				th.nPre ? std::format("{:+.2f} past his neck", th.pre) : std::string("never reached"), th.nPre,
+				th.nPoke ? std::format("{:+.2f} past his neck", th.poke) : std::string("never reached"), th.nPoke);
 		}
 		c.save();
 		std::string ch;
@@ -1702,17 +1924,23 @@ namespace Heads
 		note("Upper lip closes", before.upperLipClose, c.upperLipClose);
 		note("Lower lip pushed up", before.lowerLipUp, c.lowerLipUp);
 		note("Lower lip closes", before.lowerLipClose, c.lowerLipClose);
+		note("Jaw drops with the lower lip", before.jawFollow, c.jawFollow);
+		note("Jaw drops at most", before.jawFollowMax, c.jawFollowMax);
+		note("Throat starts at", before.throatFrom, c.throatFrom);
+		note("Throat swells per unit of shaft", before.throatShapeGain, c.throatShapeGain);
+		note("Throat swells at most", before.throatShapeMax, c.throatShapeMax);
 		note("Corners close", before.cornerClose, c.cornerClose);
 		note("Corner strength", before.rigCornerGain, c.rigCornerGain);
 		note("Corners spread units", before.widenUnits, c.widenUnits);
 		std::string skipped;
 		if (!okU) skipped += " upper lip";
-		if (!okL) skipped += " lower lip";
+		if (!okL && !jawIn) skipped += " lower lip";
 		if (gapCorner != 0.0f && !okC) skipped += " corners";
 		report = std::format("{}: upper lip {:+.2f}, lower lip {:+.2f}, corners {} off the shaft (aim {:.2f}). {}{}", h.name, gapUp, gapLo,
 			gapCorner != 0.0f ? std::format("{:+.2f}", gapCorner) : std::string("not measured"), tgt,
-			ch.empty() ? std::string("Nothing changed.") : "Changed: " + ch + ". Press again in the scene to refine.",
+			ch.empty() ? std::string("Nothing changed.") : "Changed: " + ch + ". Run it again in another scene to refine.",
 			skipped.empty() ? std::string() : " Left alone (found over 1.5 units off the shaft - its lip points may not fit this head, e.g. a snout):" + skipped + ".");
+		report += thNote;
 		logs::info("DeepFit: in-scene calibration - {}", report);
 		return true;
 	}

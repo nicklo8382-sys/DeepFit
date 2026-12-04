@@ -85,6 +85,7 @@ namespace DeepFit
 	bool        MncFound();   // 0.6.9k: More Nasty Critters (MoreNastyCritters.esp) is loaded
 	TngSizes GetTngSizes();
 	int      SoundCount(const char* a_kind);
+	bool     MouthStateOf(RE::Actor* a_actor, float* a_out);   // 1.2.16: for OStrands (DeepFit_MouthState, float[18])
 	bool     MouthFrameOf(RE::Actor* a_actor, float* a_centre, float* a_forward, float* a_up);   // 0.6.9g: for Anatomica (DeepFit_MouthFrame)
 	bool     OStrandsFound();   // 0.6.9g: OStrands with face strands (drool)
 	bool     AnatomicaFound();   // 0.4.4   // 0.4.4: sound files found for gulp / gag / gasp
@@ -127,7 +128,8 @@ namespace DeepFit
 	std::string HeadCalibrationStatus();
 	std::string CalibrationTargetText();     // who, his head and its profile / group
 	int         CalibrationTargetProfile();  // his head profile (-1: none)
-	void        StartSceneCalibration();
+	void        StartSceneCalibration(bool throat = false);   // 1.2.16 throat: the throat's settings too
+	void        FinishSceneCalibration();   // 1.2.16: use what has been seen so far
 	void        CancelSceneCalibration();
 	bool        SceneCalibrationRunning();
 	std::string SceneCalibrationStatus();

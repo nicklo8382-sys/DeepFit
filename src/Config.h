@@ -212,6 +212,12 @@ struct Config
 	float pullOutHold = 0.0f;      // 0.5.2: the mouth closes at most this slowly (seconds to close fully; 0 = off) - no snapping on the thin tip
 	float lipSmooth = 0.0f;        // 0.4.9: each lip's bones smoothed against their neighbours (0-1; snouts - no spikes at the sides)
 	float lowerLipClose = 1.0f;    // 0.4.9: the lower lip comes up onto the shaft this many times harder (a gap under a canine's shaft)
+	float lipWave = 0.0f;          // 1.2.16: the lips ripple back along the jaw with each stroke - front first, the sides and corners after (units at a full-speed stroke)
+	float lipBounce = 0.0f;        // 1.2.16: ... and overshoot and settle when the stroke turns (0 = none, 1 = loose)
+	float suckPulse = 0.0f;        // 1.2.16: held still or stroking slowly: his side lips, corners and cheeks pull in and let go now and then (units)
+	float suckRate = 1.4f;         //         seconds per pull
+	float cornerPull = 0.0f;       // 1.2.16: a snout's corners drawn forward onto the shaft by DF_CornerPull (units at full; 0 = off, the shape is not made)
+	float sideSeal = 0.0f;         // 1.2.16: a snout's side lips (its "Muzzle" bones) close together behind the shaft, along the jaw line (0-1; 1 = they meet)
 	float upperJawDown = 0.0f;     // 0.4.7: a beast's upper snout tilted down onto the shaft (0-1 of its DF_UpperJawDown; 1 = 10 degrees)
 	float upperLipDown = 0.6f;     // 0.3.3: the upper lip pulled down this far while the mouth is full (the lip morph peaks it up to the nose)
 	float noseFollow = 0.5f;       // nose base rises by this fraction of the upper-lip-center push
@@ -228,6 +234,8 @@ struct Config
 
 	// 0.4.4: his schlong's shape found by DeepFit itself (without Anatomica - with it, Anatomica says)
 	bool  detectShapes = true;
+	bool  autoLearn = true;        // 1.2.16: learn from every scene how the lips sit on each kind of shaft, per head (Learned.ini)
+	float farUpdate = 2000.0f;     // 1.2.16: men further than this from the camera are fitted every few frames, not every one (0 = always every frame)
 	float shapeFlare = 0.8f;       // a flared head swells this much more just behind the tip (units)
 	float shapeKnotOpen = 1.5f;    // a knot all the way in opens his mouth this much more (units)
 

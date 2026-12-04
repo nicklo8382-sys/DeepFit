@@ -183,7 +183,8 @@ namespace
 	constexpr int         kKnob0 = kRidge0 + kBands;       // 0.4.0: DF_ThroatKnob1-10 - a segmented one's knobs, one each side
 	constexpr int         kLowerRound = kKnob0 + kBands;   // 0.4.4: DF_LowerLipRound - the lower lip's sides out and down (a round opening)
 	constexpr int         kUpperJaw = kLowerRound + 1;   // 0.4.7: DF_UpperJawDown - a beast's upper snout tilted down onto the shaft
-	constexpr int         kMorphs = kUpperJaw + 1;
+	constexpr int         kCornerPull = kUpperJaw + 1;   // 1.2.16: DF_CornerPull - a snout's far-back corners drawn forward onto the shaft (made on this PC)
+	constexpr int         kMorphs = kCornerPull + 1;
 	constexpr const char* kMorphNames[kMorphs] = { "PPA_JawWide", "PPA_LipStretch", "PPA_LipWiden", "PPA_TH1", "PPA_TH2", "PPA_TH3",
 		"DF_ThroatFill1", "DF_ThroatFill2", "DF_ThroatFill3", "DF_ThroatFill4", "DF_ThroatFill5",
 		"DF_ThroatFill6", "DF_ThroatFill7", "DF_ThroatFill8", "DF_ThroatFill9", "DF_ThroatFill10",
@@ -198,7 +199,7 @@ namespace
 		"DF_ThroatRidge6", "DF_ThroatRidge7", "DF_ThroatRidge8", "DF_ThroatRidge9", "DF_ThroatRidge10",
 		"DF_ThroatKnob1", "DF_ThroatKnob2", "DF_ThroatKnob3", "DF_ThroatKnob4", "DF_ThroatKnob5",
 		"DF_ThroatKnob6", "DF_ThroatKnob7", "DF_ThroatKnob8", "DF_ThroatKnob9", "DF_ThroatKnob10",
-		"DF_LowerLipRound", "DF_UpperJawDown" };
+		"DF_LowerLipRound", "DF_UpperJawDown", "DF_CornerPull" };
 
 	// 0.4.4: DF_Throat / DF_ThroatWideT / DF_ThroatRidge / DF_ThroatKnob are 3 units at 100 in the head (were 1): every
 	// value DeepFit works out for them (in units x 100) is sent as a third, so a big bulge no longer hits MFEE's limit of
@@ -239,6 +240,24 @@ namespace
 		std::string           npcKey;                   // 1.2.7: his face (plugin|ID) - his own settings, if he has some
 		mutable Config*       npcCfg = nullptr;
 		mutable std::uint32_t npcCfgAt = 0;
+		// 1.2.16: learning by itself - this scene's readings, the kind of shaft, and his settings with what was learned for it
+		std::vector<float>    lU, lL, lC;
+		double                learnAt = -1e9;
+		float                 learnTall = 0.0f;
+		std::string           learnClass;
+		Heads::Learned        learnNow;
+		int                   learnLm[4]{ -1, -1, -1, -1 };
+		const void*           learnGeo = nullptr;
+		mutable Config        learnCfg;
+		mutable const Config* learnBase = nullptr;
+		mutable double        learnCfgAt = -1e9;
+		float                 farAcc = 0.0f;   // 1.2.16: time saved up while far away
+		NiPoint3              lipW[4];         // 1.2.16: his lips on his real face (world), ten times a second, for OStrands
+		double                lipWAt = -1e9;
+		bool                  lipWOk = false;
+		float                 lastGapC = 0.0f, lastGapU = 0.0f, lastGapL = 0.0f;
+		double                lastGapAt = -1e9;
+		bool                  cornerPullTried = false;   // 1.2.16
 		float                 teethOpenCur = 0.0f;      // 1.2.7: the teeth-open modifier as held (eased)
 		double                rigLogAt = 0.0;           // 1.2.12: (debug) the rig morphs last logged
 		int                   mouthSquint = -1;         // 1.2.12: his mouth opens its teeth with it (1), not (0), not looked yet (-1)
@@ -253,6 +272,8 @@ namespace
 		// 0.4.0: how he moves in the mouth (lip drag, the face, gag / gulp by themselves, the mouth after he pulls out)
 		bool                  full = false;          // the shaft in his mouth this frame
 		float                 depthPrev = -1.0f, vel = 0.0f, drag = 0.0f, dragWant = 0.0f, depthK = 0.0f;
+		float                 wavePos[48]{}, waveVel[48]{};   // 1.2.16: each lip bone's ripple / bounce (a spring)
+		float                 stillT = 0.0f, suckPh = 0.0f, suckK = 0.0f;   // 1.2.16: how long held still, the sucking pulse
 		float                 faceDepthPeak = 0.0f;   // 0.6.9q: the depth the eyes / brows follow - its peaks, let go of slowly
 		float                 faceEyesCur = 0.0f, faceBrowsCur = 0.0f;   // 0.6.4: the eyes / brows eased (not every stroke)
 		bool                  wasIn = false, recoverGulped = true;
@@ -404,6 +425,7 @@ namespace
 	}
 
 	std::string faceKey(TESNPC* face);   // (below)
+	extern double g_clock;   // (below)
 	Config& cfgOf(const Receiver& r)
 	{
 		// 1.2.7: his own settings over his head's (the Selected NPC page), looked up again only when any change
@@ -412,11 +434,20 @@ namespace
 				r.npcCfg = Heads::NpcConfig(r.npcKey, r.profile);
 				r.npcCfgAt = st;
 			}
-			if (r.npcCfg)
-				return *r.npcCfg;
 		}
-		auto& h = Heads::All();
-		return (r.profile >= 0 && r.profile < static_cast<int>(h.size())) ? h[r.profile].cfg : Config::of(r.female);
+		auto&   h = Heads::All();
+		Config& base = (!r.npcKey.empty() && r.npcCfg) ? *r.npcCfg : (r.profile >= 0 && r.profile < static_cast<int>(h.size())) ? h[r.profile].cfg : Config::of(r.female);
+		// 1.2.16: what was learned for this kind of shaft on his head, added over his settings (rebuilt every second at most)
+		if (r.learnNow.scenes > 0 && Config::get().autoLearn) {
+			if (r.learnBase != &base || g_clock - r.learnCfgAt > 1.0) {
+				r.learnCfg = base;
+				Heads::ApplyLearned(r.learnCfg, r.learnNow);
+				r.learnBase = &base;
+				r.learnCfgAt = g_clock;
+			}
+			return r.learnCfg;
+		}
+		return base;
 	}
 
 	struct ShaftVert
@@ -572,7 +603,17 @@ namespace
 	std::unordered_map<FormID, Receiver> g_receivers;
 	bool g_anatomica = false;   // AnatomicaMenu.dll is installed
 	// 0.6.9g: each fitted mouth's frame this frame, for other plugins (DeepFit_MouthFrame may be called from any thread)
-	struct MouthFrame { NiPoint3 c, f, u; double at = -1e9; };
+	struct MouthFrame
+	{
+		NiPoint3 c, f, u;
+		double   at = -1e9;
+		// 1.2.16: for OStrands - his lips as they are (upper, lower, left and right corner), how open, how deep the shaft, how
+		// well his lips seal on it (0-1, -1 not known), and when he last gagged / swallowed
+		NiPoint3 lips[4];
+		bool     lipsOk = false, inMouth = false;
+		float    open = 0.0f, depth = 0.0f, seal = -1.0f;
+		double   gagAt = -1e9, gulpAt = -1e9;
+	};
 	std::mutex                           g_mouthFrameLock;
 	std::unordered_map<FormID, MouthFrame> g_mouthFrames;
 	std::mt19937                         g_rng{ std::random_device{}() };   // 0.4.4 (extra push, sounds)
@@ -1773,12 +1814,143 @@ namespace
 		std::string name, status;
 		int         lm[4]{};
 		FormID      target = 0;
-		double      sumUp = 0, sumLo = 0, sumC = 0, sumT = 0;
-		int         nUp = 0, nLo = 0, nC = 0, nT = 0, samples = 0;
+		// 1.2.16: the whole scene is watched - every reading kept, the middle one (median) used at the end, so a bad moment
+		// (a crooked angle, the shaft half out) does not pull it
+		std::vector<float> vUp, vLo, vC, vT;
+		int                samples = 0;
+		// 1.2.16: the throat (when ticked): how far the shaft's front pokes out past the outside of his neck - just before
+		// where the throat starts swelling (vPre: the swelling starts too deep), and along the swelling bands (vPoke)
+		bool               throat = false;
+		std::vector<float> vPre, vPoke;
+		bool               finish = false;   // "Finish now" pressed
 	};
 	std::mutex g_calLock;
 	SceneCal   g_cal;
-	constexpr int kCalSamples = 50;   // (every 0.1 s with the shaft in his mouth: about five seconds)
+	constexpr int kCalMin = 30;   // (readings every 0.1 s with the shaft in his mouth: at least three seconds of it)
+	float median(std::vector<float> v)
+	{
+		if (v.empty())
+			return 0.0f;
+		const auto mid = v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2);
+		std::nth_element(v.begin(), mid, v.end());
+		return *mid;
+	}
+	float spread(std::vector<float> v)   // how far apart the middle half of the readings are
+	{
+		if (v.size() < 4)
+			return 0.0f;
+		std::sort(v.begin(), v.end());
+		return v[v.size() * 3 / 4] - v[v.size() / 4];
+	}
+	// at the end of the scene (or "Finish now"): his head's settings from everything seen. Called with the lock held.
+	void calibFinish(std::unique_lock<std::mutex>& lk)
+	{
+		g_cal.state = 3;
+		if (static_cast<int>(g_cal.vUp.size()) < kCalMin || static_cast<int>(g_cal.vLo.size()) < kCalMin) {
+			g_cal.status = g_cal.name + std::format(": only {} readings with the shaft under his lips - not enough to go on (at least {}). Try a scene with more of it in his mouth.",
+				std::min(g_cal.vUp.size(), g_cal.vLo.size()), kCalMin);
+			return;
+		}
+		const float gUp = median(g_cal.vUp), gLo = median(g_cal.vLo);
+		const float gC = static_cast<int>(g_cal.vC.size()) >= kCalMin ? median(g_cal.vC) : 0.0f;
+		const float sT = median(g_cal.vT);
+		// the more of the scene seen, and the steadier it was, the further each setting may move in one go (0.5 - 1.0)
+		const float steady = std::max(spread(g_cal.vUp), spread(g_cal.vLo));
+		const float step = std::clamp(0.5f + 0.5f * std::min(1.0f, g_cal.samples / 600.0f) * (steady < 0.6f ? 1.0f : 0.5f), 0.5f, 1.0f);
+		const int   prof = g_cal.profile, n = g_cal.samples;
+		const std::string who = g_cal.name;
+		lk.unlock();
+		std::string rep;
+		Heads::ThroatReading th;
+		th.on = g_cal.throat;
+		th.nPre = static_cast<int>(g_cal.vPre.size());
+		th.nPoke = static_cast<int>(g_cal.vPoke.size());
+		th.pre = th.nPre >= kCalMin ? median(g_cal.vPre) : 0.0f;
+		th.poke = th.nPoke >= kCalMin ? median(g_cal.vPoke) : 0.0f;
+		Heads::ApplySceneCalibration(static_cast<std::size_t>(prof), gUp, gLo, gC, sT, step, th, rep);
+		lk.lock();
+		g_cal.status = std::format("{} ({} readings over the scene, {:.1f} s with the shaft in his mouth) - ", who, n, n * 0.1) + rep;
+	}
+	// every frame for each fitted man: the watched one's scene is over, or "Finish now" - finish
+	void calibIdle(Receiver& r, Actor* act)
+	{
+		std::unique_lock lk(g_calLock);
+		if (g_cal.state == 2 && act && act->GetFormID() == g_cal.who && (g_cal.finish || !r.inScene))
+			calibFinish(lk);
+	}
+
+	// 1.2.16: one throat reading (in-scene calibration, lock held): the shaft's line (as the throat's own shaping finds it),
+	// then at each half unit along it how far the shaft's front stands past the outermost skin of his face mesh there
+	// (+ = it pokes out of his neck). Inner mouth geometry is closer to the shaft than that skin, so it never counts.
+	template <class F>
+	void throatSample(Receiver& r, const std::vector<NiPoint3>& hs, const std::vector<NiPoint3>& v, F&& mouthSpace)
+	{
+		const auto& cfg = cfgOf(r);
+		NiPoint3 ax(0.0f, -1.0f, 0.0f), org(0.0f, 0.0f, 0.0f);
+		{
+			NiPoint3 m(0, 0, 0); int n = 0;
+			for (auto& p : hs)
+				if (p.y < 0.5f && p.y > -40.0f && std::fabs(p.x) < 8.0f && std::fabs(p.z) < 8.0f) { m = m + p; ++n; }
+			if (n < 24)
+				return;
+			m = m * (1.0f / n);
+			float cxx = 0, cxy = 0, cxz = 0, cyy = 0, cyz = 0, czz = 0;
+			for (auto& p : hs)
+				if (p.y < 0.5f && p.y > -40.0f && std::fabs(p.x) < 8.0f && std::fabs(p.z) < 8.0f) {
+					const NiPoint3 d = p - m;
+					cxx += d.x * d.x; cxy += d.x * d.y; cxz += d.x * d.z; cyy += d.y * d.y; cyz += d.y * d.z; czz += d.z * d.z;
+				}
+			NiPoint3 w0(0.0f, -1.0f, 0.0f);
+			for (int it = 0; it < 12; ++it) {
+				NiPoint3 w(cxx * w0.x + cxy * w0.y + cxz * w0.z, cxy * w0.x + cyy * w0.y + cyz * w0.z, cxz * w0.x + cyz * w0.y + czz * w0.z);
+				const float lw = len(w);
+				if (lw < 1e-6f) break;
+				w0 = w * (1.0f / lw);
+			}
+			if (w0.y > 0.0f) w0 = w0 * -1.0f;
+			if (w0.y < -0.5f) { ax = w0; org = m - ax * (m.y / ax.y); }
+		}
+		NiPoint3 ux = NiPoint3(1.0f, 0.0f, 0.0f) - ax * ax.x;
+		ux = len(ux) > 1e-4f ? norm(ux) : NiPoint3(1.0f, 0.0f, 0.0f);
+		const NiPoint3 uz = norm(NiPoint3(ax.y * ux.z - ax.z * ux.y, ax.z * ux.x - ax.x * ux.z, ax.x * ux.y - ax.y * ux.x)) * -1.0f;   // the front of his throat
+		constexpr int kB = 60;   // half-unit bins along the line (30 units)
+		float front[kB], skin[kB];
+		for (int b = 0; b < kB; ++b) { front[b] = -1e9f; skin[b] = -1e9f; }
+		float tip = -1.0f;
+		for (auto& p : hs) {
+			const NiPoint3 q = p - org;
+			const float    sA = dot(q, ax);
+			const NiPoint3 d = q - ax * sA;
+			const float    px = dot(d, ux), pz = dot(d, uz);
+			if (px * px + pz * pz > 64.0f) continue;
+			const int b = static_cast<int>(std::floor(sA * 2.0f));
+			if (b < 0 || b >= kB) continue;
+			if (std::fabs(px) < 1.0f) front[b] = std::max(front[b], pz);
+			tip = std::max(tip, sA);
+		}
+		for (auto& mv : v) {
+			const NiPoint3 q = mouthSpace(mv) - org;
+			const float    sA = dot(q, ax);
+			const NiPoint3 d = q - ax * sA;
+			const float    px = dot(d, ux), pz = dot(d, uz);
+			if (std::fabs(px) > 1.0f || pz <= 0.0f || pz > 12.0f) continue;
+			const int b = static_cast<int>(std::floor(sA * 2.0f));
+			if (b < 0 || b >= kB) continue;
+			skin[b] = std::max(skin[b], pz);
+		}
+		const float from = cfg.throatFrom, end = cfg.throatFrom + 10.0f * cfg.throatBand;
+		float pre = -1e9f, poke = -1e9f;
+		for (int b = 0; b < kB; ++b) {
+			const float s = (b + 0.5f) * 0.5f;
+			if (front[b] < -1e8f || skin[b] < -1e8f || s > tip - 0.5f)
+				continue;   // (no shaft or no skin there, or the tip's rounded end)
+			const float o = front[b] - skin[b];
+			if (s >= from - 2.0f && s < from) pre = std::max(pre, o);
+			else if (s >= from && s < end) poke = std::max(poke, o);
+		}
+		if (pre > -1e8f) g_cal.vPre.push_back(pre);
+		if (poke > -1e8f) g_cal.vPoke.push_back(poke);
+	}
 
 	void calibStep(Receiver& r, Actor* act, const std::vector<NiPoint3>& hs, bool inMouth, const NiPoint3& C, const NiPoint3& X, const NiPoint3& Y, const NiPoint3& Z, float shaftTall)
 	{
@@ -1804,16 +1976,11 @@ namespace
 			g_cal.profile = r.profile;
 			g_cal.name = nameOf(act);
 			g_cal.startedAt = g_cal.lastAt = g_clock;
-			g_cal.sumUp = g_cal.sumLo = g_cal.sumC = g_cal.sumT = 0.0;
-			g_cal.nUp = g_cal.nLo = g_cal.nC = g_cal.nT = g_cal.samples = 0;
+			g_cal.vUp.clear(); g_cal.vLo.clear(); g_cal.vC.clear(); g_cal.vT.clear();
+			g_cal.samples = 0;
 		}
 		if (act->GetFormID() != g_cal.who)
 			return;
-		if (g_clock - g_cal.startedAt > 90.0) {
-			g_cal.state = 3;
-			g_cal.status = "Stopped - the shaft was not in his mouth long enough. Press again during the scene.";
-			return;
-		}
 		if (!inMouth || g_clock - g_cal.lastAt < 0.1)
 			return;
 		g_cal.lastAt = g_clock;
@@ -1840,34 +2007,92 @@ namespace
 			if (std::fabs(p.y - cA.y) < 0.8f && std::fabs(p.z - cA.z) < 0.6f) left = std::min(left, p.x);
 			if (std::fabs(p.y - cB.y) < 0.8f && std::fabs(p.z - cB.z) < 0.6f) right = std::max(right, p.x);
 		}
-		if (top > -1e8f) { g_cal.sumUp += up.z - top; ++g_cal.nUp; }
-		if (bot < 1e8f) { g_cal.sumLo += bot - lo.z; ++g_cal.nLo; }
-		if (left < 1e8f && right > -1e8f) { g_cal.sumC += 0.5 * ((left - cA.x) + (cB.x - right)); ++g_cal.nC; }
+		// (a reading over 4 units off is a lip point that is not on the shaft at that moment - not kept)
+		if (top > -1e8f && std::fabs(up.z - top) < 4.0f) g_cal.vUp.push_back(up.z - top);
+		if (bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) g_cal.vLo.push_back(bot - lo.z);
+		if (left < 1e8f && right > -1e8f)
+			if (const float c = 0.5f * ((left - cA.x) + (cB.x - right)); std::fabs(c) < 4.0f) g_cal.vC.push_back(c);
 		{   // the shaft's height at the lips
 			float t = -1e9f, b = 1e9f;
 			for (auto& p : hs)
 				if (std::fabs(p.y) < 0.8f && std::fabs(p.x) < 0.6f) { t = std::max(t, p.z); b = std::min(b, p.z); }
 			if (t > b) shaftTall = t - b;
 		}
-		if (shaftTall > 0.1f) { g_cal.sumT += shaftTall; ++g_cal.nT; }
+		if (shaftTall > 0.1f) g_cal.vT.push_back(shaftTall);
+		if (g_cal.throat)
+			throatSample(r, hs, v, mouthSpace);
 		++g_cal.samples;
-		g_cal.status = std::format("Watching {}'s mouth... {}%", g_cal.name, g_cal.samples * 100 / kCalSamples);
-		if (g_cal.samples < kCalSamples)
+		g_cal.status = std::format("Watching {}'s mouth for the whole scene - {:.0f} s with the shaft in it so far{}. It finishes when the scene ends (or press Finish now).",
+			g_cal.name, g_cal.samples * 0.1, g_cal.samples < kCalMin ? " (needs at least 3 s)" : "");
+	}
+
+	// 1.2.16: learning by itself - while the shaft is in his mouth, four times a second: where his inner lips and corners sit
+	// against it (the same readings as the in-scene calibration, at the vertices nearest his lip bones) and how tall it is
+	// at his lips (the kind of shaft). Not while the in-scene calibration watches him (that one sets his head itself).
+	void learnStep(Receiver& r, Actor* act, const std::vector<NiPoint3>& hs, bool inMouth, const NiPoint3& C, const NiPoint3& X, const NiPoint3& Y, const NiPoint3& Z)
+	{
+		if (!Config::get().autoLearn || !inMouth || !act || r.profile < 0 || g_clock - r.learnAt < 0.25 || !r.head || !r.beardHead.geo)
 			return;
-		g_cal.state = 3;
-		if (g_cal.nUp < 10 || g_cal.nLo < 10) {
-			g_cal.status = g_cal.name + ": the shaft was not found under his lips often enough to measure - try a scene where it goes straight in.";
-			return;
+		{
+			std::lock_guard lk(g_calLock);
+			if ((g_cal.state == 1 || g_cal.state == 2) && g_cal.target == act->GetFormID())
+				return;
 		}
-		const float gUp = static_cast<float>(g_cal.sumUp / g_cal.nUp), gLo = static_cast<float>(g_cal.sumLo / g_cal.nLo);
-		const float gC = g_cal.nC >= 10 ? static_cast<float>(g_cal.sumC / g_cal.nC) : 0.0f;
-		const float sT = g_cal.nT ? static_cast<float>(g_cal.sumT / g_cal.nT) : 0.0f;
-		const int   prof = g_cal.profile;
-		lk.unlock();
+		r.learnAt = g_clock;
+		if (r.learnGeo != r.beardHead.geo.get()) {   // his face (re)loaded: its lip vertices found again
+			r.learnGeo = r.beardHead.geo.get();
+			if (!boneLandmarks(r, r.learnLm))
+				r.learnLm[0] = -1;
+		}
+		if (r.learnLm[0] < 0)
+			return;
+		std::vector<NiPoint3> v;
+		if (!dynVerts(r.beardHead.geo.get(), v))
+			return;
+		for (int q = 0; q < 4; ++q)
+			if (r.learnLm[q] < 0 || static_cast<std::size_t>(r.learnLm[q]) >= v.size())
+				return;
+		const NiTransform& H = r.head->world;
+		auto ms = [&](const NiPoint3& meshP) {
+			const NiPoint3 d = H * (r.beardHead.bind * meshP) - C;
+			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
+		};
+		const NiPoint3 up = ms(v[r.learnLm[0]]), lo = ms(v[r.learnLm[1]]);
+		NiPoint3       cA = ms(v[r.learnLm[2]]), cB = ms(v[r.learnLm[3]]);
+		if (cA.x > cB.x) std::swap(cA, cB);
+		float top = -1e9f, bot = 1e9f, left = 1e9f, right = -1e9f, t = -1e9f, b = 1e9f;
+		for (auto& p : hs) {
+			if (std::fabs(p.y - up.y) < 0.8f && std::fabs(p.x - up.x) < 0.6f) top = std::max(top, p.z);
+			if (std::fabs(p.y - lo.y) < 0.8f && std::fabs(p.x - lo.x) < 0.6f) bot = std::min(bot, p.z);
+			if (std::fabs(p.y - cA.y) < 0.8f && std::fabs(p.z - cA.z) < 0.6f) left = std::min(left, p.x);
+			if (std::fabs(p.y - cB.y) < 0.8f && std::fabs(p.z - cB.z) < 0.6f) right = std::max(right, p.x);
+			if (std::fabs(p.y) < 0.8f && std::fabs(p.x) < 0.6f) { t = std::max(t, p.z); b = std::min(b, p.z); }
+		}
+		if (top > -1e8f && std::fabs(up.z - top) < 4.0f) { r.lU.push_back(up.z - top); r.lastGapU = up.z - top; }
+		if (bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) { r.lL.push_back(bot - lo.z); r.lastGapL = bot - lo.z; }
+		if (left < 1e8f && right > -1e8f)
+			if (const float c = 0.5f * ((left - cA.x) + (cB.x - right)); std::fabs(c) < 4.0f) { r.lC.push_back(c); r.lastGapC = c; r.lastGapAt = g_clock; }
+		if (t > b)   // the kind of shaft: how tall at his lips (eased), and its shape
+			r.learnTall = r.learnTall <= 0.0f ? t - b : r.learnTall + (t - b - r.learnTall) * 0.1f;
+		const std::string cls = Heads::ShaftClass(r.learnTall, g_clock - r.shapeAt < 5.0 ? r.shape : 0);
+		if (cls != r.learnClass) {
+			r.learnClass = cls;
+			r.learnNow = Heads::LearnedFor(static_cast<std::size_t>(r.profile), cls);
+			r.learnCfgAt = -1e9;
+		}
+	}
+	// the scene over for him: what this one showed is kept (at least 10 seconds of readings with the shaft in his mouth)
+	void learnIdle(Receiver& r, Actor* act)
+	{
+		if (r.inScene || r.lU.size() < 40 || r.lL.size() < 40 || r.profile < 0 || r.learnClass.empty())
+			return;
+		const float gC = r.lC.size() >= 40 ? median(r.lC) : 0.0f;
 		std::string rep;
-		Heads::ApplySceneCalibration(static_cast<std::size_t>(prof), gUp, gLo, gC, sT, rep);
-		lk.lock();
-		g_cal.status = rep;
+		Heads::Learn(static_cast<std::size_t>(r.profile), r.learnClass, median(r.lU), median(r.lL), gC, static_cast<int>(r.lU.size()), rep);
+		logs::info("DeepFit: {} - {}", nameOf(act), rep);
+		r.lU.clear(); r.lL.clear(); r.lC.clear();
+		r.learnNow = Heads::LearnedFor(static_cast<std::size_t>(r.profile), r.learnClass);
+		r.learnCfgAt = -1e9;
 	}
 
 	void solve(Receiver& r, const std::vector<NiPoint3>& shaft, float delta, bool preview = false)
@@ -1982,8 +2207,10 @@ namespace
 			}
 		}
 		if (!preview)   // 1.2.15: the in-scene calibration watches him (when asked)
-			if (auto a = r.actor.get())
+			if (auto a = r.actor.get()) {
 				calibStep(r, a.get(), hs, inMouth, C, X, Y, Z, 0.0f);
+				learnStep(r, a.get(), hs, inMouth, C, X, Y, Z);   // 1.2.16
+			}
 		// 0.2.0: the mouth opens to the shaft: its height and width where it passes the lips, and how deep the tip is
 		float comp[kMaxSpecs] = {};   // how far the morphs already moved each lip (the bones then only make up the rest)
 		if (DeepFit::MouthNow()) {
@@ -2395,6 +2622,7 @@ namespace
 					r.morph[kBand0 + 5], r.morph[kBand0 + 6], r.morph[kBand0 + 7], r.morph[kBand0 + 8], r.morph[kBand0 + 9],
 					DeepFit::MegaMouthNow() ? " (mega mouth)" : "");
 		}
+		bool sideFree[kMaxSpecs] = {};
 		for (int i = 0; i < r.nspecs(); ++i) {
 			auto& b = r.bones[i];
 			if (!b.valid)
@@ -2404,6 +2632,7 @@ namespace
 			NiPoint3    rh(dot(rel, X), dot(rel, Y), dot(rel, Z));
 
 			if (spec.kind == Kind::Lip || spec.kind == Kind::Corner) {
+				sideFree[i] = false;
 				NiPoint3 d = norm(r.dir(i));
 				NiPoint3 e(d.z, 0.0f, -d.x);  // across the lip, in the mouth plane
 				float    sRest = rh.x * d.x + rh.z * d.z;
@@ -2436,6 +2665,7 @@ namespace
 					sMax = -1e9f;
 					scan(cfg.lipDepthSlab * 2.5f, cfg.lipLaneWidth * 2.0f);
 				}
+				sideFree[i] = sMax < -1e8f;   // 1.2.16: no shaft at this lip (for the side seal below)
 				float mx = mxLip;
 				if (DeepFit::MouthNow()) {   // 0.2.0: the morphs opened the mouth; the bones fit the lips to the shaft (out, or back in round a slim one)
 					// (0.4.2: closing in round a slim shaft only when it is in his mouth - a shaft just under his chin pulled
@@ -2548,13 +2778,24 @@ namespace
 					const NiPoint3 rh(dot(rel, X), dot(rel, Y), dot(rel, Z));
 					float          zMin = 1e9f;
 					int            hits = 0;
+					float          tipY = 1e9f;   // 1.2.16: the deepest the shaft reaches in this jaw bone's lane
 					for (auto& p : hs) {
-						if (std::fabs(p.y - rh.y) > cfg.lipDepthSlab * 2.5f || std::fabs(p.x - rh.x) > cfg.lipLaneWidth * 2.0f)   // (0.5.5: wider - a ring of the shaft's mesh coming and going made the jaw flicker)
+						if (std::fabs(p.x - rh.x) > cfg.lipLaneWidth * 2.0f || p.z < rh.z - cfg.jawFollowMax - 6.0f)
 							continue;
-						if (p.z < rh.z - cfg.jawFollowMax - 6.0f)
-							continue;   // far below anything the jaw could reach
+						tipY = std::min(tipY, p.y);
+						if (std::fabs(p.y - rh.y) > cfg.lipDepthSlab * 2.5f)   // (0.5.5: wider - a ring of the shaft's mesh coming and going made the jaw flicker)
+							continue;
 						zMin = std::min(zMin, p.z);
 						++hits;
+					}
+					// 1.2.16: the shaft pulled back past this bone (only its tip in his mouth): the jaw here closes up to the tip's
+					// underside instead of hanging open where the shaft was - his lips and jaw follow it out
+					if (hits < 2 && tipY < 1e8f && rh.y < tipY) {
+						for (auto& p : hs)
+							if (std::fabs(p.x - rh.x) <= cfg.lipLaneWidth * 2.0f && p.y < tipY + 1.5f && p.z >= rh.z - cfg.jawFollowMax - 6.0f) {
+								zMin = std::min(zMin, p.z);
+								++hits;
+							}
 					}
 					if (hits >= 2) {
 						const NiPoint3 dn = norm(r.specs[i].dir);
@@ -2566,6 +2807,32 @@ namespace
 					}
 				}
 			}
+		// 1.2.16: "Side lips close behind the shaft" - a snout's side lips (its Muzzle bones) where the shaft is not: the
+		// upper one down and the lower one up, each half of how far the jaw (its shape and its bones) opened the mouth there,
+		// so they meet along the jaw line behind the shaft instead of hanging open with the jaw
+		if (cfg.sideSeal > 0.0f && DeepFit::MouthNow() && inMouth && !DeepFit::MegaMouthNow()) {
+			float jawBones = 0.0f;
+			for (int i = 0; i < r.nspecs(); ++i)
+				if (r.specs[i].kind == Kind::Jaw && r.bones[i].valid)
+					jawBones = std::max(jawBones, target[i]);
+			const float open = std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f) * headJawDrop(r) * 0.87f + jawBones * 0.5f;
+			for (int i = 0; i < r.nspecs(); ++i) {
+				if (!r.bones[i].valid || r.specs[i].kind != Kind::Lip || !sideFree[i] || r.specs[i].name.rfind("Muzzle", 0) != 0)
+					continue;
+				const float shut = std::min(cfg.sideSeal * open * 0.5f, cfg.lipCloseMax);
+				target[i] = std::max(target[i] - shut, -cfg.lipCloseMax);
+			}
+		}
+		// 1.2.16: DF_CornerPull by how far his corners are meant to close in (the corner bones' pull inwards), "Corners pulled
+		// forward" units at 100; eased
+		{
+			float in = 0.0f;
+			for (int i : { 6, 7 })
+				if (i < r.nspecs() && r.bones[i].valid)
+					in += std::max(0.0f, -target[i]) * 0.5f;
+			const float want = (cfg.cornerPull > 0.0f && DeepFit::MouthNow() && inMouth) ? std::clamp(100.0f * in * cfg.cornerPull, 0.0f, 100.0f) : 0.0f;
+			r.morph[kCornerPull] += (want - r.morph[kCornerPull]) * (1.0f - std::exp(-delta * 8.0f));
+		}
 		// 0.5.4: the tongue (DeepFit's mouths): pushed down as far as the shaft's underside is below its top, between the
 		// middle and the front of the lower jaw
 		r.tongueWant = 0.0f;
@@ -2619,6 +2886,58 @@ namespace
 				if (r.bones[i].valid && (kd == Kind::Jaw || kd == Kind::Lip || kd == Kind::Corner) && target[i] > r.bones[i].cur)
 					target[i] = std::min(target[i], r.bones[i].cur + 4.0f * delta / cfg.openEase * (1.0f + 1.5f * std::max(target[i] - r.bones[i].cur, 0.0f)));   // 0.5.7: catches up when far behind
 			}
+		// 1.2.16: "Sucking pulse when still" - held still or stroking slowly, his side lips (a snout's Muzzle bones), corners
+		// and cheeks pull in onto the shaft and let go, every SuckRate seconds; eased in and out
+		{
+			const bool slow = r.full && std::fabs(r.vel) < 2.0f && DeepFit::MouthNow();   // (the tongue uses it too)
+			r.stillT = slow ? r.stillT + delta : 0.0f;
+			r.suckK += ((r.stillT > 0.6f ? 1.0f : 0.0f) - r.suckK) * (1.0f - std::exp(-delta * 3.0f));
+			if (r.suckK > 0.01f && cfg.suckPulse > 0.0f) {
+				r.suckPh = std::fmod(r.suckPh + delta / std::max(cfg.suckRate, 0.5f), 1.0f);
+				const float pull = cfg.suckPulse * r.suckK * (0.5f - 0.5f * std::cos(6.2831853f * r.suckPh));
+				for (int i = 0; i < r.nspecs(); ++i) {
+					if (!r.bones[i].valid)
+						continue;
+					const auto kd = r.specs[i].kind;
+					if (kd == Kind::Corner || (kd == Kind::Lip && r.specs[i].name.rfind("Muzzle", 0) == 0))
+						target[i] = std::max(target[i] - pull, -cfg.lipCloseMax);
+					else if (kd == Kind::Cheek)
+						target[i] -= pull * 1.5f;   // (hollowed)
+				}
+			} else
+				r.suckPh = 0.0f;
+		}
+		// 1.2.16: "Lips ripple along the jaw" / "Lips bounce" - each lip bone a small spring following the stroke (rolled out
+		// pulling back, tucked in pushing in); the further back along the mouth, the slower it follows, so the movement runs
+		// back along the jaw; underdamped by Bounce, so it overshoots and settles when the stroke turns
+		float waveOff[kMaxSpecs] = {};
+		if (cfg.lipWave > 0.0f || cfg.lipBounce > 0.0f) {
+			float front = -1e9f, back = 1e9f;
+			for (int i = 0; i < r.nspecs(); ++i)
+				if (r.bones[i].valid && (r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner)) {
+					const float f = dot(rest[i] - C, Y);
+					front = std::max(front, f);
+					back = std::min(back, f);
+				}
+			const float span = std::max(front - back, 1.0f);
+			const float in = (r.full && DeepFit::MouthNow()) ? std::clamp(-r.vel / std::max(cfg.lipDragSpeed, 1.0f), -1.0f, 1.0f) * cfg.lipWave : 0.0f;
+			const float zeta = std::clamp(1.0f - 0.85f * cfg.lipBounce, 0.15f, 1.0f);
+			for (int i = 0; i < r.nspecs() && i < 48; ++i) {
+				if (!r.bones[i].valid || (r.specs[i].kind != Kind::Lip && r.specs[i].kind != Kind::Corner))
+					continue;
+				const float lag = 0.03f + 0.25f * (front - dot(rest[i] - C, Y)) / span;   // seconds to follow (front fast, back slow)
+				const float w = 1.0f / lag;
+				const int   steps = std::clamp(static_cast<int>(std::ceil(delta * w / 0.3f)), 1, 8);
+				const float h = delta / steps;
+				for (int st = 0; st < steps; ++st) {
+					const float acc = w * w * (in - r.wavePos[i]) - 2.0f * zeta * w * r.waveVel[i];
+					r.waveVel[i] += acc * h;
+					r.wavePos[i] += r.waveVel[i] * h;
+				}
+				r.wavePos[i] = std::clamp(r.wavePos[i], -2.0f, 2.0f);
+				waveOff[i] = r.wavePos[i];
+			}
+		}
 		// smooth + apply
 		const float k = 1.0f - std::exp(-delta * cfg.smoothSpeed);
 		// 0.4.5: a low-poly shaft: the lips ease more slowly (its few vertices step from frame to frame)
@@ -2635,6 +2954,8 @@ namespace
 			NiPoint3 offWorld = (X * d.x + Y * d.y + Z * d.z) * b.cur;
 			if (r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner)   // 0.4.0: the lips drag with the stroke
 				offWorld = offWorld + Y * (r.drag * (r.specs[i].kind == Kind::Corner ? 0.4f : 1.0f));
+			if (waveOff[i] != 0.0f)   // 1.2.16: the ripple - out along the mouth and a little out from the shaft (rolled)
+				offWorld = offWorld + Y * waveOff[i] + (X * d.x + Y * d.y + Z * d.z) * (0.35f * waveOff[i]);
 			const NiTransform& P = b.parent->world;
 			NiPoint3 offLocal = P.rotate.Transpose() * offWorld;
 			if (P.scale > 1e-6f)
@@ -3786,8 +4107,11 @@ namespace
 		r.tongueCur += (r.tongueWant - r.tongueCur) * (1.0f - std::exp(-delta * 10.0f));
 		{
 			const auto& cfgT = cfgOf(r);
+			// 1.2.16: held still or stroking slowly (the sucking pulse's own "slow"), he licks harder and his tongue rises
+			// onto the shaft's underside
+			const float slowK = r.tongueLicks ? r.suckK : 0.0f;
 			const float want = r.tongueLicks && cfgT.tongueLick > 0.0f ?
-			                       cfgT.tongueLick * 0.5f * (1.0f + std::sin(static_cast<float>(g_clock) * 2.0f * 3.14159f * cfgT.tongueLickRate)) : 0.0f;
+			                       cfgT.tongueLick * 0.5f * (1.0f + 0.8f * slowK) * (1.0f + std::sin(static_cast<float>(g_clock) * 2.0f * 3.14159f * cfgT.tongueLickRate)) : 0.0f;
 			r.tongueFwd += (want - r.tongueFwd) * (1.0f - std::exp(-delta * 8.0f));
 			const NiTransform& H = r.head->world;
 			const float        hs = H.scale > 1e-6f ? H.scale : 1.0f;
@@ -3796,7 +4120,7 @@ namespace
 			// tongue alone was pushed while the floor went with the jaw, and they went through each other)
 			// (0.6.2: the push alone again - the tongue's own weights already carry it with the jaw; 0.5.9's throat mouth had
 			// put the whole floor of the mouth on the tongue's bone, and adding the jaw dropped tongue and all through his chin)
-			r.mouthNodes[3]->local.translate = (H.rotate.Transpose() * (r.fz * -r.tongueCur + r.fy * r.tongueFwd)) * (1.0f / hs);
+			r.mouthNodes[3]->local.translate = (H.rotate.Transpose() * (r.fz * (-r.tongueCur + 0.3f * slowK * cfgT.tongueLick) + r.fy * r.tongueFwd)) * (1.0f / hs);
 		}
 		for (auto& n : r.mouthNodes)
 			n->world = r.head->world * n->local;
@@ -5212,6 +5536,8 @@ namespace
 					atStart ? " (already at the game's start)" : " - handed to MFEE now");
 		}
 	}
+
+	void makeCornerPull(Receiver& r, Actor* act);   // 1.2.16 (below, with the .tri reading)
 
 	// the beard's own extension .tri: its expression .tri's vertices / triangles / UVs and DeepFit's morphs
 	// 0.6.4: MFEE reads its extension files once, at the game's start - a beard's file made later is handed to it now
@@ -8980,6 +9306,96 @@ namespace
 			m.why = "his jaw shape does not open his lips at his lip bones";
 		return m;
 	}
+
+	// 1.2.16: "Corners pulled forward (snouts)" - a snout's lip corners sit far back along the jaw and the PPA shapes barely
+	// reach them. DeepFit makes his face a shape of its own, DF_CornerPull, on this PC from his own face: the skin round each
+	// corner (found at his corner bones) drawn 1 unit forward towards the front of his lips at 100, fading out over a third of
+	// the way. Handed to MFEE like the guard shapes; driven by how far his corners are meant to close in.
+	void makeCornerPull(Receiver& r, Actor* act)
+	{
+		if (!act || r.cornerPullTried || r.beardHead.tri.empty() || !r.beardHead.geo || cfgOf(r).cornerPull <= 0.0f)
+			return;
+		bool snout = false;
+		for (int i = 0; i < r.nspecs(); ++i)
+			snout = snout || r.specs[i].name.rfind("Muzzle", 0) == 0;
+		if (!snout)
+			return;
+		r.cornerPullTried = true;
+		static std::unordered_set<std::string> done;
+		const std::string tri = lowerPath(r.beardHead.tri);
+		int lm[4];
+		if (!boneLandmarks(r, lm)) {
+			if (Config::get().debugLog)
+				logs::info("DeepFit: corner pull - his lip bones were not found on his face ({}) - not made", tri);
+			return;
+		}
+		if (!done.insert(tri).second)
+			return;
+		TriFull t;
+		static const std::vector<std::string> none;
+		if (!readTriFull(tri, t, &none) || t.nv <= 0)
+			return;
+		for (int q = 0; q < 4; ++q)
+			if (lm[q] >= t.nv)
+				return;
+		const NiPoint3 front = (t.base[lm[0]] + t.base[lm[1]]) * 0.5f;
+		std::vector<NiPoint3> d(static_cast<std::size_t>(t.nv));
+		for (int side = 2; side <= 3; ++side) {
+			const NiPoint3 c = t.base[lm[side]];
+			const NiPoint3 to = front - c;
+			const float    reach = to.Length();
+			if (reach < 1.0f)
+				continue;
+			const NiPoint3 dir = to * (1.0f / reach);
+			const float    R = std::max(reach * 0.35f, 1.0f);
+			for (int v = 0; v < t.nv; ++v) {
+				float w = 1.0f - (t.base[v] - c).Length() / R;
+				if (w <= 0.0f)
+					continue;
+				w = w * w * (3.0f - 2.0f * w);
+				d[v] += dir * w;
+			}
+		}
+		float mx = 0.0f;
+		for (auto& p : d)
+			mx = std::max({ mx, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z) });
+		if (mx < 1e-4f)
+			return;
+		std::vector<char>  out = t.geo;
+		const std::int32_t nm = 1;
+		std::memcpy(out.data() + 36, &nm, 4);
+		const std::string  nb = std::string("DF_CornerPull") + '\0';
+		const std::int32_t l = static_cast<std::int32_t>(nb.size());
+		out.insert(out.end(), reinterpret_cast<const char*>(&l), reinterpret_cast<const char*>(&l) + 4);
+		out.insert(out.end(), nb.begin(), nb.end());
+		const float k = mx / 32767.0f;
+		out.insert(out.end(), reinterpret_cast<const char*>(&k), reinterpret_cast<const char*>(&k) + 4);
+		for (auto& p : d)
+			for (float c : { p.x, p.y, p.z }) {
+				const std::int16_t q = static_cast<std::int16_t>(std::lround(std::clamp(c / k, -32767.0f, 32767.0f)));
+				out.insert(out.end(), reinterpret_cast<const char*>(&q), reinterpret_cast<const char*>(&q) + 2);
+			}
+		std::string safe = tri;
+		for (auto& ch : safe)
+			if (ch == '\\' || ch == '/' || ch == ' ' || ch == ',' || ch == ':')
+				ch = '_';
+		const std::string ext = "DeepFit\\Generated\\CornerPull\\" + safe;
+		{
+			const std::filesystem::path file = std::filesystem::path("Data\\meshes") / ext;
+			std::error_code ec;
+			std::filesystem::create_directories(file.parent_path(), ec);
+			std::ofstream f(file, std::ios::binary | std::ios::trunc);
+			if (!f || !f.write(out.data(), static_cast<std::streamsize>(out.size())))
+				return;
+		}
+		beardIniLine(tri, ext, true);
+		const bool atStart = beardsAtStart().contains(tri);
+		if (!atStart)
+			mfeeRegister(tri, ext, act);
+		logs::info("DeepFit: corner pull - made for {} ({} - corners {} and {}, {:.1f} units from the front of his lips){}", nameOf(act), tri, lm[2], lm[3],
+			(t.base[lm[2]] - front).Length(), atStart ? "" : " - handed to MFEE now");
+	}
+
 }
 
 void DeepFit::RequestHeadCalibration(bool feel, bool asDefault, bool allHeads)
@@ -8998,7 +9414,7 @@ std::string DeepFit::HeadCalibrationStatus()
 {
 	std::lock_guard lk(g_shapeLock);
 	if (g_shape.pending && g_clock - g_shape.at > 3.0)
-		return "Waiting - DeepFit has not looked at him yet (he is fitted in scenes, or you on the Testing page; or open a scene).";
+		return "Waiting for DeepFit to load his face - it does in any scene (oral not needed), or for you on the Testing page. It finishes by itself then.";
 	return g_shape.status;
 }
 
@@ -9037,15 +9453,27 @@ int DeepFit::CalibrationTargetProfile()
 	return Heads::Find(a->GetRace() && a->GetRace()->GetFormEditorID() ? a->GetRace()->GetFormEditorID() : "", hp->GetModel() ? hp->GetModel() : "", fem);
 }
 
-void DeepFit::StartSceneCalibration()
+void DeepFit::StartSceneCalibration(bool throat)
 {
 	std::lock_guard lk(g_calLock);
 	g_cal = SceneCal{};
+	g_cal.throat = throat;
 	g_cal.state = 1;
 	g_cal.askedAt = g_clock;
 	g_cal.target = calTarget();
 	auto* who = g_cal.target ? RE::TESForm::LookupByID<RE::Actor>(g_cal.target) : nullptr;
 	g_cal.status = "Waiting for " + std::string(who ? nameOf(who) : "him") + " to be in a scene with the shaft in his mouth...";
+}
+
+void DeepFit::FinishSceneCalibration()
+{
+	std::lock_guard lk(g_calLock);
+	if (g_cal.state == 2)
+		g_cal.finish = true;   // (done on the game's thread, next frame)
+	else if (g_cal.state == 1) {
+		g_cal.state = 3;
+		g_cal.status = "Stopped - he never had the shaft in his mouth.";
+	}
 }
 
 void DeepFit::CancelSceneCalibration()
@@ -9457,12 +9885,24 @@ void DeepFit::OnFrame(float delta)
 		}
 		nShaft += static_cast<int>(shaft.size());
 		r->inScene = !shaft.empty() || (g_preview.on && recv->IsPlayerRef());
+		// 1.2.16: far from the camera (FarUpdate), not you: fitted every 0.1 s with the time saved up, not every frame
+		float step = delta;
+		if (cfg.farUpdate > 0.0f && !recv->IsPlayerRef())
+			if (auto* cam = RE::PlayerCamera::GetSingleton(); cam && cam->cameraRoot && len(cam->cameraRoot->world.translate - headPos) > cfg.farUpdate) {
+				r->farAcc += delta;
+				if (r->farAcc < 0.1f) {
+					sendMouth(*r, delta);
+					continue;
+				}
+				step = r->farAcc;
+			}
+		r->farAcc = 0.0f;
 		if (g_preview.on && recv->IsPlayerRef())
-			solve(*r, shaft, delta, true);   // 0.4.0: the test page
+			solve(*r, shaft, step, true);   // 0.4.0: the test page
 		else if (shaft.empty())
-			relax(*r, delta);
+			relax(*r, step);
 		else
-			solve(*r, shaft, delta);
+			solve(*r, shaft, step);
 		sendMouth(*r, delta);
 		turnJaw(*r);   // 0.5.5
 		soundsFor(*r, recv);   // 0.4.4
@@ -9519,15 +9959,47 @@ void DeepFit::OnFrame(float delta)
 			snSend("DeepFitSN_Deep", recv, std::format("{} takes {} all the way down his throat.", nameOf(recv), shaftOf(r->giver)), r->depthK);
 		}
 		if (r->bones[kUpperCenter].valid && r->bones[kBottomCenter].valid && r->bones[kUpperCenter].node && r->bones[kBottomCenter].node) {
+			// 1.2.16: his lips on his real face (the vertices at his lip bones - a rigged head's lips move by its shapes, not its
+			// bones), ten times a second while he is fitted
+			if (r->inScene && r->learnLm[0] >= 0 && r->beardHead.geo && r->head && g_clock - r->lipWAt > 0.1) {
+				r->lipWAt = g_clock;
+				std::vector<NiPoint3> fv;
+				r->lipWOk = dynVerts(r->beardHead.geo.get(), fv);
+				for (int q = 0; q < 4 && r->lipWOk; ++q) {
+					if (r->learnLm[q] < 0 || static_cast<std::size_t>(r->learnLm[q]) >= fv.size()) { r->lipWOk = false; break; }
+					r->lipW[q] = r->head->world * (r->beardHead.bind * fv[r->learnLm[q]]);
+				}
+			}
+			MouthFrame m{ (r->bones[kUpperCenter].node->world.translate + r->bones[kBottomCenter].node->world.translate) * 0.5f, r->fy, r->fz, g_clock };
+			if (r->lipWOk && g_clock - r->lipWAt < 0.5) {
+				for (int q = 0; q < 4; ++q) m.lips[q] = r->lipW[q];
+				m.lipsOk = true;
+			} else if (r->nspecs() > 7 && r->bones[6].valid && r->bones[7].valid && r->bones[6].node && r->bones[7].node) {
+				m.lips[0] = r->bones[kUpperCenter].node->world.translate;
+				m.lips[1] = r->bones[kBottomCenter].node->world.translate;
+				m.lips[2] = r->bones[6].node->world.translate;
+				m.lips[3] = r->bones[7].node->world.translate;
+				m.lipsOk = true;
+			}
+			m.inMouth = r->full;
+			m.open = std::clamp(r->morph[0] / 100.0f, 0.0f, 1.0f);
+			m.depth = r->full ? std::max(r->depthPrev, 0.0f) : 0.0f;
+			m.seal = g_clock - r->lastGapAt < 1.0 ? std::clamp(1.0f - std::max(0.0f, r->lastGapC) / 1.5f, 0.0f, 1.0f) : -1.0f;
+			m.gagAt = r->gagAt;
+			m.gulpAt = r->gulpAt;
 			std::lock_guard lk(g_mouthFrameLock);
-			g_mouthFrames[recv->GetFormID()] = MouthFrame{ (r->bones[kUpperCenter].node->world.translate + r->bones[kBottomCenter].node->world.translate) * 0.5f, r->fy, r->fz, g_clock };
+			g_mouthFrames[recv->GetFormID()] = m;
 		}
 		updateTeeth(*r, recv, delta);
 		hideTeeth(*r, recv, delta);
 		hideBrows(*r, recv, delta);   // 1.2.14
 		shapeCalStep(*r, recv);   // 1.2.16
+		calibIdle(*r, recv);   // 1.2.16: the watched scene is over
+		learnIdle(*r, recv);   // 1.2.16: what this scene taught is kept
 		if (r->inScene)
 			guardFaceParts(*r, recv);   // 1.2.14
+		if (r->inScene)
+			makeCornerPull(*r, recv);   // 1.2.16
 		rigMouth(*r, recv, delta);   // 0.5.4
 		beardsFor(*r, recv, delta);   // 0.5.0
 		if (recv->IsPlayerRef())
@@ -9772,9 +10244,43 @@ bool DeepFit::MouthFrameOf(RE::Actor* a_actor, float* a_centre, float* a_forward
 }
 bool DeepFit::OStrandsFound() { return osFaceStrand() != nullptr; }
 
+// 1.2.16: for OStrands - his mouth this frame. out[18]: lips upper, lower, left corner, right corner (world, xyz each - 12),
+// [12] how open (0-1), [13] how deep the shaft is (units past his lips), [14] how well his lips seal on it (0-1, -1 not
+// known), [15] seconds since he last gagged, [16] seconds since he last swallowed, [17] the shaft in his mouth (1 / 0).
+// false = DeepFit is not fitting him (or his lips were not found)
+bool DeepFit::MouthStateOf(RE::Actor* a_actor, float* a_out)
+{
+	if (!a_actor || !a_out)
+		return false;
+	MouthFrame m;
+	{
+		std::lock_guard lk(g_mouthFrameLock);
+		auto it = g_mouthFrames.find(a_actor->GetFormID());
+		if (it == g_mouthFrames.end())
+			return false;
+		m = it->second;
+	}
+	if (g_clock - m.at > 2.0 || !m.lipsOk)
+		return false;
+	for (int q = 0; q < 4; ++q) {
+		a_out[q * 3] = m.lips[q].x;
+		a_out[q * 3 + 1] = m.lips[q].y;
+		a_out[q * 3 + 2] = m.lips[q].z;
+	}
+	a_out[12] = m.open;
+	a_out[13] = m.depth;
+	a_out[14] = m.seal;
+	a_out[15] = static_cast<float>(std::min(g_clock - m.gagAt, 1e6));
+	a_out[16] = static_cast<float>(std::min(g_clock - m.gulpAt, 1e6));
+	a_out[17] = m.inMouth ? 1.0f : 0.0f;
+	return true;
+}
+
 extern "C"
 {
-	__declspec(dllexport) int DeepFit_ApiVersion() { return 1; }
+	__declspec(dllexport) int DeepFit_ApiVersion() { return 2; }   // 1.2.16: 2 - DeepFit_MouthState
+	// (game thread) 1.2.16: his mouth this frame, float[18] - see DeepFit::MouthStateOf
+	__declspec(dllexport) bool DeepFit_MouthState(RE::Actor* a_actor, float* a_out) { return DeepFit::MouthStateOf(a_actor, a_out); }
 	// (game thread) the middle of his lips and his face's forward / up, world space; float[3] each, forward / up may be null
 	__declspec(dllexport) bool DeepFit_MouthFrame(RE::Actor* a_actor, float* a_centre, float* a_forward, float* a_up)
 	{
