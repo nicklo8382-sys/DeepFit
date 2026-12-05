@@ -1916,8 +1916,13 @@ namespace
 	// inner edge for the upper lip (the lips meet there) - with each one's skin (sk) so it is read where it is drawn.
 	// Without it (the shape measuring, whose reference numbers were taken that way): the nearest vertex.
 	std::vector<float> rigScore(const Receiver& r, const std::string& bone);   // (below)
-	bool boneLandmarks(Receiver& r, int lm[4], LmSkin* sk = nullptr, bool* restOut = nullptr)
+	// 1.2.16b band: for the upper and lower lip, every vertex of the lip itself round its lip point (its lip bone moves it at
+	// least 15%, or - a rigged head - its rig shapes move it at least half as much as the lip point), within 1.5 units
+	using LipBand = std::vector<std::pair<int, LmSkin>>;
+	bool boneLandmarks(Receiver& r, int lm[4], LmSkin* sk = nullptr, bool* restOut = nullptr, LipBand* band = nullptr)
 	{
+		if (band)
+			band[0].clear(), band[1].clear();
 		const int spec[4] = { kUpperCenter, kBottomCenter, 6, 7 };
 		if (!r.head || !r.beardHead.geo || static_cast<int>(r.nspecs()) <= 7)
 			return false;
@@ -2015,6 +2020,14 @@ namespace
 					const float bw = boneW(k);
 					if (bw > pw + 0.02f || (std::fabs(bw - pw) <= 0.02f && dd < pd)) { pw = bw; pd = dd; pick = static_cast<int>(i); sk[q] = k; }
 				}
+				if (band && q < 2 && pick >= 0)
+					for (std::size_t i = 0; i < w.size(); ++i) {
+						if (len(w[i] - at) > 1.5f)
+							continue;
+						LmSkin k;
+						if (vertSkin(g, static_cast<std::uint32_t>(i), local, k) && boneW(k) >= 0.15f)
+							band[q].emplace_back(static_cast<int>(i), k);
+					}
 				// 1.2.16: a rigged head (its lips moved by its rig shapes - his lip bone is not in its skin): the vertex that
 				// bone's rig shapes move most, within a unit of it (the nearest was, on the game's heads, the front of the
 				// lower lip almost a unit below its edge)
@@ -2029,6 +2042,12 @@ namespace
 								continue;
 							if (rs[i] > rigMove + 0.02f || (std::fabs(rs[i] - rigMove) <= 0.02f && dd < pd2)) { rigMove = rs[i]; pd2 = dd; pick = static_cast<int>(i); }
 						}
+						if (pick >= 0 && band && q < 2)
+							for (std::size_t i = 0; i < w.size(); ++i)
+								if (len(w[i] - at) <= 1.5f && rs[i] >= 0.5f * rigMove) {
+									LmSkin k;
+									band[q].emplace_back(static_cast<int>(i), vertSkin(g, static_cast<std::uint32_t>(i), local, k) ? k : LmSkin{});
+								}
 						if (pick >= 0) {
 							LmSkin k;
 							sk[q] = vertSkin(g, static_cast<std::uint32_t>(pick), local, k) ? k : LmSkin{};
@@ -2119,6 +2138,7 @@ namespace
 		std::string name, status;
 		int         lm[4]{};
 		LmSkin      sk[4];   // 1.2.16
+		std::vector<std::pair<int, LmSkin>> band[2];   // 1.2.16b: the whole of each lip (boneLandmarks)
 		FormID      target = 0;
 		// 1.2.16: the whole scene is watched - every reading kept, the middle one (median) used at the end, so a bad moment
 		// (a crooked angle, the shaft half out) does not pull it
@@ -2281,7 +2301,7 @@ namespace
 				return;
 			}
 			bool rest = false;
-			if (!boneLandmarks(r, g_cal.lm, g_cal.sk, &rest)) {
+			if (!boneLandmarks(r, g_cal.lm, g_cal.sk, &rest, g_cal.band)) {
 				g_cal.state = 3;
 				g_cal.status = nameOf(act) + ": his lip bones were not found on his face.";
 				return;
@@ -2292,6 +2312,7 @@ namespace
 				logs::info("DeepFit: in-scene calibration - {}", g_cal.status);
 				return;
 			}
+			logs::info("DeepFit: in-scene calibration - his lips read across {} (upper) and {} (lower) of their vertices", g_cal.band[0].size(), g_cal.band[1].size());   // 1.2.16b
 			g_cal.state = 2;
 			g_cal.who = act->GetFormID();
 			g_cal.profile = r.profile;
@@ -2336,9 +2357,33 @@ namespace
 			if (std::fabs(p.y - cA.y) < 0.8f && std::fabs(p.z - cA.z) < 0.6f) left = std::min(left, p.x);
 			if (std::fabs(p.y - cB.y) < 0.8f && std::fabs(p.z - cB.z) < 0.6f) right = std::max(right, p.x);
 		}
+		// 1.2.16b: where the lip itself meets the shaft - the closest any part of it comes, across its middle and not deeper
+		// in the mouth than 0.3 behind its lip point (its lining). The lip point alone (or its bone) was not what you see:
+		// High Poly Head's lip bone sat on the shaft while the lip's edge, moved only half as far, stood off it
+		float bandUp = 1e9f, bandLo = 1e9f;
+		for (int q = 0; q < 2; ++q) {
+			const NiPoint3& ref = q ? lo : up;
+			for (const auto& [vi, k] : g_cal.band[q]) {
+				if (vi < 0 || static_cast<std::size_t>(vi) >= v.size())
+					continue;
+				const NiPoint3 d = drawnAt(r, v[vi], k) - C;
+				const NiPoint3 p(dot(d, X), dot(d, Y), dot(d, Z));
+				if (std::fabs(p.x - ref.x) > 0.8f || p.y < ref.y - 0.3f)
+					continue;
+				float t = -1e9f, b = 1e9f;
+				for (auto& h : hs)
+					if (std::fabs(h.y - p.y) < 0.5f && std::fabs(h.x - p.x) < 0.5f) { t = std::max(t, h.z); b = std::min(b, h.z); }
+				if (q == 0 && t > -1e8f && p.z > t - 4.0f)
+					bandUp = std::min(bandUp, p.z - t);
+				if (q == 1 && b < 1e8f && p.z < b + 4.0f)
+					bandLo = std::min(bandLo, b - p.z);
+			}
+		}
 		// (a reading over 4 units off is a lip point that is not on the shaft at that moment - not kept)
-		if (top > -1e8f && std::fabs(up.z - top) < 4.0f) g_cal.vUp.push_back(up.z - top);
-		if (bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) g_cal.vLo.push_back(bot - lo.z);
+		if (bandUp < 4.0f) g_cal.vUp.push_back(bandUp);
+		else if (g_cal.band[0].empty() && top > -1e8f && std::fabs(up.z - top) < 4.0f) g_cal.vUp.push_back(up.z - top);
+		if (bandLo < 4.0f) g_cal.vLo.push_back(bandLo);
+		else if (g_cal.band[1].empty() && bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) g_cal.vLo.push_back(bot - lo.z);
 		// 1.2.16: his lower lip where his jaw alone puts it - as drawn, less what his lip bone adds (a bone-moved lip only)
 		if (const auto& k = g_cal.sk[1]; bot < 1e8f && k.lipBone >= 0 && k.lipBone < r.nspecs() && r.bones[k.lipBone].valid && r.bones[k.lipBone].node &&
 		                                 r.bones[k.lipBone].parent) {
