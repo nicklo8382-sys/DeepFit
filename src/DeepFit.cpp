@@ -1041,6 +1041,21 @@ namespace
 		});
 	}
 
+	// 1.2.16: the bones his FACE is drawn with (his head mesh alone, once read) - all his face's parts together also held a
+	// beard's (or hair's) own physics copies of his lip bones: DeepFit kept driving a beard's copy of his upper lip, his face's
+	// upper lip never moved (the inside of his mouth, on DeepFit's own nodes, did). Not read yet: every part, as before.
+	void faceSkinBones(const Receiver& r, NiAVObject* root, std::unordered_set<const NiAVObject*>& out)
+	{
+		if (auto* g = r.beardHead.geo.get(); g && g->parent) {
+			static thread_local std::vector<NiAVObject*> buf(1024);
+			const int n = readSkinBones(g->GetGeometryRuntimeData().skinInstance.get(), buf.data(), static_cast<int>(buf.size()));
+			for (int i = 0; i < n; ++i)
+				out.insert(buf[i]);
+			if (n > 0)
+				return;
+		}
+		skinnedBones(root, out);
+	}
 	Receiver* getReceiver(Actor* actor, float delta)
 	{
 		if (!actor || actor->IsChild())   // 1.2.5: never a child - whatever head or scene
@@ -1063,7 +1078,7 @@ namespace
 			if (live && (r.inScene || g_preview.on) && g_clock - r.skinCheckAt > 0.15) {   // 0.4.9: still the lip bones his face is drawn with?
 				r.skinCheckAt = g_clock;
 				std::unordered_set<const NiAVObject*> skin;
-				skinnedBones(root, skin);
+				faceSkinBones(r, root, skin);
 				bool anyLip = false;
 				for (auto* b : skin)
 					if (b && matchSpecGuarded(b, r.specs) == kUpperCenter) {
@@ -1080,7 +1095,7 @@ namespace
 			// his mouth part every time, the copies were made again, and his mouth flickered (Hroldar: every second)
 			if (live && stale && r.rig.empty()) {
 				std::unordered_set<const NiAVObject*> skin;
-				skinnedBones(root, skin);
+				faceSkinBones(r, root, skin);
 				int swapped = 0;
 				for (int i = 0; i < r.nspecs(); ++i) {
 					auto& b = r.bones[i];
@@ -1179,7 +1194,7 @@ namespace
 					r.profile >= 0 ? "head profile \"" + Heads::All()[r.profile].name + "\"" : std::string("DeepFit's own bones"));
 		}
 		std::unordered_set<const NiAVObject*> skin;   // 0.4.9: a copy his face is skinned to beats one it is not
-		skinnedBones(root, skin);
+		faceSkinBones(r, root, skin);
 		// 1.2.2: a head profile with a [Rig] (the game's own heads) always uses DeepFit's own bones. Looking for real ones
 		// found DeepFit's leftovers after his face was rebuilt (RaceMenu, the maw, a reload): last time's rig nodes, or the
 		// "DF Rim ..." nodes of DeepFit's own mouth - taken for his lip bones, no rig was made and his face never moved
@@ -7395,9 +7410,9 @@ namespace
 	const char* const kStyleNames[8] = { "natural", "ribbed", "soft", "pebbled", "veined", "reptile", "dragon", "human" };
 	BGSHeadPart*      g_tongueAlt[kMawKinds * 4]{};   // 0.6.8: per maw, its broad and pointed tongue (0.6.8: and thick, serpent)
 	BGSHeadPart*      g_tongueTip[kMawKinds * 7]{};   // 0.6.8: per maw and tongue, the tip colour (a see-through layer over its tip)
-	BGSHeadPart*      g_mawTeethAlt[kMawKinds * 11]{};   // 0.6.8: per maw, its other teeth (0.6.9e: + extra fangs, brutal; 0.6.9f: + shark, serpent, tusks, werewolf, filed; 1.2.16: + human, hybrid - 11 a maw)
-	const char* const kTeethNames[12] = { "", " (thick teeth)", " (fangs)", " (extra fangs)", " (brutal fangs)", " (shark teeth)", " (serpent fangs)", " (tusks)", " (werewolf teeth)", " (filed teeth)", " (human teeth)", " (hybrid teeth)" };
-	constexpr int     kTeethKinds = 12;
+	BGSHeadPart*      g_mawTeethAlt[kMawKinds * 12]{};   // 0.6.8: per maw, its other teeth (0.6.9e: + extra fangs, brutal; 0.6.9f: + shark, serpent, tusks, werewolf, filed; 1.2.16: + human, hybrid, tegu - 12 a maw)
+	const char* const kTeethNames[13] = { "", " (thick teeth)", " (fangs)", " (extra fangs)", " (brutal fangs)", " (shark teeth)", " (serpent fangs)", " (tusks)", " (werewolf teeth)", " (filed teeth)", " (human teeth)", " (hybrid teeth)", " (tegu teeth)" };
+	constexpr int     kTeethKinds = 13;
 	BGSHeadPart*      g_mawGum[kMawKinds]{};         // 0.6.9f: each maw's gum (its own part - in the mouth's colour)
 	constexpr int     kLooks = 17;
 	BGSTextureSet*    g_teethTex[3 * kLooks]{};   // 0.6.9f: the teeth's looks per teeth texture (human, cat, Argonian) - 0.6.9g: 17 of them
@@ -7413,7 +7428,7 @@ namespace
 	BGSTextureSet* teethTex(int kind, int look, int teethV = 0)   // nullptr: an older DeepFit.esp
 	{
 		// (1.2.16: an Argonian's human and hybrid teeth (10, 11) are a man's teeth laid along his snout - the human texture)
-		const int race = (kind == 0 && teethV >= 10) ? 0 : kind == 0 ? 2 : (kind == 3 || kind == 4) ? 1 : 0;
+		const int race = (kind == 0 && (teethV == 10 || teethV == 11)) ? 0 : kind == 0 ? 2 : (kind == 3 || kind == 4) ? 1 : 0;
 		const int lk = std::clamp(look, 0, kLooks - 1), i = race * kLooks + lk;
 		if (!g_teethTex[i])
 			if (auto* dh = TESDataHandler::GetSingleton())
@@ -7451,13 +7466,14 @@ namespace
 	}
 	BGSHeadPart* mawTeeth(int kind, int v)   // 0 as made (the maw's own), 1 thick, 2 fangs, 3 extra fangs, 4 brutal (0.6.9e)
 	{
-		// 1.2.16: human (10) and hybrid (11) teeth - the Argonian and Khajiit maws' own (a human maw's are human as made)
-		if (v <= 0 || v >= kTeethKinds || (v >= 10 && kind != 0 && kind != 3 && kind != 4))
+		// 1.2.16: human (10) and hybrid (11) teeth - the Argonian and Khajiit maws' own (a human maw's are human as made);
+		// tegu (12) - the Argonian maw's alone (a lizard's)
+		if (v <= 0 || v >= kTeethKinds || (v >= 10 && kind != 0 && kind != 3 && kind != 4) || (v == 12 && kind != 0))
 			return g_mawParts[kind * 5 + 1];
-		auto*& p = g_mawTeethAlt[kind * 11 + v - 1];
+		auto*& p = g_mawTeethAlt[kind * 12 + v - 1];
 		if (!p)
 			if (auto* dh = TESDataHandler::GetSingleton())
-				p = dh->LookupForm<BGSHeadPart>(v >= 10 ? (kind == 0 ? 0x919 : kind == 3 ? 0x91A : 0x91B) + (v - 10) * 3 : kind == 4 ? 0x910 + v - 1 : v < 3 ? 0x830 + kind * 2 + v - 1 : v < 5 ? 0x8A1 + kind * 2 + v - 3 : 0x8B0 + kind * 5 + v - 5, kMawPlugin);   // (0.6.9l: the Khajiit woman's block)
+				p = dh->LookupForm<BGSHeadPart>(v == 12 ? 0x91F : v >= 10 ? (kind == 0 ? 0x919 : kind == 3 ? 0x91A : 0x91B) + (v - 10) * 3 : kind == 4 ? 0x910 + v - 1 : v < 3 ? 0x830 + kind * 2 + v - 1 : v < 5 ? 0x8A1 + kind * 2 + v - 3 : 0x8B0 + kind * 5 + v - 5, kMawPlugin);   // (0.6.9l: the Khajiit woman's block)
 		return p ? p : g_mawParts[kind * 5 + 1];
 	}
 	bool mawTexFound()
@@ -8232,7 +8248,7 @@ namespace
 			m.wet = std::clamp(w, -1.0f, 1.0f);
 		}
 		m.tongue = std::clamp(m.tongue, 0, 6);
-		m.teeth = std::clamp(m.teeth, 0, 11);
+		m.teeth = std::clamp(m.teeth, 0, 12);
 		m.mawTex = std::clamp(m.mawTex, 0, 7);
 		m.tongueTex = std::clamp(m.tongueTex, 0, 7);
 		m.look = std::clamp(m.look, 0, kLooks - 1);
@@ -8421,7 +8437,7 @@ namespace
 	{
 		static const char* const tongue[7] = { "an ordinary", "a long", "a forked", "a broad, flat", "a pointed", "a thick", "a long, thin, deeply forked serpent's" };
 		static const char* const tTex[8] = { "", "velvety", "smooth", "rough, barbed", "scaled", "ridged", "two-toned", "hard-scaled" };
-		static const char* const teeth[12] = { "sharp", "thick, sturdy", "long-fanged", "double-fanged", "brutal, jagged", "rows of serrated shark", "serpent-fanged", "tusked", "heavy werewolf", "filed, pointed", "human-like", "half-human, half-beast" };
+		static const char* const teeth[13] = { "sharp", "thick, sturdy", "long-fanged", "double-fanged", "brutal, jagged", "rows of serrated shark", "serpent-fanged", "tusked", "heavy werewolf", "filed, pointed", "human-like", "half-human, half-beast", "lizard-like, blunt-backed" };
 		static const char* const look[kLooks] = { "clean", "slightly stained", "worn and chipped", "gold-capped", "gappy", "ivory", "bone-coloured", "pearly white", "nicotine-yellow", "rotten", "bloodstained", "glossy black", "silver-capped", "jewelled", "tribal-etched", "glowing-tipped", "venom-green" };
 		static const char* const mTex[8] = { "", "ribbed", "soft", "pebbled", "veined", "reptilian", "draconic, ridged", "human-like" };
 		const auto  clamp = [](int v, int n) { return std::clamp(v, 0, n - 1); };
@@ -8434,7 +8450,7 @@ namespace
 		std::string mouth = colourWord(m.col[0]);
 		if (*mTex[clamp(m.mawTex, 8)])
 			mouth = std::string(mTex[clamp(m.mawTex, 8)]) + ", " + mouth;
-		const int tv = clamp(m.teeth, 12);
+		const int tv = clamp(m.teeth, 13);
 		// (as made: an Argonian's are sharp, a Khajiit's a cat's, a human's plain)
 		const char*       t0 = tv ? teeth[tv] : kind == 0 ? "sharp" : kind == 3 ? "cat's" : "";
 		const std::string tt = tv == 5 ? std::format("{} teeth ({})", teeth[tv], look[clamp(m.look, kLooks)]) :
