@@ -29,6 +29,7 @@ namespace Heads
 		// jaw bones, not his lip bone) - how far his lower jaw is open past the shaft (+) - and how many readings
 		float jawGap = 0.0f;
 		int   nJaw = 0;
+		float teethClear = 0.0f;   // 1.2.16b: a beast's teeth stand at his lips - his upper lip and jaw kept this much further off the shaft
 	};
 }
 struct RigBone
