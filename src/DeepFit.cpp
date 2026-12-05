@@ -1879,9 +1879,19 @@ namespace
 		// (a copy is only used if it IS his face: most of it within a unit of his face as it is now - on High Poly Head's face
 		// the skin's copy holds no real positions, and his lip points were not found at all)
 		float fSkin = -1.0f, fTri = -1.0f;   // (how much of each matched - for the log)
-		auto isHisFace = [&](const std::vector<NiPoint3>& c, float& frac) {
+		// (1.2.16: a copy may sit somewhere else as a whole - High Poly Head's .tri keeps his face about 120 units lower than
+		// it is drawn - so it is moved onto his face first, by the middle of the differences: his moving mouth does not pull it)
+		auto isHisFace = [&](std::vector<NiPoint3>& c, float& frac) {
 			if (c.size() != v.size() || v.empty())
 				return false;
+			std::vector<float> dx, dy, dz;
+			for (std::size_t i = 0; i < v.size(); i += 7) {
+				dx.push_back(v[i].x - c[i].x); dy.push_back(v[i].y - c[i].y); dz.push_back(v[i].z - c[i].z);
+			}
+			auto mid = [](std::vector<float>& a) { std::nth_element(a.begin(), a.begin() + a.size() / 2, a.end()); return a[a.size() / 2]; };
+			const NiPoint3 off(mid(dx), mid(dy), mid(dz));
+			for (auto& p : c)
+				p += off;
 			std::size_t close = 0, n = 0;
 			for (std::size_t i = 0; i < v.size(); i += 7, ++n)
 				if (len(c[i] - v[i]) < 0.5f) ++close;
@@ -3045,8 +3055,17 @@ namespace
 						std::swap(xs[b], xs[b - 1]);
 						std::swap(idx[b], idx[b - 1]);
 					}
-				if (n < 4)   // (people's lips - three bones each - left as they were)
+				if (n < 4) {
+					// 1.2.16: people's lips (three bones each): the side bones eased toward halfway between the corner (which
+					// does not open the lips) and the middle - pushed out far past both, the lips folded into a hard point just
+					// in from each corner and the skin there stood off the shaft
+					if (n == 3)
+						for (const int k : { 0, 2 }) {
+							const float t = target[idx[k]], mid = 0.5f * target[idx[1]];
+							target[idx[k]] = t + (mid - t) * 0.5f * cfg.lipSmooth;
+						}
 					continue;
+				}
 				float sm[kMaxSpecs];
 				for (int pass = 0; pass < 2; ++pass) {
 					for (int k = 0; k < n; ++k) {

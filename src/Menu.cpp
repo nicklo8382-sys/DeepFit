@@ -732,7 +732,7 @@ namespace DeepFit::Menu
 			ch |= Slider("Lips round forward", &c.lipRound, 0.0f, 1.0f, "%.2f");
 			Help("How much the lips push forward into an O. Lower = less of a pucker, more of a wide-open mouth (1 = as before 0.3.8).");
 			ch |= Slider("Smooth the lips", &c.lipSmooth, 0.0f, 1.0f, "%.2f");
-			Help("Each lip's bones are evened out against the ones next to them, so no single bone pokes out further than its neighbours (a spike at the side of a snout). Heads with only three bones per lip (people's) are left alone.");
+			Help("Each lip's bones are evened out against the ones next to them, so no single bone pokes out further than its neighbours (a spike at the side of a snout). On people's lips (three bones each) the two side bones are eased toward halfway between the corner and the middle - softens a hard point just in from each corner.");
 
 			Section("Upper lip");
 			ch |= Slider("Upper lip: furthest it moves", &c.upperLipMax, 0.0f, 3.0f, "%.1f units");
@@ -1064,6 +1064,33 @@ namespace DeepFit::Menu
 					pending = 0;
 				return yes;
 			};
+			// 1.2.16: how to do it, step by step (open until closed)
+			if (ImGuiMCP::CollapsingHeader(T("How to calibrate - step by step###calhow"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
+				static const char* const steps[] = {
+					"1. Choose who: open the console, click him, close it (no one picked: you). He shows under \"Who\" below.",
+					"2. Start an oral scene (OStim or SexLab) with him taking the shaft, and go to a steady blowjob animation - one that keeps the shaft in his mouth and does not keep changing pose or speed.",
+					"3. Press \"Fit this scene (both parts)\" below (or part 2's \"Watch this scene\" if his head's shapes are already measured).",
+					"4. Leave it running for at least 20 seconds with the shaft in his mouth - the longer the better: it keeps every reading and uses the middle one, so a bad moment does not count.",
+					"5. Finish it: press \"Finish now\", or let the scene end (climax or stop it). What it changed shows under each part.",
+					"6. Look at him in the next scene. Better: run it again in another scene to refine. Worse: press \"Undo the last calibration\". Happy: tick \"Lock this head's settings\".",
+				};
+				for (const char* st : steps)
+					ImGuiMCP::TextWrapped("%s", T(st));
+				ImGuiMCP::Spacing();
+				ImGuiMCP::TextWrapped("%s", T("Calibration gets a head close enough - nothing beats your own eye for the last touches. If something is still slightly off: tick \"Lock this head's settings\" and fine-tune it with the sliders on the Lips and Mouth pages. Then \"Save his head's settings as its group's default\" to give every head of that group the same start, and fine-tune single heads after that (a follower's, or anyone who looks a little different)."));
+				ImGuiMCP::Spacing();
+				const ImGuiMCP::ImVec4 warn{ 1.0f, 0.6f, 0.3f, 1.0f };
+				ImGuiMCP::TextColored(warn, "%s", T("Good to know"));
+				static const char* const notes[] = {
+					"- After updating DeepFit, start a new scene (or load a save) before calibrating: his lip points are found when his face is first fitted, and a scene already running keeps the old ones.",
+					"- Bad readings are also learned: if a head came out wrong (lips lifted off the shaft, the jaw hanging too far open, the inside of the mouth apart from the lips), undo or reset it, then clear its rows on the Schlong shaping page (\"Clear this row\", or \"Forget every row of this group\") - or they keep pulling it back.",
+					"- \"His face could not be read at rest\" means nothing was changed - DeepFit could not be sure where his lips are. Tell the author (with DeepFit.log, debug log on).",
+					"- One character and one head at a time. A head you have tuned by hand can be locked first so calibration leaves it alone.",
+				};
+				for (const char* st : notes)
+					ImGuiMCP::TextWrapped("%s", T(st));
+				ImGuiMCP::Spacing();
+			}
 			// 1.2.16: one loaded character - the one picked in the console, else you - and the head he really has on
 			ImGuiMCP::SeparatorText(T("Who"));
 			ImGuiMCP::TextWrapped("%s", DeepFit::CalibrationTargetText().c_str());
@@ -2323,9 +2350,9 @@ namespace DeepFit::Menu
 		}
 		// 0.4.4: a page each, in this order
 		SKSEMenuFramework::SetSection("DeepFit");
+		SKSEMenuFramework::AddSectionItem("Calibrate", DrawCalibrate);   // 1.2.15 (1.2.16: the first page)
 		SKSEMenuFramework::AddSectionItem("Lips", DrawLips);
 		SKSEMenuFramework::AddSectionItem("Mouth", DrawMouthPage);
-		SKSEMenuFramework::AddSectionItem("Calibrate", DrawCalibrate);   // 1.2.15
 		SKSEMenuFramework::AddSectionItem("Schlong shaping", DrawShaping);   // 1.2.16
 		SKSEMenuFramework::AddSectionItem("Face", DrawFace);
 		SKSEMenuFramework::AddSectionItem("Throat", DrawThroat);
