@@ -265,6 +265,7 @@ namespace
 		mutable Heads::Learned learnNow;
 		int                   learnLm[4]{ -1, -1, -1, -1 };
 		LmSkin                learnSk[4];   // 1.2.16
+		std::vector<std::pair<int, LmSkin>> learnBand[4];   // 1.2.16b: his lips and corners whole (bandGaps)
 		bool                  learnRest = false;   // 1.2.16: his lip points found on his face as made (else nothing is learned)
 		const void*           learnGeo = nullptr;
 		mutable Config        learnCfg;
@@ -1922,7 +1923,7 @@ namespace
 	bool boneLandmarks(Receiver& r, int lm[4], LmSkin* sk = nullptr, bool* restOut = nullptr, LipBand* band = nullptr)
 	{
 		if (band)
-			band[0].clear(), band[1].clear();
+			for (int q = 0; q < 4; ++q) band[q].clear();
 		const int spec[4] = { kUpperCenter, kBottomCenter, 6, 7 };
 		if (!r.head || !r.beardHead.geo || static_cast<int>(r.nspecs()) <= 7)
 			return false;
@@ -2020,7 +2021,7 @@ namespace
 					const float bw = boneW(k);
 					if (bw > pw + 0.02f || (std::fabs(bw - pw) <= 0.02f && dd < pd)) { pw = bw; pd = dd; pick = static_cast<int>(i); sk[q] = k; }
 				}
-				if (band && q < 2 && pick >= 0)
+				if (band && pick >= 0)
 					for (std::size_t i = 0; i < w.size(); ++i) {
 						if (len(w[i] - at) > 1.5f)
 							continue;
@@ -2042,7 +2043,7 @@ namespace
 								continue;
 							if (rs[i] > rigMove + 0.02f || (std::fabs(rs[i] - rigMove) <= 0.02f && dd < pd2)) { rigMove = rs[i]; pd2 = dd; pick = static_cast<int>(i); }
 						}
-						if (pick >= 0 && band && q < 2)
+						if (pick >= 0 && band)
 							for (std::size_t i = 0; i < w.size(); ++i)
 								if (len(w[i] - at) <= 1.5f && rs[i] >= 0.5f * rigMove) {
 									LmSkin k;
@@ -2138,7 +2139,7 @@ namespace
 		std::string name, status;
 		int         lm[4]{};
 		LmSkin      sk[4];   // 1.2.16
-		std::vector<std::pair<int, LmSkin>> band[2];   // 1.2.16b: the whole of each lip (boneLandmarks)
+		std::vector<std::pair<int, LmSkin>> band[4];   // 1.2.16b: the whole of each lip and corner (boneLandmarks)
 		FormID      target = 0;
 		// 1.2.16: the whole scene is watched - every reading kept, the middle one (median) used at the end, so a bad moment
 		// (a crooked angle, the shaft half out) does not pull it
@@ -2150,7 +2151,9 @@ namespace
 		bool               throat = false;
 		std::vector<float> vPre, vPoke;
 		bool               finish = false;   // "Finish now" pressed
-		float              teethClear = 0.0f;   // 1.2.16b: a beast's maw - its teeth stand at his lips: they sit this far off the shaft
+		float              teethClear = 0.0f;
+		int                pointUp = 0, pointLo = 0;   // 1.2.16b: readings taken from the lip point alone (the lip itself not over the shaft)
+		double             loggedAt = -1e9;   // 1.2.16b: a beast's maw - its teeth stand at his lips: they sit this far off the shaft
 	};
 	int mawKind(TESNPC* base);   // (below)
 	std::mutex g_calLock;
@@ -2178,6 +2181,7 @@ namespace
 		if (static_cast<int>(g_cal.vUp.size()) < kCalMin || static_cast<int>(g_cal.vLo.size()) < kCalMin) {
 			g_cal.status = g_cal.name + std::format(": only {} readings with the shaft under his lips - not enough to go on (at least {}). Try a scene with more of it in his mouth.",
 				std::min(g_cal.vUp.size(), g_cal.vLo.size()), kCalMin);
+			logs::info("DeepFit: in-scene calibration - {} (upper lip {}, lower lip {}, over {} s)", g_cal.status, g_cal.vUp.size(), g_cal.vLo.size(), g_cal.samples / 10);
 			return;
 		}
 		const float gUp = median(g_cal.vUp), gLo = median(g_cal.vLo);
@@ -2286,6 +2290,51 @@ namespace
 		if (poke > -1e8f) g_cal.vPoke.push_back(poke);
 	}
 
+	// 1.2.16b: where each lip and corner itself meets the shaft - the closest any part of its front comes (its band of
+	// vertices from boneLandmarks). One lip point (or its bone) was not what you see: High Poly Head's lip bones sat on the
+	// shaft while the lips' edges, moved only half as far, stood off it - and its inner half (the lining) read pressed in.
+	// gU / gL / gL,gR: 1e9 where none of it was over the shaft
+	void bandGaps(const Receiver& r, const std::vector<NiPoint3>& v, const std::vector<std::pair<int, LmSkin>>* band, const std::vector<NiPoint3>& hs,
+		const NiPoint3& C, const NiPoint3& X, const NiPoint3& Y, const NiPoint3& Z, const NiPoint3& up, const NiPoint3& lo, const NiPoint3& cA,
+		const NiPoint3& cB, float& bandUp, float& bandLo, float& bandL, float& bandR)
+	{
+		bandUp = bandLo = bandL = bandR = 1e9f;
+		auto at = [&](int vi, const LmSkin& k) {
+			const NiPoint3 d = drawnAt(r, v[vi], k) - C;
+			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
+		};
+		for (int q = 0; q < 2; ++q) {
+			const NiPoint3& ref = q ? lo : up;
+			for (const auto& [vi, k] : band[q]) {
+				if (vi < 0 || static_cast<std::size_t>(vi) >= v.size())
+					continue;
+				const NiPoint3 p = at(vi, k);
+				if (std::fabs(p.x - ref.x) > 0.8f || p.y < ref.y - 0.05f)   // (the middle of the lip, and only its front - from its bone out)
+					continue;
+				float t = -1e9f, b = 1e9f;
+				for (auto& h : hs)
+					if (std::fabs(h.y - p.y) < 0.5f && std::fabs(h.x - p.x) < 0.5f) { t = std::max(t, h.z); b = std::min(b, h.z); }
+				if (q == 0 && t > -1e8f && p.z > t - 4.0f)
+					bandUp = std::min(bandUp, p.z - t);
+				if (q == 1 && b < 1e8f && p.z < b + 4.0f)
+					bandLo = std::min(bandLo, b - p.z);
+			}
+		}
+		const float midX = 0.5f * (cA.x + cB.x), frontY = std::min(cA.y, cB.y) - 0.05f;
+		for (int q = 2; q < 4; ++q)
+			for (const auto& [vi, k] : band[q]) {
+				if (vi < 0 || static_cast<std::size_t>(vi) >= v.size())
+					continue;
+				const NiPoint3 p = at(vi, k);
+				if (p.y < frontY)
+					continue;
+				float lx = 1e9f, rx = -1e9f;
+				for (auto& h : hs)
+					if (std::fabs(h.y - p.y) < 0.5f && std::fabs(h.z - p.z) < 0.5f) { lx = std::min(lx, h.x); rx = std::max(rx, h.x); }
+				if (p.x < midX && lx < 1e8f && p.x > lx - 4.0f) bandL = std::min(bandL, lx - p.x);
+				if (p.x >= midX && rx > -1e8f && p.x < rx + 4.0f) bandR = std::min(bandR, p.x - rx);
+			}
+	}
 	void calibStep(Receiver& r, Actor* act, const std::vector<NiPoint3>& hs, bool inMouth, const NiPoint3& C, const NiPoint3& X, const NiPoint3& Y, const NiPoint3& Z, float shaftTall)
 	{
 		std::unique_lock lk(g_calLock);
@@ -2312,7 +2361,7 @@ namespace
 				logs::info("DeepFit: in-scene calibration - {}", g_cal.status);
 				return;
 			}
-			logs::info("DeepFit: in-scene calibration - his lips read across {} (upper) and {} (lower) of their vertices", g_cal.band[0].size(), g_cal.band[1].size());   // 1.2.16b
+			logs::info("DeepFit: in-scene calibration - his lips read across {} (upper), {} (lower) and {} / {} (corners) of their vertices", g_cal.band[0].size(), g_cal.band[1].size(), g_cal.band[2].size(), g_cal.band[3].size());   // 1.2.16b
 			g_cal.state = 2;
 			g_cal.who = act->GetFormID();
 			g_cal.profile = r.profile;
@@ -2324,6 +2373,8 @@ namespace
 			g_cal.startedAt = g_cal.lastAt = g_clock;
 			g_cal.vUp.clear(); g_cal.vLo.clear(); g_cal.vC.clear(); g_cal.vT.clear(); g_cal.vJaw.clear();
 			g_cal.samples = 0;
+			g_cal.pointUp = g_cal.pointLo = 0;
+			g_cal.loggedAt = -1e9;
 		}
 		if (act->GetFormID() != g_cal.who)
 			return;
@@ -2357,33 +2408,13 @@ namespace
 			if (std::fabs(p.y - cA.y) < 0.8f && std::fabs(p.z - cA.z) < 0.6f) left = std::min(left, p.x);
 			if (std::fabs(p.y - cB.y) < 0.8f && std::fabs(p.z - cB.z) < 0.6f) right = std::max(right, p.x);
 		}
-		// 1.2.16b: where the lip itself meets the shaft - the closest any part of it comes, across its middle and not deeper
-		// in the mouth than 0.3 behind its lip point (its lining). The lip point alone (or its bone) was not what you see:
-		// High Poly Head's lip bone sat on the shaft while the lip's edge, moved only half as far, stood off it
-		float bandUp = 1e9f, bandLo = 1e9f;
-		for (int q = 0; q < 2; ++q) {
-			const NiPoint3& ref = q ? lo : up;
-			for (const auto& [vi, k] : g_cal.band[q]) {
-				if (vi < 0 || static_cast<std::size_t>(vi) >= v.size())
-					continue;
-				const NiPoint3 d = drawnAt(r, v[vi], k) - C;
-				const NiPoint3 p(dot(d, X), dot(d, Y), dot(d, Z));
-				if (std::fabs(p.x - ref.x) > 0.8f || p.y < ref.y - 0.3f)
-					continue;
-				float t = -1e9f, b = 1e9f;
-				for (auto& h : hs)
-					if (std::fabs(h.y - p.y) < 0.5f && std::fabs(h.x - p.x) < 0.5f) { t = std::max(t, h.z); b = std::min(b, h.z); }
-				if (q == 0 && t > -1e8f && p.z > t - 4.0f)
-					bandUp = std::min(bandUp, p.z - t);
-				if (q == 1 && b < 1e8f && p.z < b + 4.0f)
-					bandLo = std::min(bandLo, b - p.z);
-			}
-		}
+		float bandUp, bandLo, bandL, bandR;
+		bandGaps(r, v, g_cal.band, hs, C, X, Y, Z, up, lo, cA, cB, bandUp, bandLo, bandL, bandR);
 		// (a reading over 4 units off is a lip point that is not on the shaft at that moment - not kept)
 		if (bandUp < 4.0f) g_cal.vUp.push_back(bandUp);
-		else if (g_cal.band[0].empty() && top > -1e8f && std::fabs(up.z - top) < 4.0f) g_cal.vUp.push_back(up.z - top);
+		else if (top > -1e8f && std::fabs(up.z - top) < 4.0f) { g_cal.vUp.push_back(up.z - top); ++g_cal.pointUp; }   // (1.2.16b: none of the lip over the shaft at this moment - its point, as before)
 		if (bandLo < 4.0f) g_cal.vLo.push_back(bandLo);
-		else if (g_cal.band[1].empty() && bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) g_cal.vLo.push_back(bot - lo.z);
+		else if (bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) { g_cal.vLo.push_back(bot - lo.z); ++g_cal.pointLo; }
 		// 1.2.16: his lower lip where his jaw alone puts it - as drawn, less what his lip bone adds (a bone-moved lip only)
 		if (const auto& k = g_cal.sk[1]; bot < 1e8f && k.lipBone >= 0 && k.lipBone < r.nspecs() && r.bones[k.lipBone].valid && r.bones[k.lipBone].node &&
 		                                 r.bones[k.lipBone].parent) {
@@ -2394,7 +2425,9 @@ namespace
 			if (std::fabs(bot - jz) < 6.0f)
 				g_cal.vJaw.push_back(bot - jz);
 		}
-		if (left < 1e8f && right > -1e8f)
+		if (bandL < 4.0f && bandR < 4.0f)
+			g_cal.vC.push_back(0.5f * (bandL + bandR));
+		else if (left < 1e8f && right > -1e8f)
 			if (const float c = 0.5f * ((left - cA.x) + (cB.x - right)); std::fabs(c) < 4.0f) g_cal.vC.push_back(c);
 		{   // the shaft's height at the lips
 			float t = -1e9f, b = 1e9f;
@@ -2406,8 +2439,13 @@ namespace
 		if (g_cal.throat)
 			throatSample(r, hs, v, mouthSpace);
 		++g_cal.samples;
-		g_cal.status = std::format("Watching {}'s mouth for the whole scene - {:.0f} s with the shaft in it so far{}. It finishes when the scene ends (or press Finish now).",
-			g_cal.name, g_cal.samples * 0.1, g_cal.samples < kCalMin ? " (needs at least 3 s)" : "");
+		g_cal.status = std::format("Watching {}'s mouth for the whole scene - {:.0f} s with the shaft in it so far{}; readings: upper lip {}, lower lip {}, corners {}. It finishes when the scene ends (or press Finish now).",
+			g_cal.name, g_cal.samples * 0.1, g_cal.samples < kCalMin ? " (needs at least 3 s)" : "", g_cal.vUp.size(), g_cal.vLo.size(), g_cal.vC.size());
+		if (g_clock - g_cal.loggedAt > 10.0) {   // 1.2.16b: its progress in the log too
+			g_cal.loggedAt = g_clock;
+			logs::info("DeepFit: in-scene calibration - {} s so far; readings: upper lip {} ({} from its point alone), lower lip {} ({}), corners {}", g_cal.samples / 10,
+				g_cal.vUp.size(), g_cal.pointUp, g_cal.vLo.size(), g_cal.pointLo, g_cal.vC.size());
+		}
 	}
 
 	// 1.2.16: learning by itself - while the shaft is in his mouth, four times a second: where his inner lips and corners sit
@@ -2465,7 +2503,7 @@ namespace
 		}
 		if (r.learnGeo != r.beardHead.geo.get()) {   // his face (re)loaded: its lip vertices found again
 			r.learnGeo = r.beardHead.geo.get();
-			if (!boneLandmarks(r, r.learnLm, r.learnSk, &r.learnRest))
+			if (!boneLandmarks(r, r.learnLm, r.learnSk, &r.learnRest, r.learnBand))
 				r.learnLm[0] = -1;
 		}
 		if (r.learnLm[0] < 0)
@@ -2497,10 +2535,17 @@ namespace
 		auto&      vU = deep ? r.lUd : r.lU;
 		auto&      vL = deep ? r.lLd : r.lL;
 		auto&      vC = deep ? r.lCd : r.lC;
-		if (top > -1e8f && std::fabs(up.z - top) < 4.0f) { if (keep) vU.push_back(up.z - top); r.lastGapU = up.z - top; }
-		if (bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) { if (keep) vL.push_back(bot - lo.z); r.lastGapL = bot - lo.z; }
-		if (left < 1e8f && right > -1e8f)
-			if (const float c = 0.5f * ((left - cA.x) + (cB.x - right)); std::fabs(c) < 4.0f) { if (keep) vC.push_back(c); r.lastGapC = c; r.lastGapAt = g_clock; }
+		// 1.2.16b: read the same way as the calibration - each lip and corner whole (bandGaps); its one point only without
+		float bU, bL, bCl, bCr;
+		bandGaps(r, v, r.learnBand, hs, C, X, Y, Z, up, lo, cA, cB, bU, bL, bCl, bCr);
+		const float gU = bU < 4.0f ? bU : (top > -1e8f && std::fabs(up.z - top) < 4.0f) ? up.z - top : 1e9f;
+		const float gL = bL < 4.0f ? bL : (bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) ? bot - lo.z : 1e9f;
+		float       gC = (bCl < 4.0f && bCr < 4.0f) ? 0.5f * (bCl + bCr) : 1e9f;
+		if (gC > 1e8f && left < 1e8f && right > -1e8f)
+			if (const float c = 0.5f * ((left - cA.x) + (cB.x - right)); std::fabs(c) < 4.0f) gC = c;
+		if (gU < 1e8f) { if (keep) vU.push_back(gU); r.lastGapU = gU; }
+		if (gL < 1e8f) { if (keep) vL.push_back(gL); r.lastGapL = gL; }
+		if (gC < 1e8f) { if (keep) vC.push_back(gC); r.lastGapC = gC; r.lastGapAt = g_clock; }
 	}
 	// the scene over for him: what this one showed is kept (at least 10 seconds of readings with the shaft in his mouth)
 	void learnIdle(Receiver& r, Actor* act, bool sceneOn)
@@ -4679,7 +4724,7 @@ namespace
 			// them and sat right already - drawn in, its side walls folded in on themselves and stood apart from his lips.
 			// A Khajiit's: moved by the tuck itself (not made up for), its side lips left alone
 			const float tuckFollow = 1.0f;   // (1.2.16b: tested - the man's maw corners follow these nodes fully, not 28%: made up for, 0.3 pulled them in a whole unit and the maw went round)
-			const float tuck = r.mawKindC == 0 ? 0.0f : cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f);
+			const float tuck = r.mawKindC == 0 ? 0.0f : cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 25.0f, 0.0f, 1.0f);   // (1.2.16b: all of it by a quarter open - his corners close in on the shaft however wide his jaw is)
 			const DrivenBone* cornerB[2] = { nullptr, nullptr };
 			for (int i = 0; i < r.nspecs(); ++i)
 				if (r.bones[i].valid && r.bones[i].node) {
@@ -4694,8 +4739,8 @@ namespace
 					off += drop;
 				// (1.2.16b: the side lips' nodes too, at 40% - the maw's side walls stood out past his cheeks between the corners
 				// and the middle; each side drawn toward the other corner)
-				const int side = (q == 6 || q == 1 || q == 4) ? 0 : (q == 7 || q == 2 || q == 5) ? 1 : -1;
-				const float part = (q == 6 || q == 7) ? 1.0f : 0.0f;   // (1.2.16b: the corners only)
+				const int side = (q == 6 || q == 14) ? 0 : (q == 7 || q == 15) ? 1 : -1;
+				const float part = (q == 6 || q == 7 || q == 14 || q == 15) ? 1.0f : 0.0f;   // (1.2.16b: + his cheeks' nodes - the maw's side poked out through his cheek just behind the corner)
 				if (tuck > 0.0f && part > 0.0f && side >= 0 && cornerB[0] && cornerB[1]) {
 					const NiPoint3 me = cornerB[side]->node->world.translate, other = cornerB[1 - side]->node->world.translate;
 					NiPoint3       in = (other - me);

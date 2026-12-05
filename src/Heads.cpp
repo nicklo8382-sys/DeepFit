@@ -2121,6 +2121,10 @@ namespace Heads
 			c.upperLipDown = std::clamp(c.upperLipDown + 0.7f * eU, -2.0f, 3.0f);
 			if (eU > 0.0f) c.upperLipClose = std::clamp(c.upperLipClose * (1.0f + 0.5f * eU), 1.0f, 3.0f);
 		}
+		// 1.2.16b: a beast's maw - its teeth and gum stand right behind his upper lip: pushed up further than this it rose
+		// past them and his gum showed through his lip (a Khajiit's)
+		if (th.teethClear > 0.0f && c.upperLipMax > 1.3f)
+			c.upperLipMax = std::max(1.3f, std::min(c.upperLipMax, before.upperLipMax));
 		if (c.upperJawDown > 0.0f) {   // (a snout: see kSnoutLipDown - the sanity pass below caps them)
 			c.upperLipDown = std::min(c.upperLipDown, kSnoutLipDown);
 			c.upperLipClose = std::min(c.upperLipClose, kSnoutLipClose);
@@ -2172,6 +2176,9 @@ namespace Heads
 		if (okC && std::fabs(eC) > tol) {
 			if (eC > 0.0f) {   // the corners stand off the shaft's sides: closed in harder (a rigged head's carry more of their bone)
 				c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * eC), 1.0f, 4.0f);
+				// (1.2.16b: and may close in further - "Corners close in at most" was what held a Khajiit's corners out)
+				if (c.cornerCloseMax > 0.0f)
+					c.cornerCloseMax = std::clamp(c.cornerCloseMax + std::min(eC, st), 0.5f, 5.0f);
 				// (1.2.16b: a rigged head's corner strength is left as part 1 set it - raised here it went to 2, past the shaft)
 			} else   // inside its sides: the widen shape spreads them less than DeepFit thinks
 				c.widenUnits = std::clamp(c.widenUnits * (1.0f + 0.4f * eC), 0.5f, 10.0f);
@@ -2212,6 +2219,7 @@ namespace Heads
 		note("Throat swells per unit of shaft", before.throatShapeGain, c.throatShapeGain);
 		note("Throat swells at most", before.throatShapeMax, c.throatShapeMax);
 		note("Corners close", before.cornerClose, c.cornerClose);
+		note("Corners close at most", before.cornerCloseMax, c.cornerCloseMax);
 		note("Corner strength", before.rigCornerGain, c.rigCornerGain);
 		note("Corners spread units", before.widenUnits, c.widenUnits);
 		std::string skipped;
