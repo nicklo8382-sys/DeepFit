@@ -263,6 +263,7 @@ namespace
 		mutable Heads::Learned learnNow;
 		int                   learnLm[4]{ -1, -1, -1, -1 };
 		LmSkin                learnSk[4];   // 1.2.16
+		bool                  learnRest = false;   // 1.2.16: his lip points found on his face as made (else nothing is learned)
 		const void*           learnGeo = nullptr;
 		mutable Config        learnCfg;
 		mutable const Config* learnBase = nullptr;
@@ -1866,7 +1867,7 @@ namespace
 	// inner edge for the upper lip (the lips meet there) - with each one's skin (sk) so it is read where it is drawn.
 	// Without it (the shape measuring, whose reference numbers were taken that way): the nearest vertex.
 	std::vector<float> rigScore(const Receiver& r, const std::string& bone);   // (below)
-	bool boneLandmarks(Receiver& r, int lm[4], LmSkin* sk = nullptr)
+	bool boneLandmarks(Receiver& r, int lm[4], LmSkin* sk = nullptr, bool* restOut = nullptr)
 	{
 		const int spec[4] = { kUpperCenter, kBottomCenter, 6, 7 };
 		if (!r.head || !r.beardHead.geo || static_cast<int>(r.nspecs()) <= 7)
@@ -1877,25 +1878,33 @@ namespace
 		// 1.2.16: as made (no shapes), when the skin has them - else as his face is now
 		// (a copy is only used if it IS his face: most of it within a unit of his face as it is now - on High Poly Head's face
 		// the skin's copy holds no real positions, and his lip points were not found at all)
-		auto isHisFace = [&](const std::vector<NiPoint3>& c) {
+		float fSkin = -1.0f, fTri = -1.0f;   // (how much of each matched - for the log)
+		auto isHisFace = [&](const std::vector<NiPoint3>& c, float& frac) {
 			if (c.size() != v.size() || v.empty())
 				return false;
 			std::size_t close = 0, n = 0;
 			for (std::size_t i = 0; i < v.size(); i += 7, ++n)
-				if (len(c[i] - v[i]) < 1.0f) ++close;
-			return n > 0 && close * 10 >= n * 7;   // (70% - his mouth and brows may be moving)
+				if (len(c[i] - v[i]) < 0.5f) ++close;
+			frac = n ? static_cast<float>(close) / static_cast<float>(n) : 0.0f;
+			return frac >= 0.4f;   // (40% - his jaw, mouth, throat and brows may all be moving in a scene)
 		};
 		std::vector<NiPoint3> rp;
-		bool                  asMade = restVerts(r.beardHead.geo.get(), rp) && isHisFace(rp);
+		bool                  asMade = restVerts(r.beardHead.geo.get(), rp) && isHisFace(rp, fSkin);
 		if (!asMade && !r.beardHead.tri.empty()) {   // his .tri's own shape
 			static const std::vector<std::string> none;
 			TriFull t;
-			asMade = readTriFull(r.beardHead.tri, t, &none) && isHisFace(t.base);
+			asMade = readTriFull(r.beardHead.tri, t, &none) && isHisFace(t.base, fTri);
 			if (asMade)
 				rp = std::move(t.base);
 		}
+		if (!asMade && Config::get().debugLog)
+			logs::info("DeepFit: his face as made was not found ({} vertices; the skin's copy {}, his .tri {}) - his lip points are found on his face as it is now",
+				v.size(), fSkin < 0.0f ? std::string("not read") : std::format("{:.0f}% on his face", 100.0f * fSkin),
+				fTri < 0.0f ? std::string("not read") : std::format("{:.0f}% on his face", 100.0f * fTri));
 		if (asMade)
 			v = std::move(rp);
+		if (restOut)
+			*restOut = asMade;
 		const NiTransform& H = r.head->world;
 		std::vector<NiPoint3> w(v.size());
 		for (std::size_t i = 0; i < v.size(); ++i)
@@ -2022,8 +2031,10 @@ namespace
 			rep = nameOf(act) + ": DeepFit has no head profile for his head.";
 		else if (r.beardHead.tri.empty() || !r.beardHead.geo)
 			rep = nameOf(act) + ": his face has not been read yet - try again in a moment.";
-		else if (!boneLandmarks(r, lm))
+		else if (bool rest = false; !boneLandmarks(r, lm, nullptr, &rest))
 			rep = nameOf(act) + ": his lip bones were not found on his face (is he fitted? DeepFit fits men in scenes, or you on the Testing page).";
+		else if (!rest && r.inScene)   // 1.2.16: his face as made could not be read - measured with his mouth working it is wrong
+			rep = nameOf(act) + ": his face could not be read at rest while he is in a scene - measure his shapes outside a scene (nothing changed).";
 		else {
 			const auto m = measureAt(r.beardHead.tri, hs[r.profile], lm);
 			if (!m.ok)
@@ -2202,9 +2213,16 @@ namespace
 				g_cal.status = "Waiting - his face has not been read yet.";
 				return;
 			}
-			if (!boneLandmarks(r, g_cal.lm, g_cal.sk)) {
+			bool rest = false;
+			if (!boneLandmarks(r, g_cal.lm, g_cal.sk, &rest)) {
 				g_cal.state = 3;
 				g_cal.status = nameOf(act) + ": his lip bones were not found on his face.";
+				return;
+			}
+			if (!rest) {   // 1.2.16: found on his face as it is mid-scene they may be other parts of his mouth - not used
+				g_cal.state = 3;
+				g_cal.status = nameOf(act) + ": his face could not be read at rest, so where his lips are is not known for sure - nothing changed.";
+				logs::info("DeepFit: in-scene calibration - {}", g_cal.status);
 				return;
 			}
 			g_cal.state = 2;
@@ -2321,11 +2339,13 @@ namespace
 		}
 		if (r.learnGeo != r.beardHead.geo.get()) {   // his face (re)loaded: its lip vertices found again
 			r.learnGeo = r.beardHead.geo.get();
-			if (!boneLandmarks(r, r.learnLm, r.learnSk))
+			if (!boneLandmarks(r, r.learnLm, r.learnSk, &r.learnRest))
 				r.learnLm[0] = -1;
 		}
 		if (r.learnLm[0] < 0)
 			return;
+		if (!r.learnRest)   // 1.2.16: (his lips still read for OStrands - nothing learned from them)
+			keep = false;
 		std::vector<NiPoint3> v;
 		if (!dynVerts(r.beardHead.geo.get(), v))
 			return;
@@ -9706,9 +9726,9 @@ namespace
 						m.cornerRig = std::max(m.cornerRig, pk / std::max(h.rigUnits, 0.1f));
 					}
 			}
-		m.ok = m.jaw > 0.1f;
+		m.ok = m.jaw > 1.0f;   // (1.2.16: every head DeepFit knows opens 3-5 units - under 1, his lip points were not his lips)
 		if (!m.ok)
-			m.why = "his jaw shape does not open his lips at his lip bones";
+			m.why = std::format("his jaw shape opens his lips only {:.2f} units at the points found - they are not where his lips meet (nothing changed)", m.jaw);
 		return m;
 	}
 
