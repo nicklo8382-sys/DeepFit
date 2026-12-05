@@ -2201,6 +2201,12 @@ namespace Heads
 				th.nPre ? std::format("{:+.2f} past his neck", th.pre) : std::string("never reached"), th.nPre,
 				th.nPoke ? std::format("{:+.2f} past his neck", th.poke) : std::string("never reached"), th.nPoke);
 		}
+		// 1.2.16b: a snout's wrap / zip - its lips read pressed into the shaft with them on: they are eased off a step
+		// (rather than the lips pulled away by the other settings)
+		if (c.lipWrap > 0.0f && gapUp < -0.3f && gapLo < -0.3f && gapUp > -6.0f && gapLo > -6.0f)
+			c.lipWrap = std::max(0.0f, c.lipWrap - 0.1f);
+		if (c.lipZip > 0.0f && okC && gapCorner < -0.3f)
+			c.lipZip = std::max(0.0f, c.lipZip - 0.1f);
 		const std::string sane = sanity(h);
 		c.save();
 		std::string ch;
@@ -2222,6 +2228,8 @@ namespace Heads
 		note("Corners close at most", before.cornerCloseMax, c.cornerCloseMax);
 		note("Corner strength", before.rigCornerGain, c.rigCornerGain);
 		note("Corners spread units", before.widenUnits, c.widenUnits);
+		note("Lips wrap round the shaft", before.lipWrap, c.lipWrap);
+		note("Lips zip shut behind it", before.lipZip, c.lipZip);
 		std::string skipped;
 		if (!okU && !upIn && !snoutUp) skipped += " upper lip";
 		if (!okL && !jawIn) skipped += " lower lip";

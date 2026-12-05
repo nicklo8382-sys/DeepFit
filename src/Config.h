@@ -220,6 +220,8 @@ struct Config
 	float suckPulse = 0.0f;        // 1.2.16: held still or stroking slowly: his side lips, corners and cheeks pull in and let go now and then (units)
 	float suckRate = 1.4f;         //         seconds per pull
 	float cornerPull = 0.0f;       // 1.2.16: a snout's corners drawn forward onto the shaft by DF_CornerPull (units at full; 0 = off, the shape is not made)
+	float lipWrap = 0.0f;          // 1.2.16b: a snout's lips wrap round the shaft at the front - DF_LipWrap / DF_LipWrapOut, sized to the shaft (0-1; heads without the shapes ignore it)
+	float lipZip = 0.0f;           // 1.2.16b: ... and seal shut behind it from the corners forward - DF_LipZip, with the jaw (0-1)
 	float sideSeal = 0.0f;         // 1.2.16: a snout's side lips (its "Muzzle" bones) close together behind the shaft, along the jaw line (0-1; 1 = they meet)
 	float upperJawDown = 0.0f;     // 0.4.7: a beast's upper snout tilted down onto the shaft (0-1 of its DF_UpperJawDown; 1 = 10 degrees)
 	float upperLipDown = 0.6f;     // 0.3.3: the upper lip pulled down this far while the mouth is full (the lip morph peaks it up to the nose)

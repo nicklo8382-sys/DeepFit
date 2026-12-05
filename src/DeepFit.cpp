@@ -187,7 +187,11 @@ namespace
 	constexpr int         kLipBulge = kCornerPull + 1;     // 1.2.16: DF_LipBulge - his lips pushed out round a thicker part passing them (made on this PC)
 	constexpr int         kLipRollOut = kLipBulge + 1;     // 1.2.16: DF_LipRollOut - their edges turned out (dragged out with it)
 	constexpr int         kLipRollIn = kLipRollOut + 1;    // 1.2.16: DF_LipRollIn - their edges tucked in (pushed in with it)
-	constexpr int         kMorphs = kLipRollIn + 1;
+	constexpr int         kLipWrap = kLipRollIn + 1;      // 1.2.16b: DF_LipWrap - a snout's lips drawn in onto the shaft's line (the head's own shape)
+	constexpr int         kLipWrapOut = kLipWrap + 1;     // 1.2.16b: DF_LipWrapOut - ... pushed back out 4 units at 100 (with it: a ring the shaft's size)
+	constexpr int         kLipZip = kLipWrapOut + 1;      // 1.2.16b: DF_LipZip - behind the ring, the jaw's opening undone at the lips (sealed shut)
+	constexpr int         kMorphs = kLipZip + 1;
+	constexpr float       kWrapOutUnits = 4.0f;
 	constexpr const char* kMorphNames[kMorphs] = { "PPA_JawWide", "PPA_LipStretch", "PPA_LipWiden", "PPA_TH1", "PPA_TH2", "PPA_TH3",
 		"DF_ThroatFill1", "DF_ThroatFill2", "DF_ThroatFill3", "DF_ThroatFill4", "DF_ThroatFill5",
 		"DF_ThroatFill6", "DF_ThroatFill7", "DF_ThroatFill8", "DF_ThroatFill9", "DF_ThroatFill10",
@@ -202,7 +206,8 @@ namespace
 		"DF_ThroatRidge6", "DF_ThroatRidge7", "DF_ThroatRidge8", "DF_ThroatRidge9", "DF_ThroatRidge10",
 		"DF_ThroatKnob1", "DF_ThroatKnob2", "DF_ThroatKnob3", "DF_ThroatKnob4", "DF_ThroatKnob5",
 		"DF_ThroatKnob6", "DF_ThroatKnob7", "DF_ThroatKnob8", "DF_ThroatKnob9", "DF_ThroatKnob10",
-		"DF_LowerLipRound", "DF_UpperJawDown", "DF_CornerPull", "DF_LipBulge", "DF_LipRollOut", "DF_LipRollIn" };
+		"DF_LowerLipRound", "DF_UpperJawDown", "DF_CornerPull", "DF_LipBulge", "DF_LipRollOut", "DF_LipRollIn",
+		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip" };
 
 	// 0.4.4: DF_Throat / DF_ThroatWideT / DF_ThroatRidge / DF_ThroatKnob are 3 units at 100 in the head (were 1): every
 	// value DeepFit works out for them (in units x 100) is sent as a third, so a big bulge no longer hits MFEE's limit of
@@ -2152,7 +2157,8 @@ namespace
 		std::vector<float> vPre, vPoke;
 		bool               finish = false;   // "Finish now" pressed
 		float              teethClear = 0.0f;
-		int                pointUp = 0, pointLo = 0;   // 1.2.16b: readings taken from the lip point alone (the lip itself not over the shaft)
+		int                pointUp = 0, pointLo = 0;
+		std::vector<float> vUpP, vLoP;   // 1.2.16b: readings from the lip point alone - used only when the lip itself gave too few   // 1.2.16b: readings taken from the lip point alone (the lip itself not over the shaft)
 		double             loggedAt = -1e9;   // 1.2.16b: a beast's maw - its teeth stand at his lips: they sit this far off the shaft
 	};
 	int mawKind(TESNPC* base);   // (below)
@@ -2178,6 +2184,9 @@ namespace
 	void calibFinish(std::unique_lock<std::mutex>& lk)
 	{
 		g_cal.state = 3;
+		// 1.2.16b: each lip from its own readings (the lip itself) - its point alone only if those were too few
+		if (static_cast<int>(g_cal.vUp.size()) < kCalMin && g_cal.vUpP.size() > g_cal.vUp.size()) g_cal.vUp.swap(g_cal.vUpP);
+		if (static_cast<int>(g_cal.vLo.size()) < kCalMin && g_cal.vLoP.size() > g_cal.vLo.size()) g_cal.vLo.swap(g_cal.vLoP);
 		if (static_cast<int>(g_cal.vUp.size()) < kCalMin || static_cast<int>(g_cal.vLo.size()) < kCalMin) {
 			g_cal.status = g_cal.name + std::format(": only {} readings with the shaft under his lips - not enough to go on (at least {}). Try a scene with more of it in his mouth.",
 				std::min(g_cal.vUp.size(), g_cal.vLo.size()), kCalMin);
@@ -2305,11 +2314,23 @@ namespace
 		};
 		for (int q = 0; q < 2; ++q) {
 			const NiPoint3& ref = q ? lo : up;
+			// (1.2.16b: its front judged by the lip itself - the front 0.7 units of its middle. By its bone it was wrong both
+			// ways on High Poly Head: the lower lip's bone sits in front of the lip - none of it was read - and the upper
+			// lip's behind its edge - its lining inside the mouth was read, 1.9 into the shaft)
+			std::vector<NiPoint3> pts;
+			pts.reserve(band[q].size());
+			float front = -1e9f;
 			for (const auto& [vi, k] : band[q]) {
 				if (vi < 0 || static_cast<std::size_t>(vi) >= v.size())
 					continue;
 				const NiPoint3 p = at(vi, k);
-				if (std::fabs(p.x - ref.x) > 0.8f || p.y < ref.y - 0.05f)   // (the middle of the lip, and only its front - from its bone out)
+				if (std::fabs(p.x - ref.x) > 0.8f)
+					continue;
+				pts.push_back(p);
+				front = std::max(front, p.y);
+			}
+			for (const NiPoint3& p : pts) {
+				if (p.y < front - 0.7f)
 					continue;
 				float t = -1e9f, b = 1e9f;
 				for (auto& h : hs)
@@ -2374,6 +2395,7 @@ namespace
 			g_cal.vUp.clear(); g_cal.vLo.clear(); g_cal.vC.clear(); g_cal.vT.clear(); g_cal.vJaw.clear();
 			g_cal.samples = 0;
 			g_cal.pointUp = g_cal.pointLo = 0;
+			g_cal.vUpP.clear(); g_cal.vLoP.clear();
 			g_cal.loggedAt = -1e9;
 		}
 		if (act->GetFormID() != g_cal.who)
@@ -2412,9 +2434,9 @@ namespace
 		bandGaps(r, v, g_cal.band, hs, C, X, Y, Z, up, lo, cA, cB, bandUp, bandLo, bandL, bandR);
 		// (a reading over 4 units off is a lip point that is not on the shaft at that moment - not kept)
 		if (bandUp < 4.0f) g_cal.vUp.push_back(bandUp);
-		else if (top > -1e8f && std::fabs(up.z - top) < 4.0f) { g_cal.vUp.push_back(up.z - top); ++g_cal.pointUp; }   // (1.2.16b: none of the lip over the shaft at this moment - its point, as before)
+		else if (top > -1e8f && std::fabs(up.z - top) < 4.0f) { g_cal.vUpP.push_back(up.z - top); ++g_cal.pointUp; }   // (1.2.16b: none of the lip over the shaft at this moment - its point, as before)
 		if (bandLo < 4.0f) g_cal.vLo.push_back(bandLo);
-		else if (bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) { g_cal.vLo.push_back(bot - lo.z); ++g_cal.pointLo; }
+		else if (bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) { g_cal.vLoP.push_back(bot - lo.z); ++g_cal.pointLo; }
 		// 1.2.16: his lower lip where his jaw alone puts it - as drawn, less what his lip bone adds (a bone-moved lip only)
 		if (const auto& k = g_cal.sk[1]; bot < 1e8f && k.lipBone >= 0 && k.lipBone < r.nspecs() && r.bones[k.lipBone].valid && r.bones[k.lipBone].node &&
 		                                 r.bones[k.lipBone].parent) {
@@ -2443,7 +2465,7 @@ namespace
 			g_cal.name, g_cal.samples * 0.1, g_cal.samples < kCalMin ? " (needs at least 3 s)" : "", g_cal.vUp.size(), g_cal.vLo.size(), g_cal.vC.size());
 		if (g_clock - g_cal.loggedAt > 10.0) {   // 1.2.16b: its progress in the log too
 			g_cal.loggedAt = g_clock;
-			logs::info("DeepFit: in-scene calibration - {} s so far; readings: upper lip {} ({} from its point alone), lower lip {} ({}), corners {}", g_cal.samples / 10,
+			logs::info("DeepFit: in-scene calibration - {} s so far; readings from the lips themselves: upper {} (and {} from its point alone), lower {} (and {}), corners {}", g_cal.samples / 10,
 				g_cal.vUp.size(), g_cal.pointUp, g_cal.vLo.size(), g_cal.pointLo, g_cal.vC.size());
 		}
 	}
@@ -2793,6 +2815,16 @@ namespace
 					want[kMouthWide] = DeepFit::MegaMouthNow() ? 100.0f * cfg.mouthWideMax : 100.0f * std::clamp(out * cfg.mouthWideGain, 0.0f, cfg.mouthWideMax);
 					// 0.4.4: the lower lip's sides rounded out as the jaw opens (a U, not a diamond pinched at its sides)
 					want[kLowerRound] = 100.0f * cfg.lowerLipRound * std::clamp(want[0] / 100.0f, 0.0f, 1.0f);
+					// 1.2.16b: a snout's lips wrap round the shaft (a ring its own size, the lip margin outside it) and zip
+					// shut behind it with the jaw - coming in over the first 3 units of the shaft going in
+					if (cfg.lipWrap > 0.0f || cfg.lipZip > 0.0f) {
+						const float ins = std::clamp(depth / 3.0f, 0.0f, 1.0f);
+						const float rad = 0.25f * (height + width) + cfg.lipMargin;
+						const float wr = cfg.lipWrap * ins;
+						want[kLipWrap] = 100.0f * wr;
+						want[kLipWrapOut] = 100.0f * wr * rad / kWrapOutUnits;
+						want[kLipZip] = cfg.lipZip * ins * std::clamp(want[0], 0.0f, 100.0f);
+					}
 					// 0.4.7: a snout's upper jaw comes down onto the shaft as the jaw opens (heads with DF_UpperJawDown)
 					want[kUpperJaw] = 100.0f * cfg.upperJawDown * std::clamp(want[0] / 100.0f, 0.0f, 1.0f);
 				}
@@ -3403,7 +3435,7 @@ namespace
 			for (int i : { 6, 7 })
 				if (i < r.nspecs() && r.bones[i].valid)
 					in += std::max(0.0f, -target[i]) * 0.5f;
-			const float want = (cfg.cornerPull > 0.0f && DeepFit::MouthNow() && inMouth) ? std::clamp(100.0f * in * cfg.cornerPull, 0.0f, 100.0f) : 0.0f;
+			const float want = (cfg.cornerPull > 0.0f && DeepFit::MouthNow() && inMouth) ? std::clamp(100.0f * in * cfg.cornerPull * (1.0f - cfg.lipZip), 0.0f, 100.0f) : 0.0f;   // (1.2.16b: the zip does its job)
 			r.morph[kCornerPull] += (want - r.morph[kCornerPull]) * (1.0f - std::exp(-delta * 8.0f));
 		}
 		// 0.5.4: the tongue (DeepFit's mouths): pushed down as far as the shaft's underside is below its top, between the
