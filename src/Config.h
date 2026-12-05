@@ -210,6 +210,7 @@ struct Config
 	float jawFitShaft = 0.0f;      // 0.5.3: the jaw bones fit the shaft's underside at their own depth (0-1; the front bends up onto a sloping shaft)
 	float cornerClose = 1.0f;      // 0.5.2: the corners come in onto the shaft's sides this many times harder
 	float pullOutHold = 0.0f;      // 0.5.2: the mouth closes at most this slowly (seconds to close fully; 0 = off) - no snapping on the thin tip
+	float mawCornerTuck = 0.3f;    // 1.2.16: DeepFit's maw: its corners drawn in toward the middle as the jaw opens (units) - kept behind his face's corners
 	float lipSmooth = 0.0f;        // 0.4.9: each lip's bones smoothed against their neighbours (0-1; snouts - no spikes at the sides)
 	float lowerLipClose = 1.0f;    // 0.4.9: the lower lip comes up onto the shaft this many times harder (a gap under a canine's shaft)
 	float lipWave = 0.0f;          // 1.2.16: the lips ripple back along the jaw with each stroke - front first, the sides and corners after (units at a full-speed stroke)

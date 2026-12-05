@@ -3017,7 +3017,10 @@ namespace
 						// 0.5.1: the lower lip also feels the shaft a little further into the mouth ("Lower lip follows the shaft
 						// in"): a shaft sloping down into the mouth then draws the front of the lower lip (and the jaw) down to it
 						const float in = (d.z < 0.0f && spec.kind == Kind::Lip) ? cfg.lowerLipInward : 0.0f;
-						if (p.y > rh.y + slab || p.y < rh.y - slab - in)
+						// 1.2.16: the upper lip feels the shaft only from just behind its bone forward - a shaft rising into his
+						// mouth stood higher there, and the whole upper lip was lifted to it, off the shaft at his lips
+						const float back = (d.z > 0.0f && spec.kind == Kind::Lip) ? std::min(slab, 0.3f) : slab + in;
+						if (p.y > rh.y + slab || p.y < rh.y - back)
 							continue;
 						if (std::fabs(p.x * e.x + p.z * e.z) > lane)
 							continue;
@@ -4550,13 +4553,22 @@ namespace
 		{
 			static const char* kUp[] = { "Upper Lip Center", "Upper Lip Left", "Upper Lip Right", "Muzzle Upper Left", "Muzzle Upper Right" };
 			static const char* kLo[] = { "Bottom Lip Center", "Bottom Lip Left", "Bottom Lip Right", "Muzzle Lower Left", "Muzzle Lower Right", "Muzzle Jaw Left", "Muzzle Jaw Right" };
+			// 1.2.16: where each lip bone is DRAWN against its rest, in his head bone's space - a physics mod (SMP Head) moves
+			// the face's lip bones after DeepFit, a little behind it: the inside of his mouth, copying DeepFit's own values,
+			// arrived first and the top of it stood apart from his upper lip until the lip caught up
+			const NiTransform& HW = r.head->world;
+			const float        hsc = HW.scale > 1e-6f ? HW.scale : 1.0f;
 			auto avg = [&](const char* const* names, std::size_t n) {
 				NiPoint3 sum;
 				int      k = 0;
 				for (std::size_t q = 0; q < n; ++q)
 					for (int i = 0; i < r.nspecs(); ++i)
 						if (r.specs[i].name == names[q] && r.bones[i].valid && r.bones[i].node) {
-							sum += r.bones[i].node->local.translate - r.bones[i].restLocal;
+							const auto& b = r.bones[i];
+							if (b.parent)
+								sum += (HW.rotate.Transpose() * (b.node->world.translate - b.parent->world * b.restLocal)) * (1.0f / hsc);
+							else
+								sum += b.node->local.translate - b.restLocal;
 							++k;
 							break;
 						}
@@ -4564,8 +4576,28 @@ namespace
 			};
 			setMouth(4, avg(kUp, std::size(kUp)));
 			setMouth(5, avg(kLo, std::size(kLo)));
+			// 1.2.16: the maw's corners drawn in toward the middle of his mouth as his jaw opens - his face's skin folds in at its
+			// corners, the maw's lining did not, and its corners poked out past his
+			const float tuck = cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f);
+			const DrivenBone* cornerB[2] = { nullptr, nullptr };
+			for (int i = 0; i < r.nspecs(); ++i)
+				if (r.bones[i].valid && r.bones[i].node) {
+					if (r.specs[i].name == "Corner Lip Left") cornerB[0] = &r.bones[i];
+					else if (r.specs[i].name == "Corner Lip Right") cornerB[1] = &r.bones[i];
+				}
 			for (int q = 0; q < kMouthRimN; ++q) {   // 0.5.6: each of his lip bones on its own
-				setMouth(6 + q, avg(&kMouthRim[q], 1));
+				NiPoint3 off = avg(&kMouthRim[q], 1);
+				if (tuck > 0.0f && (q == 6 || q == 7) && cornerB[0] && cornerB[1]) {
+					const NiPoint3 me = cornerB[q - 6]->node->world.translate, other = cornerB[7 - q]->node->world.translate;
+					NiPoint3       in = (other - me);
+					const float    l = len(in);
+					if (l > 0.01f) {
+						const float hs = r.head->world.scale > 1e-6f ? r.head->world.scale : 1.0f;
+						// (its corner vertices follow this node about 28% - as his face's follow its corner bone - so it moves that much further)
+						off += (r.head->world.rotate.Transpose() * (in * (tuck / (0.28f * l)))) * (1.0f / hs);
+					}
+				}
+				setMouth(6 + q, off);
 			}
 			// 0.6.0: the lower teeth with his bottom lip itself (they were on the front of his jaw, which went further down
 			// than the lip - the lower teeth poked out through the bottom lip)

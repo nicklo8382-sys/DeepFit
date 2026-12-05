@@ -731,6 +731,8 @@ namespace DeepFit::Menu
 			ch |= Slider("Lips feel the shaft: across the lip", &c.lipLaneWidth, 0.2f, 3.0f, "%.2f units");
 			ch |= Slider("Lips round forward", &c.lipRound, 0.0f, 1.0f, "%.2f");
 			Help("How much the lips push forward into an O. Lower = less of a pucker, more of a wide-open mouth (1 = as before 0.3.8).");
+			ch |= Slider("Inside of the mouth: corners tucked in", &c.mawCornerTuck, 0.0f, 1.0f, "%.2f units");   // 1.2.16
+			Help("DeepFit's own mouth inside (the maw): how far its corners are drawn in toward the middle as his jaw opens, so they stay behind his lips' corners instead of poking out past them.");
 			ch |= Slider("Smooth the lips", &c.lipSmooth, 0.0f, 1.0f, "%.2f");
 			Help("Each lip's bones are evened out against the ones next to them, so no single bone pokes out further than its neighbours (a spike at the side of a snout). On people's lips (three bones each) the two side bones are eased toward halfway between the corner and the middle - softens a hard point just in from each corner.");
 
@@ -1548,12 +1550,12 @@ namespace DeepFit::Menu
 				again = true;
 			}
 			Help("The tongue's own look: natural, velvet (dense fine bumps, matte), smooth (glossy, a groove down the middle), rough (bumps and backward barbs, like a cat's), scaled (small overlapping scales), ridged (ridges across it, like DegenMaw's mouth), two-tone (a pale body, a darker tip) or dragon (rows of hard backward chevron scutes, a ridge down the middle, a bare dark tip - the default). Your face is built again when it changes.");
-			const char* teethNames[] = { T("As made"), T("Thick"), T("Fangs"), T("Extra fangs"), T("Brutal fangs"), T("Shark"), T("Serpent"), T("Tusks"), T("Werewolf"), T("Filed"), T("Human"), T("Hybrid") };
-			if (ImGuiMCP::Combo(T("Teeth"), &c.mawTeeth, teethNames, 12)) {
+			const char* teethNames[] = { T("As made"), T("Thick"), T("Fangs"), T("Extra fangs"), T("Brutal fangs"), T("Shark"), T("Serpent"), T("Tusks"), T("Werewolf"), T("Filed"), T("Human"), T("Hybrid"), T("Tegu") };
+			if (ImGuiMCP::Combo(T("Teeth"), &c.mawTeeth, teethNames, 13)) {
 				ch = true;
 				again = true;
 			}
-			Help("The maw's teeth: as made, thick (sturdier teeth), fangs (long fangs: a human's canines, a Khajiit's sabre canines, an Argonian's two long fangs a side), extra fangs (a second, smaller pair beside them - an Argonian gets one every third tooth), brutal fangs (huge, thick fangs with the rest sharpened to jagged points), shark (rows of serrated triangles, a second row behind), serpent (two long front fangs, the rest tiny), tusks (lower tusks curving up in front of the upper lip), werewolf (big canines, heavy shearing back teeth), filed (every tooth filed to a point) or human (an Argonian's or Khajiit's teeth shaped like a man's - flat front teeth, small canines, square back teeth; a human maw's are already) or hybrid (half and half: a man's flat front teeth with the beast's own fangs and back teeth). Your face is built again when it changes.");
+			Help("The maw's teeth: as made, thick (sturdier teeth), fangs (long fangs: a human's canines, a Khajiit's sabre canines, an Argonian's two long fangs a side), extra fangs (a second, smaller pair beside them - an Argonian gets one every third tooth), brutal fangs (huge, thick fangs with the rest sharpened to jagged points), shark (rows of serrated triangles, a second row behind), serpent (two long front fangs, the rest tiny), tusks (lower tusks curving up in front of the upper lip), werewolf (big canines, heavy shearing back teeth), filed (every tooth filed to a point) or human (an Argonian's or Khajiit's teeth shaped like a man's - flat front teeth, small canines, square back teeth; a human maw's are already) hybrid (half and half: a man's flat front teeth with the beast's own fangs and back teeth) or tegu (an Argonian's only - an omnivore lizard's: curved grabbing teeth at the front, a bigger pair like canines, blunt rounded crushing teeth at the back). Your face is built again when it changes.");
 			// 0.6.9f: the teeth's look
 			{
 				const char* looks[] = { T("Clean"), T("Slightly dirty"), T("Worn"), T("Gold caps"), T("Gappy"), T("Ivory"), T("Bone"), T("Pearl"), T("Nicotine"), T("Rotten"), T("Bloodstained"), T("Obsidian"), T("Silver caps"), T("Jewelled"), T("Tribal"), T("Glowing tips"), T("Venom") };
@@ -1565,10 +1567,10 @@ namespace DeepFit::Menu
 			}
 			// 0.6.9f: vampires' teeth - ticks
 			{
-				static const char* const vt[] = { "As made", "Thick", "Fangs", "Extra fangs", "Brutal fangs", "Shark", "Serpent", "Tusks", "Werewolf", "Filed", "Human", "Hybrid" };
+				static const char* const vt[] = { "As made", "Thick", "Fangs", "Extra fangs", "Brutal fangs", "Shark", "Serpent", "Tusks", "Werewolf", "Filed", "Human", "Hybrid", "Tegu" };
 				ImGuiMCP::Text("%s", T("Vampires' teeth"));
 				ImGuiMCP::PushID("vampteeth");
-				for (int i = 0; i < 12; ++i) {
+				for (int i = 0; i < 13; ++i) {
 					bool b = (c.vampTeeth >> i) & 1;
 					if (i % 4)
 						ImGuiMCP::SameLine();
@@ -1730,8 +1732,8 @@ namespace DeepFit::Menu
 			bool        ch = false;
 			const char* tongues[] = { T("Normal"), T("Long"), T("Forked"), T("Broad"), T("Pointed"), T("Thick"), T("Serpent") };
 			ch |= ImGuiMCP::Combo(T("Tongue"), &ed.tongue, tongues, 7);
-			const char* teethNames[] = { T("As made"), T("Thick"), T("Fangs"), T("Extra fangs"), T("Brutal fangs"), T("Shark"), T("Serpent"), T("Tusks"), T("Werewolf"), T("Filed"), T("Human"), T("Hybrid") };
-			ch |= ImGuiMCP::Combo(T("Teeth"), &ed.teeth, teethNames, 12);
+			const char* teethNames[] = { T("As made"), T("Thick"), T("Fangs"), T("Extra fangs"), T("Brutal fangs"), T("Shark"), T("Serpent"), T("Tusks"), T("Werewolf"), T("Filed"), T("Human"), T("Hybrid"), T("Tegu") };
+			ch |= ImGuiMCP::Combo(T("Teeth"), &ed.teeth, teethNames, 13);
 			const char* looks[] = { T("Clean"), T("Slightly dirty"), T("Worn"), T("Gold caps"), T("Gappy"), T("Ivory"), T("Bone"), T("Pearl"), T("Nicotine"), T("Rotten"), T("Bloodstained"), T("Obsidian"), T("Silver caps"), T("Jewelled"), T("Tribal"), T("Glowing tips"), T("Venom") };
 			ch |= ImGuiMCP::Combo(T("Teeth look"), &ed.look, looks, 17);
 			const char* styles[] = { T("Natural"), T("Ribbed"), T("Soft"), T("Pebbled"), T("Veined"), T("Reptile"), T("Dragon"), T("Human") };
