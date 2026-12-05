@@ -4568,7 +4568,9 @@ namespace
 			// arrived first and the top of it stood apart from his upper lip until the lip caught up
 			const NiTransform& HW = r.head->world;
 			const float        hsc = HW.scale > 1e-6f ? HW.scale : 1.0f;
-			auto avg = [&](const char* const* names, std::size_t n) {
+			// 1.2.16b: drawn for the upper lip only - the one that lagged. His lower lip, corners and cheeks are drawn steadily
+			// about 0.8 off DeepFit's own values (not a lag), and switching between the two made the maw's sides and corners jump
+			auto avg = [&](const char* const* names, std::size_t n, bool drawnOk = false) {
 				NiPoint3 sum;
 				int      k = 0;
 				for (std::size_t q = 0; q < n; ++q)
@@ -4577,7 +4579,7 @@ namespace
 							const auto& b = r.bones[i];
 							const NiPoint3 set = b.node->local.translate - b.restLocal;
 							NiPoint3       use = set;
-							if (b.parent) {
+							if (b.parent && drawnOk) {
 								// 1.2.16b: drawn - but only while it stays near what DeepFit set (a physics lag is a fraction of a
 								// unit). Further off, the drawn bone is not the one his face's skin follows (an Argonian's inner
 								// mouth tore along its sides): DeepFit's own value is used, and it is logged
@@ -4596,7 +4598,7 @@ namespace
 						}
 				return k ? sum * (1.0f / static_cast<float>(k)) : NiPoint3();
 			};
-			setMouth(4, avg(kUp, std::size(kUp)));
+			setMouth(4, avg(kUp, std::size(kUp), true));
 			setMouth(5, avg(kLo, std::size(kLo)));
 			// 1.2.16: the maw's corners drawn in toward the middle of his mouth as his jaw opens - his face's skin folds in at its
 			// corners, the maw's lining did not, and its corners poked out past his
@@ -4617,7 +4619,7 @@ namespace
 					else if (r.specs[i].name == "Corner Lip Right") cornerB[1] = &r.bones[i];
 				}
 			for (int q = 0; q < kMouthRimN; ++q) {   // 0.5.6: each of his lip bones on its own
-				NiPoint3 off = avg(&kMouthRim[q], 1);
+				NiPoint3 off = avg(&kMouthRim[q], 1, q <= 2 || q == 8 || q == 9);   // (the upper lip's and a snout's upper muzzle)
 				// (1.2.16b: the side lips' nodes too, at 40% - the maw's side walls stood out past his cheeks between the corners
 				// and the middle; each side drawn toward the other corner)
 				const int side = (q == 6 || q == 1 || q == 4) ? 0 : (q == 7 || q == 2 || q == 5) ? 1 : -1;
