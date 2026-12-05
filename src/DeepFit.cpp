@@ -286,6 +286,9 @@ namespace
 		double                popAt = -1e9;      // the last time a knot / flared head popped out of his lips
 		float                 teethOpenCur = 0.0f;      // 1.2.7: the teeth-open modifier as held (eased)
 		double                rigLogAt = 0.0;           // 1.2.12: (debug) the rig morphs last logged
+		int                   mawKindC = -2;          // 1.2.16b: which of DeepFit's maws fits his face (mawKind; -2 not looked yet)
+		double                mawKindAt = -1e9;
+		double                mawOffLogAt = -1e9;     // 1.2.16b
 		int                   mouthSquint = -1;         // 1.2.12: his mouth opens its teeth with it (1), not (0), not looked yet (-1)
 		bool                  toldMouth = false;
 		int                   found = 0;
@@ -2127,7 +2130,9 @@ namespace
 		bool               throat = false;
 		std::vector<float> vPre, vPoke;
 		bool               finish = false;   // "Finish now" pressed
+		float              teethClear = 0.0f;   // 1.2.16b: a beast's maw - its teeth stand at his lips: they sit this far off the shaft
 	};
+	int mawKind(TESNPC* base);   // (below)
 	std::mutex g_calLock;
 	SceneCal   g_cal;
 	constexpr int kCalMin = 30;   // (readings every 0.1 s with the shaft in his mouth: at least three seconds of it)
@@ -2173,6 +2178,7 @@ namespace
 		th.poke = th.nPoke >= kCalMin ? median(g_cal.vPoke) : 0.0f;
 		th.nJaw = static_cast<int>(g_cal.vJaw.size());
 		th.jawGap = th.nJaw >= kCalMin ? median(g_cal.vJaw) : 0.0f;
+		th.teethClear = g_cal.teethClear;
 		Heads::ApplySceneCalibration(static_cast<std::size_t>(prof), gUp, gLo, gC, sT, step, th, rep);
 		lk.lock();
 		g_cal.status = std::format("{} ({} readings over the scene, {:.1f} s with the shaft in his mouth) - ", who, n, n * 0.1) + rep;
@@ -2290,6 +2296,10 @@ namespace
 			g_cal.who = act->GetFormID();
 			g_cal.profile = r.profile;
 			g_cal.name = nameOf(act);
+			{
+				const int mk = mawKind(act->GetActorBase());   // 0 Argonian, 3 / 4 Khajiit
+				g_cal.teethClear = (mk == 0 || mk == 3 || mk == 4) ? 0.5f : 0.0f;
+			}
 			g_cal.startedAt = g_cal.lastAt = g_clock;
 			g_cal.vUp.clear(); g_cal.vLo.clear(); g_cal.vC.clear(); g_cal.vT.clear(); g_cal.vJaw.clear();
 			g_cal.samples = 0;
@@ -4565,10 +4575,22 @@ namespace
 					for (int i = 0; i < r.nspecs(); ++i)
 						if (r.specs[i].name == names[q] && r.bones[i].valid && r.bones[i].node) {
 							const auto& b = r.bones[i];
-							if (b.parent)
-								sum += (HW.rotate.Transpose() * (b.node->world.translate - b.parent->world * b.restLocal)) * (1.0f / hsc);
-							else
-								sum += b.node->local.translate - b.restLocal;
+							const NiPoint3 set = b.node->local.translate - b.restLocal;
+							NiPoint3       use = set;
+							if (b.parent) {
+								// 1.2.16b: drawn - but only while it stays near what DeepFit set (a physics lag is a fraction of a
+								// unit). Further off, the drawn bone is not the one his face's skin follows (an Argonian's inner
+								// mouth tore along its sides): DeepFit's own value is used, and it is logged
+								const NiPoint3 drawn = (HW.rotate.Transpose() * (b.node->world.translate - b.parent->world * b.restLocal)) * (1.0f / hsc);
+								const float    off = len(drawn - set);
+								if (off <= 0.75f)
+									use = drawn;
+								else if (Config::get().debugLog && g_clock - r.mawOffLogAt > 2.0) {
+									r.mawOffLogAt = g_clock;
+									logs::info("DeepFit: inner mouth - {} drawn {:.2f} off where DeepFit set it - DeepFit's value used", names[q], off);
+								}
+							}
+							sum += use;
 							++k;
 							break;
 						}
@@ -4578,7 +4600,16 @@ namespace
 			setMouth(5, avg(kLo, std::size(kLo)));
 			// 1.2.16: the maw's corners drawn in toward the middle of his mouth as his jaw opens - his face's skin folds in at its
 			// corners, the maw's lining did not, and its corners poked out past his
-			const float tuck = cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f);
+			// 1.2.16b: a man's maw only (its corners follow these nodes about 28%). An Argonian's lining is weighted fully to
+			// them and sat right already - drawn in, its side walls folded in on themselves and stood apart from his lips.
+			// A Khajiit's: moved by the tuck itself (not made up for), its side lips left alone
+			if (r.mawKindC == -2 || g_clock - r.mawKindAt > 5.0) {
+				r.mawKindC = act ? mawKind(act->GetActorBase()) : -1;
+				r.mawKindAt = g_clock;
+			}
+			const bool  manMaw = r.mawKindC == 1 || r.mawKindC == 2;
+			const float tuckFollow = manMaw ? 0.28f : 1.0f;
+			const float tuck = r.mawKindC == 0 ? 0.0f : cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f);
 			const DrivenBone* cornerB[2] = { nullptr, nullptr };
 			for (int i = 0; i < r.nspecs(); ++i)
 				if (r.bones[i].valid && r.bones[i].node) {
@@ -4587,14 +4618,18 @@ namespace
 				}
 			for (int q = 0; q < kMouthRimN; ++q) {   // 0.5.6: each of his lip bones on its own
 				NiPoint3 off = avg(&kMouthRim[q], 1);
-				if (tuck > 0.0f && (q == 6 || q == 7) && cornerB[0] && cornerB[1]) {
-					const NiPoint3 me = cornerB[q - 6]->node->world.translate, other = cornerB[7 - q]->node->world.translate;
+				// (1.2.16b: the side lips' nodes too, at 40% - the maw's side walls stood out past his cheeks between the corners
+				// and the middle; each side drawn toward the other corner)
+				const int side = (q == 6 || q == 1 || q == 4) ? 0 : (q == 7 || q == 2 || q == 5) ? 1 : -1;
+				const float part = (q == 6 || q == 7) ? 1.0f : manMaw ? 0.4f : 0.0f;
+				if (tuck > 0.0f && part > 0.0f && side >= 0 && cornerB[0] && cornerB[1]) {
+					const NiPoint3 me = cornerB[side]->node->world.translate, other = cornerB[1 - side]->node->world.translate;
 					NiPoint3       in = (other - me);
 					const float    l = len(in);
 					if (l > 0.01f) {
 						const float hs = r.head->world.scale > 1e-6f ? r.head->world.scale : 1.0f;
 						// (its corner vertices follow this node about 28% - as his face's follow its corner bone - so it moves that much further)
-						off += (r.head->world.rotate.Transpose() * (in * (tuck / (0.28f * l)))) * (1.0f / hs);
+						off += (r.head->world.rotate.Transpose() * (in * (part * tuck / (tuckFollow * l)))) * (1.0f / hs);
 					}
 				}
 				setMouth(6 + q, off);

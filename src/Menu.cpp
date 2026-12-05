@@ -1066,99 +1066,74 @@ namespace DeepFit::Menu
 					pending = 0;
 				return yes;
 			};
-			// 1.2.16: how to do it, step by step (open until closed)
-			if (ImGuiMCP::CollapsingHeader(T("How to calibrate - step by step###calhow"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
-				static const char* const steps[] = {
-					"1. Choose who: open the console, click him, close it (no one picked: you). He shows under \"Who\" below.",
-					"2. Start an oral scene (OStim or SexLab) with him taking the shaft, and go to a steady blowjob animation - one that keeps the shaft in his mouth and does not keep changing pose or speed.",
-					"3. Press \"Fit this scene (both parts)\" below (or part 2's \"Watch this scene\" if his head's shapes are already measured).",
-					"4. Leave it running for at least 20 seconds with the shaft in his mouth - the longer the better: it keeps every reading and uses the middle one, so a bad moment does not count.",
-					"5. Finish it: press \"Finish now\", or let the scene end (climax or stop it). What it changed shows under each part.",
-					"6. Look at him in the next scene. Better: run it again in another scene to refine. Worse: press \"Undo the last calibration\". Happy: tick \"Lock this head's settings\".",
-				};
-				for (const char* st : steps)
-					ImGuiMCP::TextWrapped("%s", T(st));
+			// 1.2.16b: the page is the steps - each with its own buttons, the long explanations in the (?) tips
+			const ImGuiMCP::ImVec4 stepCol{ 0.55f, 0.8f, 1.0f, 1.0f };
+			auto step = [&](const char* title) {
 				ImGuiMCP::Spacing();
-				ImGuiMCP::TextWrapped("%s", T("Calibration gets a head close enough - nothing beats your own eye for the last touches. If something is still slightly off: tick \"Lock this head's settings\" and fine-tune it with the sliders on the Lips and Mouth pages. Then \"Save his head's settings as its group's default\" to give every head of that group the same start, and fine-tune single heads after that (a follower's, or anyone who looks a little different)."));
-				ImGuiMCP::Spacing();
-				const ImGuiMCP::ImVec4 warn{ 1.0f, 0.6f, 0.3f, 1.0f };
-				ImGuiMCP::TextColored(warn, "%s", T("Good to know"));
-				static const char* const notes[] = {
-					"- After updating DeepFit, start a new scene (or load a save) before calibrating: his lip points are found when his face is first fitted, and a scene already running keeps the old ones.",
-					"- Bad readings are also learned: if a head came out wrong (lips lifted off the shaft, the jaw hanging too far open, the inside of the mouth apart from the lips), undo or reset it, then clear its rows on the Schlong shaping page (\"Clear this row\", or \"Forget every row of this group\") - or they keep pulling it back.",
-					"- \"His face could not be read at rest\" means nothing was changed - DeepFit could not be sure where his lips are. Tell the author (with DeepFit.log, debug log on).",
-					"- One character and one head at a time. A head you have tuned by hand can be locked first so calibration leaves it alone.",
-				};
-				for (const char* st : notes)
-					ImGuiMCP::TextWrapped("%s", T(st));
-				ImGuiMCP::Spacing();
-			}
-			// 1.2.16: one loaded character - the one picked in the console, else you - and the head he really has on
-			ImGuiMCP::SeparatorText(T("Who"));
+				ImGuiMCP::TextColored(stepCol, "%s", T(title));
+			};
+			const int  tp = DeepFit::CalibrationTargetProfile();
+			const bool running = DeepFit::SceneCalibrationRunning();
+			static bool asDefault = false, allHeads = false, throat = true;
+
 			ImGuiMCP::TextWrapped("%s", DeepFit::CalibrationTargetText().c_str());
-			ImGuiMCP::TextWrapped("%s", T("Calibration works on one character: the one picked in the console (open it, click him, close it), else you. His head is the one he really has on - vanilla, High Poly Head, COR, UBE... - and the settings go to that head's profile."));
-			const int tp = DeepFit::CalibrationTargetProfile();
-			// 1.2.16: both parts in one go - his head's shapes now, then the rest of this scene watched (lips and throat)
-			if (tp >= 0 && !DeepFit::SceneCalibrationRunning()) {
-				if (confirmed(6, "Fit this scene (both parts)", "Calibrate his head now, then watch the rest of this scene and fit his lips and throat? (Undo puts them back)")) {
+			Help("Calibration works on one character: the one picked in the console (open it, click him, close it), else you. His head is the one he really has on - vanilla, High Poly Head, COR, UBE... - and the settings go to that head's profile.");
+			if (tp < 0)
+				ImGuiMCP::TextDisabled("%s", T("His head has no DeepFit head profile - nothing to calibrate."));
+
+			// the whole thing in one press
+			ImGuiMCP::SeparatorText(T("Full run"));
+			if (tp >= 0 && !running) {
+				if (confirmed(6, "Full run (steps 2 and 4 together)", "Calibrate his head now, then watch the rest of this scene and fit his lips and throat? (Undo puts them back)")) {
 					DeepFit::RequestHeadCalibration(false, false, false);
 					DeepFit::StartSceneCalibration(true);
 				}
-				Help("Part 1 (his head's shapes, without the feel settings) right away, then part 2 with his throat for the rest of the scene - the results show under each part. Start it before or during a scene.");
-			}
-			if (ImGuiMCP::CollapsingHeader(T("1. From his head's shapes (any time)###cal1"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
-				ImGuiMCP::TextWrapped("%s", T("Finds his lips on his real face (the vertices at his lip bones) and measures how far his head's jaw-open, widen and stretch shapes move them there, and on a rigged head how much of a corner bone its corner shape carries. It sets Jaw / Lips / Corners units per 100 (and the corner strength on a rigged head), scaled from High Poly Head's human man. It does not need oral - it reads his head's shapes, not the shaft - so it finishes straight away, even at the start of a scene or outside one. DeepFit only has to have his face loaded: any scene, or you on the Testing page (if he has not been, it waits until he is)."));
-				ImGuiMCP::TextWrapped("%s", T("What it does not set: how tight the lips sit, how far they stretch past the shaft, how hard the corners close - taste, best judged by eye in a scene (or by part 2)."));
-				static bool feel = false, asDefault = false, allHeads = false;
-				ImGuiMCP::Checkbox(T("Also set the feel settings (best guess)"), &feel);
-				Help("The reach and closing settings too (how far the lips and corners may move, close in, stretch past the shaft...). An Argonian or a Khajiit takes them from DeepFit's own Argonian / Khajiit head as shipped; anyone else from High Poly Head's human man as you have it, scaled to how wide his mouth is - unless his mouth is far wider or narrower than a man's (a custom beast race's snout): then they are left alone. More likely to need tuning by eye after.");
-				ImGuiMCP::Checkbox(T("Also make it his head group's default"), &asDefault);
-				Help("His head's settings also become its group's default (Heads\\Groups). A group is one head DeepFit ships and the copies made from it - e.g. Argonian (High Poly Head) with the Children of the Hist Argonian - so men and women, and humans, Argonians and Khajiit, never share one. Heads ticked to follow the group take it.");
+				Help("Step 2 (his head's shapes) right away, then step 4 with his throat for the rest of the scene. Press it during a steady blowjob animation, then do steps 5 and 6.");
+			} else if (running)
+				ImGuiMCP::TextDisabled("%s", T("Watching the scene - see step 4."));
+
+			ImGuiMCP::SeparatorText(T("Step by step"));
+			step("1. Pick who");
+			ImGuiMCP::TextWrapped("%s", T("Open the console, click him, close it. No one picked: you."));
+
+			step("2. Calibrate his head");
+			Help("Finds his lips on his real face and measures how far his head's jaw-open, widen and stretch shapes move them. Sets Jaw / Lips / Corners units (and corner strength on a rigged head). It reads his head's shapes, not the shaft, so it finishes at once - any time his face is loaded (any scene, or you on the Testing page). It does not set taste: how tight the lips sit or how hard the corners close - step 4 and your eye do that.");
+			if (tp >= 0) {
+				if (confirmed(1, "Calibrate his head", allHeads ? "Calibrate his head and apply it to EVERY head of its group? (Undo puts them back)"
+				                                                : "Calibrate his head? Its mouth settings are replaced (Undo puts them back)."))
+					DeepFit::RequestHeadCalibration(feel, asDefault, allHeads);
+				ImGuiMCP::SameLine();
+				ImGuiMCP::Checkbox(T("Feel settings too"), &feel);
+				Help("The reach and closing settings too (how far the lips and corners may move, close in, stretch past the shaft...). An Argonian or a Khajiit takes them from DeepFit's own Argonian / Khajiit head as shipped; anyone else from High Poly Head's human man as you have it, scaled to how wide his mouth is. More likely to need tuning by eye after.");
+				ImGuiMCP::Checkbox(T("Make it his group's default"), &asDefault);
+				Help("His head's settings also become its group's default (Heads\\Groups). A group is one head DeepFit ships and the copies made from it - e.g. Argonian (High Poly Head) with the Children of the Hist Argonian. Heads ticked to follow the group take it.");
 				if (asDefault) {
-					ImGuiMCP::Checkbox(T("Also apply it to every head of the group"), &allHeads);
+					ImGuiMCP::SameLine();
+					ImGuiMCP::Checkbox(T("Apply to every head of the group"), &allHeads);
 					Help("Every head of his group takes the new default - heads you have fine-tuned included (Undo puts them back).");
 				} else
 					allHeads = false;
-				if (tp >= 0) {
-					if (confirmed(1, "Calibrate his head", allHeads ? "Calibrate his head and apply it to EVERY head of its group? (Undo puts them back)"
-					                                                : "Calibrate his head? Its mouth settings are replaced (Undo puts them back)."))
-						DeepFit::RequestHeadCalibration(feel, asDefault, allHeads);
-					if (const std::string st = DeepFit::HeadCalibrationStatus(); !st.empty())
-						ImGuiMCP::TextWrapped("%s", st.c_str());
-					if (tp < static_cast<int>(heads.size())) {
-						auto& h = heads[tp];
-						bool  lockIt = h.locked;   // 1.2.16
-						if (ImGuiMCP::Checkbox(T("Lock this head's settings"), &lockIt))
-							Heads::SetLocked(static_cast<std::size_t>(tp), lockIt);
-						Help("Locked: calibrating (both parts), group defaults and learning never change this head - your own tuning stays as it is. You can still change its sliders yourself.");
-						bool  follow = h.followGroup;
-						if (ImGuiMCP::Checkbox(T("His head follows its group's default"), &follow))
-							Heads::SetFollowGroup(static_cast<std::size_t>(tp), follow);
-						Help("On: his head takes its group's default whenever that is calibrated or saved, with its own measured mouth settings over them. Off: it keeps its own settings (a head you have fine-tuned).");
-						if (confirmed(2, "Save his head's settings as its group's default", "Make these the group's default? The heads following it take them (Undo puts them back)."))
-							Heads::SaveAsGroupDefault(static_cast<std::size_t>(tp), report);
-					}
-				} else
-					ImGuiMCP::TextDisabled("%s", T("His head has no DeepFit head profile - nothing to calibrate."));
-			}   // (1.)
+				if (const std::string st = DeepFit::HeadCalibrationStatus(); !st.empty())
+					ImGuiMCP::TextWrapped("%s", st.c_str());
+			}
 
-			if (ImGuiMCP::CollapsingHeader(T("2. In a scene (finer)###cal2"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
-				ImGuiMCP::TextWrapped("%s", T("Do part 1 first, then start this before or during a scene (the one picked in the console, else you). DeepFit watches his mouth for the whole scene: every tenth of a second the shaft is in his mouth, it reads how far his inner upper lip, inner lower lip and corners sit from the shaft (+ = off it, - = pressed into it)."));
-				ImGuiMCP::TextWrapped("%s", T("When the scene ends (or you press Finish now) it takes the middle reading of each - so a crooked moment or the shaft half out does not pull it - and nudges his head's settings toward lips that sit on the shaft: Jaw units, each lip pulled down / pushed up and how hard it closes, the corners closing (and corner strength on a rigged head) and their spread."));
-				ImGuiMCP::TextWrapped("%s", T("It needs at least 3 seconds with the shaft in his mouth. The longer and steadier the scene, the further it may move a setting in one go. A lip found far off the shaft (a snout's corners) is left alone. It shows every reading and every setting it changed (old -> new). Run it again in another scene to refine."));
-				ImGuiMCP::TextWrapped("%s", T("It changes his head's settings (the head profile), not one character's own. \"Undo the last calibration\" below covers both parts."));
-				const bool running = DeepFit::SceneCalibrationRunning();
-				static bool throat = true;   // 1.2.16
-				if (!running)
-					ImGuiMCP::Checkbox(T("Also calibrate his throat"), &throat);
-				Help("On deep strokes it also checks whether the shaft's front pokes out through his neck (his face mesh as it is, with the throat's swelling). Poking out just before the swelling starts: \"Throat starts at\" comes sooner. Poking out along the swelling: it swells more per unit of shaft (and may swell further). His neck standing well clear of the shaft (over a unit): it swells less. Needs at least 3 seconds of deep strokes.");
+			step("3. Start the scene");
+			ImGuiMCP::TextWrapped("%s", T("An oral scene (OStim or SexLab) with him taking the shaft. Go to a steady blowjob animation - one that keeps the shaft in his mouth."));
+			Help("After updating DeepFit, start a new scene (or load a save) first: his lip points are found when his face is first fitted, and a scene already running keeps the old ones.");
+
+			step("4. Watch it - 20 seconds or more");
+			Help("Every tenth of a second the shaft is in his mouth, DeepFit reads how far his upper lip, lower lip and corners sit from the shaft. At the end it takes the middle reading of each - a bad moment does not count - and nudges his head's settings toward lips that sit on the shaft. The longer and steadier, the further it may move a setting in one go (it needs at least 3 seconds). A lip found far off the shaft is left alone.");
+			if (tp >= 0) {
 				if (!running) {
 					if (confirmed(5, "Watch this scene", "Watch his mouth for the rest of this scene, then adjust his head's settings? (Undo puts them back)"))
 						DeepFit::StartSceneCalibration(throat);
+					ImGuiMCP::SameLine();
+					ImGuiMCP::Checkbox(T("His throat too"), &throat);
+					Help("On deep strokes it also checks whether the shaft pokes out through his neck, and sets where the throat starts swelling and how much. Needs at least 3 seconds of deep strokes.");
 				} else {
 					if (ImGuiMCP::Button(T("Finish now")))
 						DeepFit::FinishSceneCalibration();
-					Help("Use what has been seen so far (at least 3 seconds with the shaft in his mouth) and set his head now, without waiting for the scene to end.");
+					Help("Use what has been seen so far and set his head now. Or let the scene end (climax or stop it).");
 					ImGuiMCP::SameLine();
 					if (ImGuiMCP::Button(T("Stop")))
 						DeepFit::CancelSceneCalibration();
@@ -1166,6 +1141,43 @@ namespace DeepFit::Menu
 				}
 				if (const std::string st = DeepFit::SceneCalibrationStatus(); !st.empty())
 					ImGuiMCP::TextWrapped("%s", st.c_str());
+			}
+
+			step("5. Check him in the next scene");
+			ImGuiMCP::TextWrapped("%s", T("Better but not there: steps 3 and 4 again. Worse: undo. Happy: lock it."));
+			if (Heads::CanUndoCalibration()) {
+				if (confirmed(4, "Undo the last calibration", "Put back what the last calibration changed?"))
+					Heads::UndoCalibration(report);
+				ImGuiMCP::SameLine();
+			}
+			if (tp >= 0 && tp < static_cast<int>(heads.size())) {
+				bool lockIt = heads[tp].locked;
+				if (ImGuiMCP::Checkbox(T("Lock this head's settings"), &lockIt))
+					Heads::SetLocked(static_cast<std::size_t>(tp), lockIt);
+				Help("Locked: calibrating, group defaults and learning never change this head. You can still change its sliders yourself.");
+			}
+
+			step("6. Fine-tune by eye (optional)");
+			Help("Calibration gets a head close enough - nothing beats your own eye for the last touches. Lock the head, fine-tune it with the sliders on the Lips and Mouth pages, then save it as its group's default to give every head of that group the same start. Fine-tune single heads after that (a follower's, or anyone who looks a little different).");
+			ImGuiMCP::TextWrapped("%s", T("Lips and Mouth pages, then share it with his group:"));
+			if (tp >= 0 && tp < static_cast<int>(heads.size())) {
+				if (confirmed(2, "Save as his group's default", "Make these the group's default? The heads following it take them (Undo puts them back)."))
+					Heads::SaveAsGroupDefault(static_cast<std::size_t>(tp), report);
+				ImGuiMCP::SameLine();
+				bool follow = heads[tp].followGroup;
+				if (ImGuiMCP::Checkbox(T("His head follows its group"), &follow))
+					Heads::SetFollowGroup(static_cast<std::size_t>(tp), follow);
+				Help("On: his head takes its group's default whenever that is calibrated or saved, with its own measured mouth settings over them. Off: it keeps its own settings (a head you have fine-tuned).");
+			}
+
+			if (ImGuiMCP::CollapsingHeader(T("Good to know###calnotes"))) {
+				static const char* const notes[] = {
+					"- Bad readings are learned too: if a head came out wrong, undo or reset it, then clear its rows on the Schlong shaping page (\"Clear this row\" or \"Forget every row of this group\") - or they keep pulling it back.",
+					"- \"His face could not be read at rest\" means nothing was changed - DeepFit could not be sure where his lips are. Tell the author (with DeepFit.log, debug log on).",
+					"- One character and one head at a time. It changes his head's profile, not one character's own.",
+				};
+				for (const char* st : notes)
+					ImGuiMCP::TextWrapped("%s", T(st));
 			}
 
 			// 1.2.16: learning by itself - now on the Schlong shaping page
@@ -1184,11 +1196,6 @@ namespace DeepFit::Menu
 						Heads::ImportHead(static_cast<std::size_t>(tp), files[n], report);
 			}
 
-			if (Heads::CanUndoCalibration()) {
-				ImGuiMCP::Separator();
-				if (confirmed(4, "Undo the last calibration", "Put back what the last calibration changed?"))
-					Heads::UndoCalibration(report);
-			}
 			if (!report.empty()) {
 				ImGuiMCP::Separator();
 				ImGuiMCP::TextWrapped("%s", report.c_str());
