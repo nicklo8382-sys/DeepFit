@@ -1046,13 +1046,31 @@ namespace
 	// upper lip never moved (the inside of his mouth, on DeepFit's own nodes, did). Not read yet: every part, as before.
 	void faceSkinBones(const Receiver& r, NiAVObject* root, std::unordered_set<const NiAVObject*>& out)
 	{
-		if (auto* g = r.beardHead.geo.get(); g && g->parent) {
-			static thread_local std::vector<NiAVObject*> buf(1024);
-			const int n = readSkinBones(g->GetGeometryRuntimeData().skinInstance.get(), buf.data(), static_cast<int>(buf.size()));
-			for (int i = 0; i < n; ++i)
-				out.insert(buf[i]);
-			if (n > 0)
+		// (found again each time - the face mesh DeepFit read can be an old one after his face is rebuilt, still on the old
+		// copies: the biggest mesh on his face skinned to an upper lip bone is his head - a beard has a few hundred vertices)
+		static thread_local std::vector<NiAVObject*> buf(1024);
+		BSGeometry*  best = nullptr;
+		std::uint32_t bestN = 0;
+		traverse(faceRoot(root), [&](NiAVObject* o) {
+			auto* g = o ? o->AsGeometry() : nullptr;
+			if (!g || !o->parent)
 				return;
+			auto*     si = g->GetGeometryRuntimeData().skinInstance.get();
+			auto*     sp = si ? si->skinPartition.get() : nullptr;
+			const int n = readSkinBones(si, buf.data(), static_cast<int>(buf.size()));
+			bool      lip = false;
+			for (int k = 0; k < n && !lip; ++k)
+				lip = buf[k] && matchSpecGuarded(buf[k], r.specs) == kUpperCenter;
+			if (lip && sp && sp->vertexCount > bestN) {
+				bestN = sp->vertexCount;
+				best = g;
+			}
+		});
+		if (best) {
+			const int n = readSkinBones(best->GetGeometryRuntimeData().skinInstance.get(), buf.data(), static_cast<int>(buf.size()));
+			for (int k = 0; k < n; ++k)
+				out.insert(buf[k]);
+			return;
 		}
 		skinnedBones(root, out);
 	}
