@@ -222,6 +222,8 @@ namespace
 		std::uint16_t bone[4]{};
 		float         w[4]{};
 		bool          ok = false;
+		int           lipBone = -1;   // 1.2.16: his lip bone moves this vertex (spec index) - the bone itself is read (below)
+		float         lipWt = 0.0f;   // 1.2.16: ... this much of it
 	};
 	struct Receiver
 	{
@@ -1843,6 +1845,17 @@ namespace
 		}
 		return true;
 	}
+	// 1.2.16: where his lip is, for the readings: on a head whose lips DeepFit moves by bones, the lip bone itself (where
+	// DeepFit put the lip) - the vertices along the lip's inner edge follow it only part way (half, on High Poly Head), so
+	// read there his lip seemed 1-2 units inside the shaft while it sat on it, and calibration lifted it off; a rigged
+	// head's (its lips moved by shapes): the vertex as drawn
+	NiPoint3 drawnAt(const Receiver& r, const NiPoint3& meshP, const struct LmSkin& k);
+	NiPoint3 lipReadAt(const Receiver& r, const NiPoint3& meshP, const LmSkin& k)
+	{
+		if (k.lipBone >= 0 && k.lipBone < r.nspecs() && r.bones[k.lipBone].valid && r.bones[k.lipBone].node)
+			return r.bones[k.lipBone].node->world.translate;
+		return drawnAt(r, meshP, k);
+	}
 	// where a vertex of his face is drawn: skinned (k.ok), else as the face sits on his head (a rigged head - its lips move by
 	// its shapes, already in the vertices)
 	NiPoint3 drawnAt(const Receiver& r, const NiPoint3& meshP, const LmSkin& k)
@@ -1987,9 +2000,11 @@ namespace
 							pick = -2;   // (taken)
 						}
 					}
-				if (pick >= 0)
+				if (pick >= 0) {
 					lm[q] = pick;
-				else if (pick == -2) {
+					sk[q].lipBone = spec[q];
+					sk[q].lipWt = pw;
+				} else if (pick == -2) {
 				} else   // (his lip bone moves none of them - a rigged head: its lips move by its shapes) - the nearest, skinned all the same
 					sk[q] = useB ? b2 : a;
 				// (a skin whose rest position is not on the face as drawn is not used)
@@ -2072,6 +2087,7 @@ namespace
 		// 1.2.16: the whole scene is watched - every reading kept, the middle one (median) used at the end, so a bad moment
 		// (a crooked angle, the shaft half out) does not pull it
 		std::vector<float> vUp, vLo, vC, vT;
+		std::vector<float> vJaw;   // 1.2.16: his lower lip where his jaw alone puts it
 		int                samples = 0;
 		// 1.2.16: the throat (when ticked): how far the shaft's front pokes out past the outside of his neck - just before
 		// where the throat starts swelling (vPre: the swelling starts too deep), and along the swelling bands (vPoke)
@@ -2122,6 +2138,8 @@ namespace
 		th.nPoke = static_cast<int>(g_cal.vPoke.size());
 		th.pre = th.nPre >= kCalMin ? median(g_cal.vPre) : 0.0f;
 		th.poke = th.nPoke >= kCalMin ? median(g_cal.vPoke) : 0.0f;
+		th.nJaw = static_cast<int>(g_cal.vJaw.size());
+		th.jawGap = th.nJaw >= kCalMin ? median(g_cal.vJaw) : 0.0f;
 		Heads::ApplySceneCalibration(static_cast<std::size_t>(prof), gUp, gLo, gC, sT, step, th, rep);
 		lk.lock();
 		g_cal.status = std::format("{} ({} readings over the scene, {:.1f} s with the shaft in his mouth) - ", who, n, n * 0.1) + rep;
@@ -2240,7 +2258,7 @@ namespace
 			g_cal.profile = r.profile;
 			g_cal.name = nameOf(act);
 			g_cal.startedAt = g_cal.lastAt = g_clock;
-			g_cal.vUp.clear(); g_cal.vLo.clear(); g_cal.vC.clear(); g_cal.vT.clear();
+			g_cal.vUp.clear(); g_cal.vLo.clear(); g_cal.vC.clear(); g_cal.vT.clear(); g_cal.vJaw.clear();
 			g_cal.samples = 0;
 		}
 		if (act->GetFormID() != g_cal.who)
@@ -2261,7 +2279,7 @@ namespace
 			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
 		};
 		auto lipAt = [&](int q) {   // 1.2.16: where his lip point is drawn (its skin - the bones DeepFit moves)
-			const NiPoint3 d = drawnAt(r, v[g_cal.lm[q]], g_cal.sk[q]) - C;
+			const NiPoint3 d = lipReadAt(r, v[g_cal.lm[q]], g_cal.sk[q]) - C;
 			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
 		};
 		NiPoint3 cA = lipAt(2), cB = lipAt(3);
@@ -2278,6 +2296,16 @@ namespace
 		// (a reading over 4 units off is a lip point that is not on the shaft at that moment - not kept)
 		if (top > -1e8f && std::fabs(up.z - top) < 4.0f) g_cal.vUp.push_back(up.z - top);
 		if (bot < 1e8f && std::fabs(bot - lo.z) < 4.0f) g_cal.vLo.push_back(bot - lo.z);
+		// 1.2.16: his lower lip where his jaw alone puts it - as drawn, less what his lip bone adds (a bone-moved lip only)
+		if (const auto& k = g_cal.sk[1]; bot < 1e8f && k.lipBone >= 0 && k.lipBone < r.nspecs() && r.bones[k.lipBone].valid && r.bones[k.lipBone].node &&
+		                                 r.bones[k.lipBone].parent) {
+			const auto&    b = r.bones[k.lipBone];
+			const NiPoint3 add = (b.node->world.translate - b.parent->world * b.restLocal) * k.lipWt;
+			const NiPoint3 d = drawnAt(r, v[g_cal.lm[1]], k) - add - C;
+			const float    jz = dot(d, Z);
+			if (std::fabs(bot - jz) < 6.0f)
+				g_cal.vJaw.push_back(bot - jz);
+		}
 		if (left < 1e8f && right > -1e8f)
 			if (const float c = 0.5f * ((left - cA.x) + (cB.x - right)); std::fabs(c) < 4.0f) g_cal.vC.push_back(c);
 		{   // the shaft's height at the lips
@@ -2363,7 +2391,7 @@ namespace
 			if (r.learnLm[q] < 0 || static_cast<std::size_t>(r.learnLm[q]) >= v.size())
 				return;
 		auto lipAt = [&](int q) {   // 1.2.16: where his lip point is drawn (its skin - the bones DeepFit moves)
-			const NiPoint3 d = drawnAt(r, v[r.learnLm[q]], r.learnSk[q]) - C;
+			const NiPoint3 d = lipReadAt(r, v[r.learnLm[q]], r.learnSk[q]) - C;
 			return NiPoint3(dot(d, X), dot(d, Y), dot(d, Z));
 		};
 		const NiPoint3 up = lipAt(0), lo = lipAt(1);
@@ -4521,8 +4549,10 @@ namespace
 			// 1.2.16: held still or stroking slowly (the sucking pulse's own "slow"), he licks harder and his tongue rises
 			// onto the shaft's underside
 			const float slowK = r.tongueLicks ? r.suckK : 0.0f;
+			// (1.2.16: at most a quarter further than before when slow - pushed up to 1.8 times as far, the front of an
+			// Argonian's tongue pulled away from its back half, which stays with the floor of his mouth)
 			const float want = r.tongueLicks && cfgT.tongueLick > 0.0f ?
-			                       cfgT.tongueLick * 0.5f * (1.0f + 0.8f * slowK) * (1.0f + std::sin(static_cast<float>(g_clock) * 2.0f * 3.14159f * cfgT.tongueLickRate)) : 0.0f;
+			                       cfgT.tongueLick * 0.5f * (1.0f + 0.25f * slowK) * (1.0f + std::sin(static_cast<float>(g_clock) * 2.0f * 3.14159f * cfgT.tongueLickRate)) : 0.0f;
 			r.tongueFwd += (want - r.tongueFwd) * (1.0f - std::exp(-delta * 8.0f));
 			const NiTransform& H = r.head->world;
 			const float        hs = H.scale > 1e-6f ? H.scale : 1.0f;
@@ -4531,7 +4561,7 @@ namespace
 			// tongue alone was pushed while the floor went with the jaw, and they went through each other)
 			// (0.6.2: the push alone again - the tongue's own weights already carry it with the jaw; 0.5.9's throat mouth had
 			// put the whole floor of the mouth on the tongue's bone, and adding the jaw dropped tongue and all through his chin)
-			r.mouthNodes[3]->local.translate = (H.rotate.Transpose() * (r.fz * (-r.tongueCur + 0.3f * slowK * cfgT.tongueLick) + r.fy * r.tongueFwd)) * (1.0f / hs);
+			r.mouthNodes[3]->local.translate = (H.rotate.Transpose() * (r.fz * (-r.tongueCur + 0.15f * slowK * cfgT.tongueLick) + r.fy * r.tongueFwd)) * (1.0f / hs);
 		}
 		for (auto& n : r.mouthNodes)
 			n->world = r.head->world * n->local;
@@ -7380,14 +7410,15 @@ namespace
 				p = dh->LookupForm<BGSHeadPart>(0x8A9 + kind, kMawPlugin);
 		return p;
 	}
-	BGSTextureSet* teethTex(int kind, int look)   // nullptr: an older DeepFit.esp
+	BGSTextureSet* teethTex(int kind, int look, int teethV = 0)   // nullptr: an older DeepFit.esp
 	{
-		const int race = kind == 0 ? 2 : (kind == 3 || kind == 4) ? 1 : 0;
+		// (1.2.16: an Argonian's human and hybrid teeth (10, 11) are a man's teeth laid along his snout - the human texture)
+		const int race = (kind == 0 && teethV >= 10) ? 0 : kind == 0 ? 2 : (kind == 3 || kind == 4) ? 1 : 0;
 		const int lk = std::clamp(look, 0, kLooks - 1), i = race * kLooks + lk;
 		if (!g_teethTex[i])
 			if (auto* dh = TESDataHandler::GetSingleton())
 				g_teethTex[i] = dh->LookupForm<BGSTextureSet>(lk < 5 ? 0x8C4 + race * 5 + lk : 0x8D3 + race * 12 + lk - 5, kMawPlugin);
-		return g_teethTex[i] ? g_teethTex[i] : lk ? teethTex(kind, 0) : nullptr;   // (an older DeepFit.esp: clean)
+		return g_teethTex[i] ? g_teethTex[i] : lk ? teethTex(kind, 0, teethV) : nullptr;   // (an older DeepFit.esp: clean)
 	}
 	BGSTextureSet* mawTexOr(int style)   // 0.6.9: the chosen texture set (the natural one if this DeepFit.esp lacks it)
 	{
@@ -7780,7 +7811,7 @@ namespace
 			};
 			set(g_mawParts[kind * 5], mawTexOr(cfg.mawStyle));
 			for (int v = 0; v < kTeethKinds; ++v)   // 0.6.9f: the teeth's look
-				set(mawTeeth(kind, v), teethTex(kind, cfg.teethLook));
+				set(mawTeeth(kind, v), teethTex(kind, cfg.teethLook, v));
 			for (int t = 0; t < 7; ++t) {   // (the tip layer wears the tongue's texture)
 				set(mawTongue(kind, t), g_tongueTex[std::clamp(cfg.mawTongueTex, 0, 7)]);
 				set(mawTip(kind, t), g_tongueTex[std::clamp(cfg.mawTongueTex, 0, 7)]);
@@ -8623,7 +8654,7 @@ namespace
 					lk.root = root;
 					lk.tintAt = g_clock;
 					const bool tx = mawTexFound();   // its own textures, on its geometry only
-					tintMawOn(root, [&](int part) { return m.col[part]; }, m.tipA, tx ? g_mawTex[m.mawTex] : nullptr, tx ? g_tongueTex[m.tongueTex] : nullptr, teethTex(kind, m.look), m.bright, m.wet);
+					tintMawOn(root, [&](int part) { return m.col[part]; }, m.tipA, tx ? g_mawTex[m.mawTex] : nullptr, tx ? g_tongueTex[m.tongueTex] : nullptr, teethTex(kind, m.look, m.teeth), m.bright, m.wet);
 				}
 			}
 		}

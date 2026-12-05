@@ -25,6 +25,10 @@ namespace Heads
 		bool  on = false;
 		float pre = 0.0f, poke = 0.0f;
 		int   nPre = 0, nPoke = 0;
+		// 1.2.16 (not the throat - read with it): where his jaw alone puts his lower lip against the shaft (its shapes and
+		// jaw bones, not his lip bone) - how far his lower jaw is open past the shaft (+) - and how many readings
+		float jawGap = 0.0f;
+		int   nJaw = 0;
 	};
 }
 struct RigBone

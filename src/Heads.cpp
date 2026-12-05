@@ -1457,7 +1457,7 @@ namespace Heads
 			c.jawUnits = ref.cfg.jawUnits * m.jaw / ref.m.jaw;
 			if (m.widen > 0.05f) c.widenUnits = ref.cfg.widenUnits * m.widen / ref.m.widen;
 			if (m.stretch > 0.05f) c.lipUnits = ref.cfg.lipUnits * m.stretch / ref.m.stretch;
-			c.rigCornerGain = (rigged && m.cornerRig > 0.01f) ? std::clamp(0.8f / m.cornerRig, 1.0f, 5.0f) : 1.0f;
+			c.rigCornerGain = (rigged && m.cornerRig > 0.01f) ? std::clamp(0.45f / m.cornerRig, 1.0f, 2.5f) : 1.0f;   // (1.2.16: 0.8 gave COR 2.84 - square, boxy corners; 1.5 looked right)
 			if (!feel)
 				return;
 			const float s = beast ? 1.0f : std::clamp(m.span / ref.m.span, 0.6f, 1.6f);   // how wide its mouth is against High Poly Head's man
@@ -1795,6 +1795,8 @@ namespace Heads
 		++g_shapingStamp;
 	}
 
+	constexpr float kSnoutLipDown = 1.0f;    // 1.2.16: furthest a snout's upper lip bones are pulled down
+	constexpr float kSnoutLipClose = 2.6f;   //         and how hard its upper lip closes at most
 	void ApplyLearned(Config& c, const Learned& l, float deep, bool rigged)
 	{
 		if (!l.set())
@@ -1802,6 +1804,10 @@ namespace Heads
 		deep = std::clamp(deep, 0.0f, 1.0f);
 		const float up = l.up + l.upD * deep, lo = l.lo + l.loD * deep, corner = l.corner + l.cornerD * deep;
 		c.upperLipDown += up;   // (+ = further down onto the shaft)
+		// 1.2.16: a snout's upper lip bones sit on its sides - pulled down hard they drag the whole front of the snout down
+		// with them (stretched from the nose). The front comes down by tilting the upper jaw instead (calibration).
+		if (c.upperJawDown > 0.0f)
+			c.upperLipDown = std::min(c.upperLipDown, kSnoutLipDown);
 		if (lo >= 0.0f)
 			c.lowerLipUp += lo;
 		else {   // the lower lip pressed into the shaft: the jaw drops further with it (a rigged head: the lip itself may go further), the lip pushed up less
@@ -2051,6 +2057,11 @@ namespace Heads
 				if (c.upperLipDown > 0.8f) set("Upper lip pulled down", c.upperLipDown, 0.8f);
 				if (c.upperLipMax < 1.8f) set("Upper lip: furthest it moves", c.upperLipMax, 1.8f);
 				if (c.lowerLipMax < 2.5f) set("Lower lip: furthest it moves", c.lowerLipMax, 2.5f);
+				if (c.rigCornerGain > 2.5f) set("Corner strength", c.rigCornerGain, 2.0f);   // 1.2.16
+			}
+			if (h.cfg.upperJawDown > 0.0f) {   // a snout (kSnoutLipDown)
+				if (c.upperLipDown > kSnoutLipDown) set("Upper lip pulled down", c.upperLipDown, kSnoutLipDown);
+				if (c.upperLipClose > kSnoutLipClose) set("Upper lip closes", c.upperLipClose, kSnoutLipClose);
 			}
 			if (c.throatShape && c.throatShapeGain < 0.8f) set("Throat swells per unit of shaft", c.throatShapeGain, 1.0f);
 			if (c.minOpen > 1.0f) set("Lips open at least", c.minOpen, 1.0f);
@@ -2083,7 +2094,9 @@ namespace Heads
 		const bool   rigged = !h.rig.empty();
 		// the jaw: both lips off the shaft - it opens further than DeepFit thinks it does (its units up); the lower lip
 		// pressed into the shaft with nothing left to bring up - it opens less (down)
-		if (eU > tol && eL > tol)
+		const bool snoutJawRead = c.upperJawDown > 0.0f && th.nJaw >= 30;   // (1.2.16: a snout's jaw is set from its own reading below)
+		if (snoutJawRead) {
+		} else if (eU > tol && eL > tol)
 			c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * std::min(eU, eL) / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
 		else if (eL < -tol && c.lowerLipUp <= 0.01f)
 			c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * eL / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
@@ -2101,7 +2114,26 @@ namespace Heads
 			c.upperLipDown = std::clamp(c.upperLipDown + 0.7f * eU, -2.0f, 3.0f);
 			if (eU > 0.0f) c.upperLipClose = std::clamp(c.upperLipClose * (1.0f + 0.5f * eU), 1.0f, 3.0f);
 		}
-		if (std::fabs(eL) > tol) {   // the lower lip up onto it
+		if (c.upperJawDown > 0.0f) {   // (a snout: see kSnoutLipDown - the sanity pass below caps them)
+			c.upperLipDown = std::min(c.upperLipDown, kSnoutLipDown);
+			c.upperLipClose = std::min(c.upperLipClose, kSnoutLipClose);
+		}
+		// 1.2.16: a snout (its upper jaw tilts down): the upper lip standing off the shaft (up to 3 units - the front of the
+		// snout held up over it) once its lip bones are pulled down as far as they go, or read too far off to trust them -
+		// the whole upper jaw tilts down further onto the shaft (1 = 10 degrees; about 0.2 a unit, a step at a time)
+		const bool snoutUp = c.upperJawDown > 0.0f && gapUp > tgt + tol && gapUp < 3.0f && (c.upperLipDown >= kSnoutLipDown - 0.05f || !okU);
+		if (snoutUp)
+			c.upperJawDown = std::clamp(c.upperJawDown + std::min(0.2f * (gapUp - tgt), 0.4f * st), 0.0f, 1.0f);
+		// 1.2.16: a snout - its lower jaw is what meets the shaft: where the jaw alone puts the lower lip (not its lip bone,
+		// which can push the lip up while the jaw hangs open below it). Open past the shaft: the jaw opens less for the same
+		// shaft (Jaw units up); short of it, with the lip pressed in: more. Its lip bone is then left as it is.
+		std::string jawNote;
+		if (snoutJawRead) {
+			const float eJ = std::clamp(th.jawGap - tgt, -st, st);
+			if (eJ > tol || (eJ < -tol && eL < -tol))
+				c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * eJ / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
+			jawNote = std::format(" His jaw alone opens {:+.2f} past the shaft ({} readings).", th.jawGap, th.nJaw);
+		} else if (std::fabs(eL) > tol) {   // the lower lip up onto it
 			c.lowerLipUp = std::clamp(c.lowerLipUp + 0.7f * eL, 0.0f, 3.0f);
 			if (eL > 0.0f) c.lowerLipClose = std::clamp(c.lowerLipClose * (1.0f + 0.5f * eL), 1.0f, 3.0f);
 		}
@@ -2124,7 +2156,7 @@ namespace Heads
 		if (okC && std::fabs(eC) > tol) {
 			if (eC > 0.0f) {   // the corners stand off the shaft's sides: closed in harder (a rigged head's carry more of their bone)
 				c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * eC), 1.0f, 4.0f);
-				if (rigged) c.rigCornerGain = std::clamp(c.rigCornerGain * (1.0f + 0.5f * eC), 0.5f, 5.0f);
+				if (rigged) c.rigCornerGain = std::clamp(c.rigCornerGain * (1.0f + 0.5f * eC), 0.5f, std::max(2.0f, before.rigCornerGain));   // (1.2.16: past 2 the corners went square)
 			} else   // inside its sides: the widen shape spreads them less than DeepFit thinks
 				c.widenUnits = std::clamp(c.widenUnits * (1.0f + 0.4f * eC), 0.5f, 10.0f);
 		}
@@ -2154,6 +2186,7 @@ namespace Heads
 		note("Upper lip pulled down", before.upperLipDown, c.upperLipDown);
 		note("Upper lip closes", before.upperLipClose, c.upperLipClose);
 		note("Upper lip: furthest it moves", before.upperLipMax, c.upperLipMax);
+		note("Upper jaw tilts down (snouts)", before.upperJawDown, c.upperJawDown);
 		note("Lower lip pushed up", before.lowerLipUp, c.lowerLipUp);
 		note("Lower lip closes", before.lowerLipClose, c.lowerLipClose);
 		note("Jaw drops with the lower lip", before.jawFollow, c.jawFollow);
@@ -2166,14 +2199,14 @@ namespace Heads
 		note("Corner strength", before.rigCornerGain, c.rigCornerGain);
 		note("Corners spread units", before.widenUnits, c.widenUnits);
 		std::string skipped;
-		if (!okU && !upIn) skipped += " upper lip";
+		if (!okU && !upIn && !snoutUp) skipped += " upper lip";
 		if (!okL && !jawIn) skipped += " lower lip";
 		if (gapCorner != 0.0f && !okC) skipped += " corners";
 		report = std::format("{}: upper lip {:+.2f}, lower lip {:+.2f}, corners {} off the shaft (aim {:.2f}). {}{}", h.name, gapUp, gapLo,
 			gapCorner != 0.0f ? std::format("{:+.2f}", gapCorner) : std::string("not measured"), tgt,
 			ch.empty() ? std::string("Nothing changed.") : "Changed: " + ch + ". Run it again in another scene to refine.",
 			skipped.empty() ? std::string() : " Left alone (found over 1.5 units off the shaft - its lip points may not fit this head, e.g. a snout):" + skipped + ".");
-		report += thNote + sane;
+		report += jawNote + thNote + sane;
 		logs::info("DeepFit: in-scene calibration - {}", report);
 		return true;
 	}
