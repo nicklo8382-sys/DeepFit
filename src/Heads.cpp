@@ -2062,6 +2062,9 @@ namespace Heads
 			if (h.cfg.upperJawDown > 0.0f) {   // a snout (kSnoutLipDown)
 				if (c.upperLipDown > kSnoutLipDown) set("Upper lip pulled down", c.upperLipDown, kSnoutLipDown);
 				if (c.upperLipClose > kSnoutLipClose) set("Upper lip closes", c.upperLipClose, kSnoutLipClose);
+				// 1.2.16b: its jaw bones dropped further than the inside of the mouth can stretch - it tears along its sides
+				if (c.jawFollow > 1.2f) set("Jaw drops with the lower lip", c.jawFollow, 1.0f);
+				if (c.jawFollowMax > 3.5f) set("Jaw drops at most", c.jawFollowMax, 3.2f);
 			}
 			if (c.throatShape && c.throatShapeGain < 0.8f) set("Throat swells per unit of shaft", c.throatShapeGain, 1.0f);
 			if (c.minOpen > 1.0f) set("Lips open at least", c.minOpen, 1.0f);
@@ -2138,6 +2141,9 @@ namespace Heads
 			const float eLip = okL ? std::clamp(gapLo - tgt, -st, st) : 0.0f;
 			if (th.teethClear > 0.0f && eLip > tol)
 				c.lowerLipUp = std::clamp(c.lowerLipUp + 0.7f * eLip, 0.0f, 3.0f);
+			// (1.2.16b: the jaw clear of the shaft but the lip pressed into it - his lip closes less hard)
+			if (eJ >= -tol && eLip < -tol)
+				c.lowerLipClose = std::clamp(c.lowerLipClose * (1.0f + 0.3f * eLip), 1.0f, 3.0f);
 			if (eJ > tol || (eJ < -tol && eL < -tol))
 				c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * eJ / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
 			jawNote = std::format(" His jaw alone opens {:+.2f} past the shaft ({} readings).", th.jawGap, th.nJaw);
@@ -2148,7 +2154,9 @@ namespace Heads
 		// 1.2.16: the lower lip pressed well into the shaft (the shaft running through his lower jaw - a snout's jaw shape
 		// opens only so far): his jaw bones drop further with the lower lip ("Jaw drops with the lower lip" up, and "Jaw
 		// drops at most" if it runs out). A pressed-in reading is trusted up to 6 units (one standing far OFF it is not).
-		const bool jawIn = gapLo < -0.3f && gapLo > -6.0f;
+		// (1.2.16b: not a snout whose jaw was read: its jaw already clears the shaft - its lower lip is pressed in by its own lip
+		// bone, not a jaw opened too little. Raising the jaw's drop there each run tore the inside of the mouth apart)
+		const bool jawIn = !snoutJawRead && gapLo < -0.3f && gapLo > -6.0f;
 		if (jawIn) {
 			const float need = tgtL - gapLo;   // (how far the lower jaw has to come down)
 			if (rigged) {

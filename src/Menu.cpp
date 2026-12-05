@@ -732,6 +732,8 @@ namespace DeepFit::Menu
 			ch |= Slider("Lips round forward", &c.lipRound, 0.0f, 1.0f, "%.2f");
 			Help("How much the lips push forward into an O. Lower = less of a pucker, more of a wide-open mouth (1 = as before 0.3.8).");
 			ch |= Slider("Inside of the mouth: corners tucked in", &c.mawCornerTuck, 0.0f, 1.0f, "%.2f units");   // 1.2.16
+			ch |= Slider("Inside of the mouth: top raised", &c.mawTopLift, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
+			ch |= Slider("Inside of the mouth: bottom lowered", &c.mawBottomDrop, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
 			Help("DeepFit's own mouth inside (the maw): how far its corners are drawn in toward the middle as his jaw opens, so they stay behind his lips' corners instead of poking out past them.");
 			ch |= Slider("Smooth the lips", &c.lipSmooth, 0.0f, 1.0f, "%.2f");
 			Help("Each lip's bones are evened out against the ones next to them, so no single bone pokes out further than its neighbours (a spike at the side of a snout). On people's lips (three bones each) the two side bones are eased toward halfway between the corner and the middle - softens a hard point just in from each corner.");

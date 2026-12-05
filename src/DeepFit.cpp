@@ -4570,6 +4570,11 @@ namespace
 			const float        hsc = HW.scale > 1e-6f ? HW.scale : 1.0f;
 			// 1.2.16b: drawn for the upper lip only - the one that lagged. His lower lip, corners and cheeks are drawn steadily
 			// about 0.8 off DeepFit's own values (not a lag), and switching between the two made the maw's sides and corners jump
+			if (r.mawKindC == -2 || g_clock - r.mawKindAt > 5.0) {
+				r.mawKindC = act ? mawKind(act->GetActorBase()) : -1;
+				r.mawKindAt = g_clock;
+			}
+			const bool manMaw = r.mawKindC == 1 || r.mawKindC == 2;   // (1.2.16b: drawn for a man's maw only - a snout's tore at its sides)
 			auto avg = [&](const char* const* names, std::size_t n, bool drawnOk = false) {
 				NiPoint3 sum;
 				int      k = 0;
@@ -4579,17 +4584,19 @@ namespace
 							const auto& b = r.bones[i];
 							const NiPoint3 set = b.node->local.translate - b.restLocal;
 							NiPoint3       use = set;
-							if (b.parent && drawnOk) {
+							if (b.parent && drawnOk && manMaw) {
 								// 1.2.16b: drawn - but only while it stays near what DeepFit set (a physics lag is a fraction of a
 								// unit). Further off, the drawn bone is not the one his face's skin follows (an Argonian's inner
 								// mouth tore along its sides): DeepFit's own value is used, and it is logged
 								const NiPoint3 drawn = (HW.rotate.Transpose() * (b.node->world.translate - b.parent->world * b.restLocal)) * (1.0f / hsc);
 								const float    off = len(drawn - set);
-								if (off <= 0.75f)
-									use = drawn;
-								else if (Config::get().debugLog && g_clock - r.mawOffLogAt > 2.0) {
+								// (1.2.16b: blended, not switched - his upper lip is drawn a steady 0.75 or so off and a hard limit
+								// there flipped the maw between the two every frame)
+								const float w = std::clamp((1.5f - off) / 0.75f, 0.0f, 1.0f);
+								use = set + (drawn - set) * w;
+								if (w < 1.0f && Config::get().debugLog && g_clock - r.mawOffLogAt > 2.0) {
 									r.mawOffLogAt = g_clock;
-									logs::info("DeepFit: inner mouth - {} drawn {:.2f} off where DeepFit set it - DeepFit's value used", names[q], off);
+									logs::info("DeepFit: inner mouth - {} drawn {:.2f} off where DeepFit set it - {:.0f}% of the drawn place used", names[q], off, w * 100.0f);
 								}
 							}
 							sum += use;
@@ -4598,19 +4605,35 @@ namespace
 						}
 				return k ? sum * (1.0f / static_cast<float>(k)) : NiPoint3();
 			};
-			setMouth(4, avg(kUp, std::size(kUp), true));
-			setMouth(5, avg(kLo, std::size(kLo)));
+			// 1.2.16b: the top of the maw raised toward his upper lip as his jaw opens ("top raised") - along his own mouth's
+			// up (bottom lip to upper lip), so it hides a gap between them however his head is turned
+			NiPoint3    lift, drop;
+			const float openK = std::clamp(r.morph[0] / 50.0f, 0.0f, 1.0f);
+			const float tl = cfgOf(r).mawTopLift * openK, bd = cfgOf(r).mawBottomDrop * openK;   // (1.2.16b: bd - its bottom lowered the same way)
+			if (tl > 0.0f || bd > 0.0f) {
+				const DrivenBone *ub = nullptr, *bb = nullptr;
+				for (int i = 0; i < r.nspecs(); ++i)
+					if (r.bones[i].valid && r.bones[i].node) {
+						if (r.specs[i].name == "Upper Lip Center") ub = &r.bones[i];
+						else if (r.specs[i].name == "Bottom Lip Center") bb = &r.bones[i];
+					}
+				if (ub && bb) {
+					NiPoint3    up = HW.rotate.Transpose() * (ub->node->world.translate - bb->node->world.translate);
+					const float ul = len(up);
+					if (ul > 0.01f) {
+						lift = up * (tl / ul);
+						drop = up * (-bd / ul);
+					}
+				}
+			}
+			setMouth(4, avg(kUp, std::size(kUp), true) + lift);
+			setMouth(5, avg(kLo, std::size(kLo)) + drop);
 			// 1.2.16: the maw's corners drawn in toward the middle of his mouth as his jaw opens - his face's skin folds in at its
 			// corners, the maw's lining did not, and its corners poked out past his
 			// 1.2.16b: a man's maw only (its corners follow these nodes about 28%). An Argonian's lining is weighted fully to
 			// them and sat right already - drawn in, its side walls folded in on themselves and stood apart from his lips.
 			// A Khajiit's: moved by the tuck itself (not made up for), its side lips left alone
-			if (r.mawKindC == -2 || g_clock - r.mawKindAt > 5.0) {
-				r.mawKindC = act ? mawKind(act->GetActorBase()) : -1;
-				r.mawKindAt = g_clock;
-			}
-			const bool  manMaw = r.mawKindC == 1 || r.mawKindC == 2;
-			const float tuckFollow = manMaw ? 0.28f : 1.0f;
+			const float tuckFollow = 1.0f;   // (1.2.16b: tested - the man's maw corners follow these nodes fully, not 28%: made up for, 0.3 pulled them in a whole unit and the maw went round)
 			const float tuck = r.mawKindC == 0 ? 0.0f : cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f);
 			const DrivenBone* cornerB[2] = { nullptr, nullptr };
 			for (int i = 0; i < r.nspecs(); ++i)
@@ -4620,10 +4643,14 @@ namespace
 				}
 			for (int q = 0; q < kMouthRimN; ++q) {   // 0.5.6: each of his lip bones on its own
 				NiPoint3 off = avg(&kMouthRim[q], 1, q <= 2 || q == 8 || q == 9);   // (the upper lip's and a snout's upper muzzle)
+				if (q <= 2 || q == 8 || q == 9)
+					off += lift;
+				else if ((q >= 3 && q <= 5) || q == 10 || q == 11)   // (his bottom lip's and a snout's lower muzzle)
+					off += drop;
 				// (1.2.16b: the side lips' nodes too, at 40% - the maw's side walls stood out past his cheeks between the corners
 				// and the middle; each side drawn toward the other corner)
 				const int side = (q == 6 || q == 1 || q == 4) ? 0 : (q == 7 || q == 2 || q == 5) ? 1 : -1;
-				const float part = (q == 6 || q == 7) ? 1.0f : manMaw ? 0.4f : 0.0f;
+				const float part = (q == 6 || q == 7) ? 1.0f : 0.0f;   // (1.2.16b: the corners only)
 				if (tuck > 0.0f && part > 0.0f && side >= 0 && cornerB[0] && cornerB[1]) {
 					const NiPoint3 me = cornerB[side]->node->world.translate, other = cornerB[1 - side]->node->world.translate;
 					NiPoint3       in = (other - me);
