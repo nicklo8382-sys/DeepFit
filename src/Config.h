@@ -222,6 +222,7 @@ struct Config
 	float cornerPull = 0.0f;       // 1.2.16: a snout's corners drawn forward onto the shaft by DF_CornerPull (units at full; 0 = off, the shape is not made)
 	float lipWrap = 0.0f;          // 1.2.16b: a snout's lips wrap round the shaft at the front - DF_LipWrap / DF_LipWrapOut, sized to the shaft (0-1; heads without the shapes ignore it)
 	float upperLipMin = -2.0f;     // 1.2.16b: the least "Upper lip pulled down" calibration / learning may set (this head's floor: a Khajiit's 1.6)
+	float lowerTeethDown = 0.0f;   // 1.2.16b: his lower teeth and gum drawn down into his jaw while it is full - DF_TeethDown (units, 0-2)
 	float upperTeethBack = 0.0f;   // 1.2.16b: his upper teeth and gum drawn back into his mouth while it is full - DF_TeethBack (units, 0-2)
 	float lowerLipTip = 0.0f;      // 1.2.16b: the front of a snout's lower lip raised onto the shaft - DF_LowerLipTip (units, 0-2)
 	float lipZip = 0.0f;           // 1.2.16b: ... and seal shut behind it from the corners forward - DF_LipZip, with the jaw (0-1)

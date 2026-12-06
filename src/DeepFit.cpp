@@ -193,7 +193,8 @@ namespace
 	constexpr int         kCornerFollow = kLipZip + 1;    // 1.2.16b: DF_CornerFollow - the skin round his corners following his corner bones in (3 units at 100; the head's own shape)
 	constexpr int         kLowerTip = kCornerFollow + 1;  // 1.2.16b: DF_LowerLipTip - the front of a snout's lower lip raised onto the shaft (2 units at 100)
 	constexpr int         kTeethBack = kLowerTip + 1;     // 1.2.16b: DF_TeethBack - his upper teeth and gum drawn back into his mouth (2 units at 100; DeepFit's maws)
-	constexpr int         kMorphs = kTeethBack + 1;
+	constexpr int         kTeethDown = kTeethBack + 1;    // 1.2.16b: DF_TeethDown - his lower teeth and gum drawn down into his jaw (2 units at 100; DeepFit's maws)
+	constexpr int         kMorphs = kTeethDown + 1;
 	constexpr float       kTeethBackUnits = 2.0f;
 	constexpr float       kLowerTipUnits = 2.0f;
 	constexpr float       kWrapOutUnits = 4.0f;
@@ -212,7 +213,7 @@ namespace
 		"DF_ThroatKnob1", "DF_ThroatKnob2", "DF_ThroatKnob3", "DF_ThroatKnob4", "DF_ThroatKnob5",
 		"DF_ThroatKnob6", "DF_ThroatKnob7", "DF_ThroatKnob8", "DF_ThroatKnob9", "DF_ThroatKnob10",
 		"DF_LowerLipRound", "DF_UpperJawDown", "DF_CornerPull", "DF_LipBulge", "DF_LipRollOut", "DF_LipRollIn",
-		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip", "DF_CornerFollow", "DF_LowerLipTip", "DF_TeethBack" };
+		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip", "DF_CornerFollow", "DF_LowerLipTip", "DF_TeethBack", "DF_TeethDown" };
 
 	// 0.4.4: DF_Throat / DF_ThroatWideT / DF_ThroatRidge / DF_ThroatKnob are 3 units at 100 in the head (were 1): every
 	// value DeepFit works out for them (in units x 100) is sent as a third, so a big bulge no longer hits MFEE's limit of
@@ -831,6 +832,28 @@ namespace
 		}
 		if (Config::get().debugLog)
 			logs::info("DeepFit: {} - {}", a_name, text);   // 1.2.4: as sent (it logged the "his" sentence before the swap)
+	}
+
+	// 1.2.16b: DeepFitSN_Depth - how deep he took it this go (see where it is told)
+	void tellGo(Receiver& rr, Actor* recv)
+	{
+		Receiver* r = &rr;
+				const float k = r->goDeep;
+				const std::string who = nameOf(recv), what = shaftOf(r->giver);
+				std::string s = k < 0.3f ? std::format("{} keeps {} shallow, only the head between his lips", who, what) :
+				                k < 0.6f ? std::format("{} takes {} about halfway into his mouth", who, what) :
+				                k < 0.85f ? std::format("{} takes {} deep, into his throat", who, what) :
+				                            std::format("{} takes {} all the way down his throat", who, what);
+				// 1.2.16b: his lips stretched wide round it (was its own event, every 2 minutes)
+				if (r->goStretch == 2)
+					s += std::format(", his lips stretched wide round {}'s knot", giverName(r->giver));
+				else if (r->goStretch == 1)
+					s += ", his lips stretched wide round it";
+				if (r->goGags >= 5)
+					s += std::string(r->goStretch ? " and" : ",") + " gagging on it again and again";
+				else if (r->goGags >= 2)
+					s += std::string(r->goStretch ? " and" : ",") + " gagging on it";
+				snSend("DeepFitSN_Depth", recv, s + ".", k);
 	}
 
 	// 0.6.5: who is in an OStim / SexLab scene - only they are fitted (SceneOnly)
@@ -2865,6 +2888,8 @@ namespace
 					// 1.2.16b: "Upper teeth pushed back" - his upper teeth and gum drawn back behind his upper lip while it is
 					// in his mouth (a Khajiit's stood out under his lip)
 					want[kTeethBack] = 100.0f * std::clamp(cfg.upperTeethBack / kTeethBackUnits, 0.0f, 1.0f);
+					// 1.2.16b: "Lower teeth pushed down" - his lower teeth and gum drawn down (and a little back) under his lower lip
+					want[kTeethDown] = 100.0f * std::clamp(cfg.lowerTeethDown / kTeethBackUnits, 0.0f, 1.0f);
 				}
 				want[2] = DeepFit::MegaMouthNow() ? cfg.morphMax : std::max(0.0f, (width + cfg.mouthExtra - restWidth) * 0.5f) / std::max(cfg.widenUnits, 0.1f) * 100.0f;
 				// 0.6.9k: his lips stretched wide round it (a big one, or a knot) - told once it has held a moment
@@ -10799,6 +10824,15 @@ void DeepFit::OnFrame(float delta)
 		if (!fitted.contains(recv)) {   // 0.6.5: not in a scene - his mouth only kept rigged, his beards kept
 			if (auto* r0 = getReceiver(recv, delta)) {
 				r0->inScene = false;
+				// 1.2.16b: the scene ended mid-go (his last go was never told - it is told when it has been out 3 seconds,
+				// and he is no longer looked at once the scene is over)
+				if (r0->goAt > 0.0) {
+					const double end = r0->leftAt > r0->goAt ? r0->leftAt : g_clock;
+					if (end - r0->goToldAt >= 5.0)
+						tellGo(*r0, recv);
+					r0->goAt = -1e9;
+					r0->goIn = false;
+				}
 				rigMouth(*r0, recv, delta);
 				beardsFor(*r0, recv, delta);
 			}
@@ -10941,22 +10975,7 @@ void DeepFit::OnFrame(float delta)
 			if (ended && r->leftAt - r->goToldAt < 5.0) {   // (too short to tell, or told a moment ago)
 				r->goAt = -1e9;
 			} else if ((ended && r->leftAt - r->goAt >= 5.0) || longGo) {
-				const float k = r->goDeep;
-				const std::string who = nameOf(recv), what = shaftOf(r->giver);
-				std::string s = k < 0.3f ? std::format("{} keeps {} shallow, only the head between his lips", who, what) :
-				                k < 0.6f ? std::format("{} takes {} about halfway into his mouth", who, what) :
-				                k < 0.85f ? std::format("{} takes {} deep, into his throat", who, what) :
-				                            std::format("{} takes {} all the way down his throat", who, what);
-				// 1.2.16b: his lips stretched wide round it (was its own event, every 2 minutes)
-				if (r->goStretch == 2)
-					s += std::format(", his lips stretched wide round {}'s knot", giverName(r->giver));
-				else if (r->goStretch == 1)
-					s += ", his lips stretched wide round it";
-				if (r->goGags >= 5)
-					s += std::string(r->goStretch ? " and" : ",") + " gagging on it again and again";
-				else if (r->goGags >= 2)
-					s += std::string(r->goStretch ? " and" : ",") + " gagging on it";
-				snSend("DeepFitSN_Depth", recv, s + ".", k);
+				tellGo(*r, recv);
 				r->goToldAt = g_clock;
 				r->goDeep = r->full ? r->depthK : 0.0f;
 				r->goGags = 0;
