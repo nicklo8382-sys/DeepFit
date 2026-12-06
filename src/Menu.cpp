@@ -1532,7 +1532,7 @@ namespace DeepFit::Menu
 			}
 			sep("SkyrimNet");
 			ch |= Check("Tell SkyrimNet what happens", &c.snEvents);
-			Help("DeepFit sends a mod event once each go, saying how deep he took it (shallow, halfway, into his throat or all the way down) and whether he gagged on it; and when he chokes, has his lips stretched wide round a big one or a knot, pulls off gasping for breath after a long or hard go, gets a finish, swallows, spits it out, shows it on his tongue, or is full (DeepFitSN_Depth, _Choke, _Stretch, _Breathless, _Finish, _Swallow, _Spit, _Show, _Full - sender: whose mouth, the text: what happened). The DeepFit SkyrimNet pack's triggers turn them into narration and memories for the NPCs nearby; other mods can use them too.");
+			Help("DeepFit sends a mod event once each go, saying how deep he took it (shallow, halfway, into his throat or all the way down), whether his lips were stretched wide round it (or a knot) and whether he gagged on it; and when he chokes, pulls off gasping for breath after a long or hard go, gets a finish, swallows, spits it out, shows it on his tongue, or is full (DeepFitSN_Depth, _Choke, _Breathless, _Finish, _Swallow, _Spit, _Show, _Full - sender: whose mouth, the text: what happened). The DeepFit SkyrimNet pack's triggers turn them into narration and memories for the NPCs nearby; other mods can use them too.");
 			sep("Anatomica");
 			ImGuiMCP::TextDisabled("%s", T(DeepFit::AnatomicaFound() ? "Anatomica found: it leaves the mouth to DeepFit (switched on by itself), reads where his lips are from DeepFit, and tells DeepFit of gags, gulps, the shaft's shape and a finish (with its amount)." :
 			                                                               "Anatomica not found."));

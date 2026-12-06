@@ -348,6 +348,7 @@ namespace
 		double                goAt = -1e9, goToldAt = -1e9;
 		float                 goDeep = 0.0f;
 		int                   goGags = 0;
+		int                   goStretch = 0;   // 1.2.16b: his lips stretched wide round it this go (2: round a knot)
 		bool                  goIn = false;
 		bool                  stretchKnot = false;
 		// 0.6.9k: More Nasty Critters - a knot tie, a flared finish, his belly, the cum's thickness
@@ -5028,21 +5029,43 @@ namespace
 			}
 			if (!si || !si->skinData || !si->bones || !si->boneWorldTransforms || !rigMouthBones(nb))
 				return;
-			// 1.2.16b: DeepFit's own mouths only. Their bones past the first are DeepFit's (named "DF ..." / "DeepFit ...") or,
-			// before DeepFit hangs them, his head bone (the game hangs bones it cannot find there). A hair with the same number
-			// of bones (6 or 8, the first his head) was taken for one - its bones were swapped for DeepFit's mouth nodes and the
-			// hair vanished (KS Hairdos, the game's HairMaleNord07): any other bone in it and it is left alone
+			// 1.2.16b: DeepFit's own mouths only. Their bones past the first are his head bone (the game hangs bones it cannot
+			// find there), DeepFit's own nodes, or DeepFit's mouth bones - named in one of its families below, maybe behind a
+			// physics mod's rename ("hdtSSEPhysics_AutoRename_Head_00000002 DF Teeth Only"). A hair with the same number of
+			// bones (6 or 8, the first his head) was taken for one - its bones swapped for DeepFit's mouth nodes and the hair
+			// vanished (KS Hairdos, the game's HairMaleNord07). A new kind of mouth bone: add its family here
 			{
-				bool ours = true;
-				for (std::uint32_t i = 1; i < nb && ours; ++i) {
+				static constexpr const char* kFamilies[] = { "DF Rim ", "DF Mouth ", "DF Teeth ", "DF Tongue", "DF Throat " };
+				auto ourBone = [&](const char* bn) {
+					if (!bn)
+						return false;
+					if (std::strcmp(bn, "NPC Head [Head]") == 0 || std::strncmp(bn, "DeepFit", 7) == 0)
+						return true;
+					for (const char* at = std::strstr(bn, "DF "); at; at = std::strstr(at + 1, "DF ")) {
+						if (at != bn && at[-1] != ' ')
+							continue;   // (only a name, or one behind a rename - never "...XDF ...")
+						for (auto* fam : kFamilies)
+							if (std::strncmp(at, fam, std::strlen(fam)) == 0)
+								return true;
+					}
+					return false;
+				};
+				const char* odd = nullptr;
+				for (std::uint32_t i = 1; i < nb && !odd; ++i) {
 					const NiAVObject* b = si->bones[i];
 					if (!b || b == r.head.get())
 						continue;
-					const char* bn = b->name.c_str();
-					ours = bn && (std::strncmp(bn, "DF ", 3) == 0 || std::strncmp(bn, "DeepFit", 7) == 0 || std::strcmp(bn, "NPC Head [Head]") == 0);
+					// (DeepFit's own rig nodes - "DF Mouth Rig", "DF Throat Rig", "DF Teeth Hidden" - are in the families too)
+					if (!ourBone(b->name.c_str()))
+						odd = b->name.c_str() ? b->name.c_str() : "(unnamed)";
 				}
-				if (!ours)
+				if (odd) {
+					static std::unordered_set<std::string> told;
+					const std::string gn = geo->name.c_str() ? geo->name.c_str() : "?";
+					if (Config::get().debugLog && told.insert(gn).second)
+						logs::info("DeepFit: {} has a DeepFit mouth's bone count ({}) but its bone \"{}\" is not one of DeepFit's - left alone (not a DeepFit mouth)", gn, nb, odd);
 					return;
+				}
 			}
 			auto onHead = [&](NiAVObject* b) {
 				return b && (b == r.head.get() || (b->name.c_str() && std::strcmp(b->name.c_str(), "NPC Head [Head]") == 0));
@@ -10905,13 +10928,16 @@ void DeepFit::OnFrame(float delta)
 					r->goAt = r->goToldAt = g_clock;
 					r->goDeep = 0.0f;
 					r->goGags = 0;
+					r->goStretch = 0;
 				}
 			}
 			r->goIn = r->full;
 			if (r->full)
 				r->goDeep = std::max(r->goDeep, r->depthK);
+			if (r->full && r->stretchT > 1.5f)
+				r->goStretch = std::max(r->goStretch, r->stretchKnot ? 2 : 1);
 			const bool ended = r->goAt > 0.0 && !r->full && g_clock - r->leftAt > 3.0;
-			const bool longGo = r->full && r->goAt > 0.0 && g_clock - r->goToldAt > 120.0;
+			const bool longGo = false;   // (1.2.16b: once a go, when it ends - no more every 2 minutes)
 			if (ended && r->leftAt - r->goToldAt < 5.0) {   // (too short to tell, or told a moment ago)
 				r->goAt = -1e9;
 			} else if ((ended && r->leftAt - r->goAt >= 5.0) || longGo) {
@@ -10921,23 +10947,25 @@ void DeepFit::OnFrame(float delta)
 				                k < 0.6f ? std::format("{} takes {} about halfway into his mouth", who, what) :
 				                k < 0.85f ? std::format("{} takes {} deep, into his throat", who, what) :
 				                            std::format("{} takes {} all the way down his throat", who, what);
+				// 1.2.16b: his lips stretched wide round it (was its own event, every 2 minutes)
+				if (r->goStretch == 2)
+					s += std::format(", his lips stretched wide round {}'s knot", giverName(r->giver));
+				else if (r->goStretch == 1)
+					s += ", his lips stretched wide round it";
 				if (r->goGags >= 5)
-					s += ", gagging on it again and again";
+					s += std::string(r->goStretch ? " and" : ",") + " gagging on it again and again";
 				else if (r->goGags >= 2)
-					s += ", gagging on it";
+					s += std::string(r->goStretch ? " and" : ",") + " gagging on it";
 				snSend("DeepFitSN_Depth", recv, s + ".", k);
 				r->goToldAt = g_clock;
 				r->goDeep = r->full ? r->depthK : 0.0f;
 				r->goGags = 0;
+				r->goStretch = 0;
 				if (ended)
 					r->goAt = -1e9;
 			}
 		}
-		if (r->stretchT > 1.5f && g_clock - r->stretchToldAt > 120.0) {   // his lips stretched wide round it
-			r->stretchToldAt = g_clock;
-			snSend("DeepFitSN_Stretch", recv, r->stretchKnot ? std::format("{}'s lips are stretched wide round {}'s knot.", nameOf(recv), giverName(r->giver)) :
-			                                                   std::format("{}'s lips are stretched wide round {}.", nameOf(recv), shaftOf(r->giver)), r->stretchKnot ? 2.0f : 1.0f);
-		}
+		// (1.2.16b: "DeepFitSN_Stretch" is part of DeepFitSN_Depth above)
 		// 0.6.9k: the knot tie ends - it pops free of his lips
 		if (r->tied && g_clock >= r->tieUntil) {
 			r->tied = false;
