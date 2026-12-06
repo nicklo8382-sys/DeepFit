@@ -2246,7 +2246,7 @@ namespace Heads
 		note("Upper lip pulled down", before.upperLipDown, c.upperLipDown);
 		note("Upper lip closes", before.upperLipClose, c.upperLipClose);
 		note("Upper lip: furthest it moves", before.upperLipMax, c.upperLipMax);
-		note("Upper jaw tilts down (snouts)", before.upperJawDown, c.upperJawDown);
+		note("Upper jaw tilts down", before.upperJawDown, c.upperJawDown);
 		note("Lower lip pushed up", before.lowerLipUp, c.lowerLipUp);
 		note("Lower lip closes", before.lowerLipClose, c.lowerLipClose);
 		note("Jaw drops with the lower lip", before.jawFollow, c.jawFollow);

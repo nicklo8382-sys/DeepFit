@@ -190,7 +190,10 @@ namespace
 	constexpr int         kLipWrap = kLipRollIn + 1;      // 1.2.16b: DF_LipWrap - a snout's lips drawn in onto the shaft's line (the head's own shape)
 	constexpr int         kLipWrapOut = kLipWrap + 1;     // 1.2.16b: DF_LipWrapOut - ... pushed back out 4 units at 100 (with it: a ring the shaft's size)
 	constexpr int         kLipZip = kLipWrapOut + 1;      // 1.2.16b: DF_LipZip - behind the ring, the jaw's opening undone at the lips (sealed shut)
-	constexpr int         kMorphs = kLipZip + 1;
+	constexpr int         kCornerFollow = kLipZip + 1;    // 1.2.16b: DF_CornerFollow - the skin round his corners following his corner bones in (3 units at 100; the head's own shape)
+	constexpr int         kLowerTip = kCornerFollow + 1;  // 1.2.16b: DF_LowerLipTip - the front of a snout's lower lip raised onto the shaft (2 units at 100)
+	constexpr int         kMorphs = kLowerTip + 1;
+	constexpr float       kLowerTipUnits = 2.0f;
 	constexpr float       kWrapOutUnits = 4.0f;
 	constexpr const char* kMorphNames[kMorphs] = { "PPA_JawWide", "PPA_LipStretch", "PPA_LipWiden", "PPA_TH1", "PPA_TH2", "PPA_TH3",
 		"DF_ThroatFill1", "DF_ThroatFill2", "DF_ThroatFill3", "DF_ThroatFill4", "DF_ThroatFill5",
@@ -207,7 +210,7 @@ namespace
 		"DF_ThroatKnob1", "DF_ThroatKnob2", "DF_ThroatKnob3", "DF_ThroatKnob4", "DF_ThroatKnob5",
 		"DF_ThroatKnob6", "DF_ThroatKnob7", "DF_ThroatKnob8", "DF_ThroatKnob9", "DF_ThroatKnob10",
 		"DF_LowerLipRound", "DF_UpperJawDown", "DF_CornerPull", "DF_LipBulge", "DF_LipRollOut", "DF_LipRollIn",
-		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip" };
+		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip", "DF_CornerFollow", "DF_LowerLipTip" };
 
 	// 0.4.4: DF_Throat / DF_ThroatWideT / DF_ThroatRidge / DF_ThroatKnob are 3 units at 100 in the head (were 1): every
 	// value DeepFit works out for them (in units x 100) is sent as a third, so a big bulge no longer hits MFEE's limit of
@@ -339,6 +342,11 @@ namespace
 		double                inAt = -1e9, stretchToldAt = -1e9, breathToldAt = -1e9;
 		float                 stretchT = 0.0f, deepT = 0.0f;   // seconds his lips have been stretched wide / it has been deep, this time in
 		int                   gagsIn = 0;                      // gags this time in
+		// 1.2.16b: SkyrimNet is told how deep he took it, once per go (not every gag): the go's deepest, its gags, its start
+		double                goAt = -1e9, goToldAt = -1e9;
+		float                 goDeep = 0.0f;
+		int                   goGags = 0;
+		bool                  goIn = false;
 		bool                  stretchKnot = false;
 		// 0.6.9k: More Nasty Critters - a knot tie, a flared finish, his belly, the cum's thickness
 		double                tieUntil = -1e9, flareUntil = -1e9;
@@ -2827,6 +2835,10 @@ namespace
 					}
 					// 0.4.7: a snout's upper jaw comes down onto the shaft as the jaw opens (heads with DF_UpperJawDown)
 					want[kUpperJaw] = 100.0f * cfg.upperJawDown * std::clamp(want[0] / 100.0f, 0.0f, 1.0f);
+					// 1.2.16b: the front of a snout's lower lip raised onto the shaft ("Lower lip tip up"), coming in as the
+					// shaft goes in and the jaw opens
+					want[kLowerTip] = 100.0f * std::clamp(cfg.lowerLipTip / kLowerTipUnits, 0.0f, 1.0f) * std::clamp(depth / 3.0f, 0.0f, 1.0f) *
+					                  std::clamp(want[0] / 50.0f, 0.0f, 1.0f);
 				}
 				want[2] = DeepFit::MegaMouthNow() ? cfg.morphMax : std::max(0.0f, (width + cfg.mouthExtra - restWidth) * 0.5f) / std::max(cfg.widenUnits, 0.1f) * 100.0f;
 				// 0.6.9k: his lips stretched wide round it (a big one, or a knot) - told once it has held a moment
@@ -3437,6 +3449,10 @@ namespace
 					in += std::max(0.0f, -target[i]) * 0.5f;
 			const float want = (cfg.cornerPull > 0.0f && DeepFit::MouthNow() && inMouth) ? std::clamp(100.0f * in * cfg.cornerPull * (r.mawKindC == 0 ? 1.0f - cfg.lipZip : 1.0f), 0.0f, 100.0f) : 0.0f;   // (1.2.16b: the zip does its job)
 			r.morph[kCornerPull] += (want - r.morph[kCornerPull]) * (1.0f - std::exp(-delta * 8.0f));
+			// 1.2.16b: DF_CornerFollow (a head with its own - the Khajiit's): the skin his corner bones leave behind follows
+			// them in, 1:1 - so closing the corners never leaves the upper lip beside them standing out
+			const float wantF = (DeepFit::MouthNow() && inMouth) ? std::clamp(100.0f * in / 3.0f, 0.0f, 100.0f) : 0.0f;   // (in: the two corners' pull, averaged; the shape is 3 units at 100)
+			r.morph[kCornerFollow] += (wantF - r.morph[kCornerFollow]) * (1.0f - std::exp(-delta * 8.0f));
 		}
 		// 0.5.4: the tongue (DeepFit's mouths): pushed down as far as the shaft's underside is below its top, between the
 		// middle and the front of the lower jaw
@@ -7467,34 +7483,91 @@ namespace
 	// in a scene (0.1.1 logged nothing from a scene's start to its end), so the mouth never moved.
 	// 0.4.5: called at the start of every frame (input), before the game animates anyone: every bone a partner's shaft is
 	// read from, as last frame ended (with PPA's aim)
+	// 1.2.16b: the snapshot is built aside and only then swapped in, under g_snapLock (held by the frame's fitting): a crash
+	// report (1.2.3, Riften) read a freed snapshot - rebuilt by an input event from another thread while the frame was
+	// reading it. Each bone read under a guard (a mesh being swapped frees its bones); any read failing, or the frame still
+	// fitting, keeps the last snapshot - it need not be exact, a frame old is fine
+	std::mutex g_snapLock;
+	bool snapRead(const NiAVObject* b, NiTransform& out)
+	{
+		__try {
+			out = b->world;
+			return true;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+			return false;
+		}
+	}
+	bool snapReadT(NiSkinInstance* si, std::uint32_t i, std::uint32_t nb, const NiTransform*& key, NiTransform& out)
+	{
+		__try {
+			key = nullptr;
+			if (!si->boneWorldTransforms || i >= nb)
+				return true;
+			key = si->boneWorldTransforms[i];
+			if (key)
+				out = *key;
+			return true;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+			key = nullptr;
+			return false;
+		}
+	}
+	std::uint32_t snapBoneCount(NiSkinInstance* si)
+	{
+		__try {
+			return (si && si->bones && si->skinData) ? si->skinData->bones : 0u;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+			return 0u;
+		}
+	}
 	void snapPartners()
 	{
-		g_snap.clear();
-		g_snapT.clear();
-		g_useSnap = Config::get().readAfterPpa;
-		if (!g_useSnap)
+		std::unique_lock lk(g_snapLock, std::try_to_lock);
+		if (!lk.owns_lock())
+			return;   // (the frame is being fitted: it keeps reading the last snapshot)
+		if (!Config::get().readAfterPpa) {
+			g_useSnap = false;
 			return;
+		}
+		std::unordered_map<const NiAVObject*, NiTransform>  snap;
+		std::unordered_map<const NiTransform*, NiTransform> snapT;
+		snap.reserve(g_snap.size() + 16);
+		snapT.reserve(g_snapT.size() + 16);
+		std::vector<NiAVObject*> bones(512);
+		NiTransform              w;
 		for (auto& [id, p] : g_partners) {
 			for (auto& c : p.chain)
-				if (c)
-					g_snap[c.get()] = c->world;
+				if (c) {
+					if (!snapRead(c.get(), w))
+						return;   // (keep the last one)
+					snap[c.get()] = w;
+				}
 			for (auto& sh : p.shapes) {
 				auto* geom = sh.geom.get();
 				if (!geom)
 					continue;
 				auto* si = geom->GetGeometryRuntimeData().skinInstance.get();
-				if (!si || !si->skinData || !si->bones)
+				const std::uint32_t nb = snapBoneCount(si);
+				if (!nb)
 					continue;
-				const std::uint32_t nb = si->skinData->bones;
-				for (std::uint32_t i = 0; i < nb; ++i)
-					if (auto* b = si->bones[i])
-						g_snap[b] = b->world;
-				if (si->boneWorldTransforms)
-					for (std::uint32_t i = 0; i < nb; ++i)
-						if (const NiTransform* t = si->boneWorldTransforms[i])
-							g_snapT[t] = *t;
+				const int n = readSkinBones(si, bones.data(), static_cast<int>(bones.size()));
+				for (int i = 0; i < n; ++i) {
+					if (!snapRead(bones[i], w))
+						return;
+					snap[bones[i]] = w;
+				}
+				for (std::uint32_t i = 0; i < nb; ++i) {
+					const NiTransform* key = nullptr;
+					if (!snapReadT(si, i, nb, key, w))
+						return;
+					if (key)
+						snapT[key] = w;
+				}
 			}
 		}
+		g_snap.swap(snap);
+		g_snapT.swap(snapT);
+		g_useSnap = true;
 	}
 
 	class FrameDriver : public BSTEventSink<InputEvent*>
@@ -7552,11 +7625,12 @@ namespace
 			snapPartners();   // 0.4.5: before the animation update (the task below runs after it)
 			if (auto* t = SKSE::GetTaskInterface()) {
 				t->AddTask([this]() {
-					_queued = false;
 					auto* ui = UI::GetSingleton();
-					if (ui && (ui->GameIsPaused() || ui->IsMenuOpen(MainMenu::MENU_NAME)))
-						return;
-					DeepFit::OnFrame(GetSecondsSinceLastFrame());
+					if (!(ui && (ui->GameIsPaused() || ui->IsMenuOpen(MainMenu::MENU_NAME)))) {
+						std::lock_guard lk(g_snapLock);   // 1.2.16b: the snapshot is not rebuilt while it is read (see snapPartners)
+						DeepFit::OnFrame(GetSecondsSinceLastFrame());
+					}
+					_queued = false;   // (1.2.16b: after the frame, not before - the next snapshot waits for it)
 				});
 			} else
 				_queued = false;
@@ -10773,13 +10847,50 @@ void DeepFit::OnFrame(float delta)
 		}
 		droolFor(*r, recv, delta);   // 0.6.9g
 		finishFor(*r, recv, delta);   // 0.6.9h
-		// 0.6.9k: told (SkyrimNet): a gag; the first time it goes down his throat (again after a minute out)
+		// 0.6.9k: gags counted (1.2.16b: no longer told one by one - SkyrimNet was sent one every couple of seconds)
 		if (r->gagAt > r->gagToldAt && g_clock - r->gagAt < 0.5) {
 			r->gagToldAt = r->gagAt;
-			if (r->full)
+			if (r->full) {
 				++r->gagsIn;
-			if (g_clock - r->deepToldAt > 2.0)   // (not the same moment as "down his throat")
-				snSend("DeepFitSN_Gag", recv, std::format("{} gags on {}.", nameOf(recv), shaftOf(r->giver)), r->gagK);
+				++r->goGags;
+			}
+		}
+		// 1.2.16b: told (SkyrimNet) how deep he took it - once a go: when it has been out of his mouth 3 seconds (a go of 5
+		// seconds or more), or every 2 minutes of a long one. Shallow, halfway, into his throat or all the way down, and
+		// whether he gagged on it
+		{
+			if (r->full && !r->goIn) {   // (back in: a new go if it was out over 3 seconds)
+				if (r->goAt < 0.0 || g_clock - r->leftAt > 3.0) {
+					r->goAt = r->goToldAt = g_clock;
+					r->goDeep = 0.0f;
+					r->goGags = 0;
+				}
+			}
+			r->goIn = r->full;
+			if (r->full)
+				r->goDeep = std::max(r->goDeep, r->depthK);
+			const bool ended = r->goAt > 0.0 && !r->full && g_clock - r->leftAt > 3.0;
+			const bool longGo = r->full && r->goAt > 0.0 && g_clock - r->goToldAt > 120.0;
+			if (ended && r->leftAt - r->goToldAt < 5.0) {   // (too short to tell, or told a moment ago)
+				r->goAt = -1e9;
+			} else if ((ended && r->leftAt - r->goAt >= 5.0) || longGo) {
+				const float k = r->goDeep;
+				const std::string who = nameOf(recv), what = shaftOf(r->giver);
+				std::string s = k < 0.3f ? std::format("{} keeps {} shallow, only the head between his lips", who, what) :
+				                k < 0.6f ? std::format("{} takes {} about halfway into his mouth", who, what) :
+				                k < 0.85f ? std::format("{} takes {} deep, into his throat", who, what) :
+				                            std::format("{} takes {} all the way down his throat", who, what);
+				if (r->goGags >= 5)
+					s += ", gagging on it again and again";
+				else if (r->goGags >= 2)
+					s += ", gagging on it";
+				snSend("DeepFitSN_Depth", recv, s + ".", k);
+				r->goToldAt = g_clock;
+				r->goDeep = r->full ? r->depthK : 0.0f;
+				r->goGags = 0;
+				if (ended)
+					r->goAt = -1e9;
+			}
 		}
 		if (r->stretchT > 1.5f && g_clock - r->stretchToldAt > 120.0) {   // his lips stretched wide round it
 			r->stretchToldAt = g_clock;
@@ -10805,10 +10916,7 @@ void DeepFit::OnFrame(float delta)
 				                                               r->gagsIn >= 3 ? " and his eyes watering" : ""), in);
 			}
 		}
-		if (r->full && r->depthK > 0.75f && g_clock - r->deepToldAt > 90.0) {   // (at most every minute and a half)
-			r->deepToldAt = g_clock;
-			snSend("DeepFitSN_Deep", recv, std::format("{} takes {} all the way down his throat.", nameOf(recv), shaftOf(r->giver)), r->depthK);
-		}
+		// (1.2.16b: "DeepFitSN_Deep" is part of DeepFitSN_Depth above)
 		if (r->bones[kUpperCenter].valid && r->bones[kBottomCenter].valid && r->bones[kUpperCenter].node && r->bones[kBottomCenter].node) {
 			// 1.2.16: his lips on his real face (the vertices at his lip bones - a rigged head's lips move by its shapes, not its
 			// bones), ten times a second while he is fitted

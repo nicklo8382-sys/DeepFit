@@ -157,6 +157,7 @@ namespace DeepFit::Menu
 			bool                     looked = false;
 		};
 		SectionCtx                                   g_sec;
+		int                                          g_headKind = -1;   // 1.2.16b: the head a page is drawn for: 1 a snout (Muzzle bones), 0 not, -1 the main set (all shown)
 		std::unordered_map<std::string, SectionInfo> g_secs;
 		std::unordered_map<std::string, SectionUI>   g_secUI;
 		SectionInfo*                                 g_cur = nullptr;
@@ -677,8 +678,10 @@ namespace DeepFit::Menu
 					ImGuiMCP::TextDisabled("%s %s", T("Used for:"), who.empty() ? T("(nothing set - add Races or HeadMeshes to its file)") : who.c_str());
 					ImGuiMCP::TextDisabled("%s %s", T("Saved to"), std::filesystem::path(h.file).filename().string().c_str());
 					ImGuiMCP::PushID(static_cast<int>(1000 + i));
+					g_headKind = std::any_of(h.bones.begin(), h.bones.end(), [](const HeadBone& b) { return b.name.rfind("Muzzle", 0) == 0; }) ? 1 : 0;
 					if (Body(body, h.cfg, h.sex == 1, h.name + (h.sex == 1 ? " (women)" : "")))
 						h.cfg.save();
+					g_headKind = -1;
 					// 0.5.2: this head back to its own defaults (as shipped - Heads\Defaults - or as installed)
 					if (ImGuiMCP::SmallButton(T("This head back to its defaults")))
 						h.cfg.resetDefaults();
@@ -731,10 +734,6 @@ namespace DeepFit::Menu
 			ch |= Slider("Lips feel the shaft: across the lip", &c.lipLaneWidth, 0.2f, 3.0f, "%.2f units");
 			ch |= Slider("Lips round forward", &c.lipRound, 0.0f, 1.0f, "%.2f");
 			Help("How much the lips push forward into an O. Lower = less of a pucker, more of a wide-open mouth (1 = as before 0.3.8).");
-			ch |= Slider("Inside of the mouth: corners tucked in", &c.mawCornerTuck, 0.0f, 1.0f, "%.2f units");   // 1.2.16
-			ch |= Slider("Inside of the mouth: top raised", &c.mawTopLift, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
-			ch |= Slider("Inside of the mouth: bottom lowered", &c.mawBottomDrop, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
-			Help("DeepFit's own mouth inside (the maw): how far its corners are drawn in toward the middle as his jaw opens, so they stay behind his lips' corners instead of poking out past them.");
 			ch |= Slider("Smooth the lips", &c.lipSmooth, 0.0f, 1.0f, "%.2f");
 			Help("Each lip's bones are evened out against the ones next to them, so no single bone pokes out further than its neighbours (a spike at the side of a snout). On people's lips (three bones each) the two side bones are eased toward halfway between the corner and the middle - softens a hard point just in from each corner.");
 
@@ -745,27 +744,9 @@ namespace DeepFit::Menu
 			Help("While the mouth is full the upper lip is pulled down this far (its middle fully, the sides a little less) - the lip-round shape peaks it up towards the nose. Below 0 it is lifted instead (a cat's muzzle rising off the shaft).");
 			ch |= Slider("Upper lip: closes onto the shaft", &c.upperLipClose, 1.0f, 3.0f, "x%.2f");
 			Help("How hard the upper lip comes down onto the shaft. On a shallow stroke the thinner front of the shaft rides low and the lip has further to come. Its bones are only half weighted in the head, so they move about twice as far as the lip should: raise it if the upper lip floats above the shaft (2 = about right for High Poly Head).");
-			ch |= Slider("Upper jaw tilts down (snouts)", &c.upperJawDown, 0.0f, 1.0f, "%.2f");
-			Help("A beast's whole upper snout tilts down onto the shaft as the jaw opens (1 = 10 degrees, about 1.8 units at the tip of an Argonian's). Only heads with DeepFit's DF_UpperJawDown shape (the Argonian High Poly Head) - others ignore it.");
 			ch |= Slider("Nose rises with the upper lip", &c.noseFollow, 0.0f, 1.0f, "%.2f");   // 1.2.16 (NoseFollow / NoseMax)
 			Help("The base of his nose rises by this share of how far his upper lip is pushed up (heads with a nose bone).");
 			ch |= Slider("Nose rises at most", &c.noseMax, 0.0f, 2.0f, "%.2f units");
-			ch |= Slider("Lips ripple along the jaw", &c.lipWave, 0.0f, 2.0f, "%.2f units");   // 1.2.16
-			Help("With each stroke the lips roll out (pulling back) or tuck in (pushing in) - the front of the mouth first, then the sides and the corners a moment later, so it runs back along the jaw like a wave. Strongest on a snout's long mouth. 0 = off. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
-			ch |= Slider("Lips bounce", &c.lipBounce, 0.0f, 1.0f, "%.2f");
-			Help("When a stroke turns, the lips overshoot a little and settle, like loose flesh catching up. 0 = they just follow, 1 = loose. Works with the ripple above. It also springs the lips' reaction to a knot or flared head passing them. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
-			ch |= Slider("Sucking pulse when still", &c.suckPulse, 0.0f, 1.0f, "%.2f units");
-			Help("Held still or stroking slowly (under 2 units a second for over half a second): his side lips, corners and cheeks pull in onto the shaft and let go, every so often. 0 = off. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
-			if (c.suckPulse > 0.0f)
-				ch |= Slider("Sucking pulse every", &c.suckRate, 0.5f, 5.0f, "%.1f s");
-			ch |= Slider("Corners pulled forward (snouts)", &c.cornerPull, 0.0f, 2.0f, "%.2f");   // 1.2.16
-			Help("A snout's lip corners sit far back along the jaw, where its own shapes barely reach. DeepFit makes his face a shape of its own (DF_CornerPull, made on this PC the first time he is in a scene, from his own face) that draws the skin round each corner forward towards the front of his lips - as far as his corners are meant to close in, times this. 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - it finds which heads are snouts by them, but the shape itself is a shape. [Shape: works on any head, rigged-only heads (COR...) too.]");
-			ch |= Slider("Lips wrap round the shaft (snouts)", &c.lipWrap, 0.0f, 1.0f, "%.2f");   // 1.2.16b
-			Help("The front of a snout's lips closes round the shaft in a ring the shaft's own size (plus \"Lip margin\") - thin or thick, it never closes past it. Comes in as the shaft goes in. Needs the head's own wrap shapes: the Argonian High Poly Heads have them; other heads ignore it. Keep \"Lips round forward\" low with it (that lifts the upper lip).");
-			ch |= Slider("Lips zip shut behind it (snouts)", &c.lipZip, 0.0f, 1.0f, "%.2f");   // 1.2.16b
-			Help("Behind the wrap, the lips along the jaw meet as they do with the mouth shut - sealed from the corners forward, however far the jaw is open. Fades out \"Corners pulled forward\" as it goes up (it does that job). Needs the head's own zip shape (the Argonian High Poly Heads).");
-			ch |= Slider("Side lips close behind the shaft (snouts)", &c.sideSeal, 0.0f, 1.0f, "%.2f");   // 1.2.16
-			Help("A snout's lips run far back along the jaw; the shaft only fills the front, and behind it the sides hung open with the jaw. This brings the upper and lower side lips (the head's \"Muzzle\" bones) together wherever the shaft is not, so the mouth closes along the jaw line and round the shaft's sides. 1 = they meet; 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - others ignore it. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
 
 			Section("Lower lip");
 			ch |= Slider("Lower lip: furthest it moves", &c.lowerLipMax, 0.0f, 5.0f, "%.1f units");
@@ -778,17 +759,6 @@ namespace DeepFit::Menu
 			Help("The lower lip also feels the shaft this far further into the mouth, so a shaft sloping down into the mouth draws the front of the lip down to meet it, instead of the lip staying level with where the shaft crosses the lips. 0 = only at the lips.");
 			ch |= Slider("Lower lip: rounded out", &c.lowerLipRound, 0.0f, 1.5f, "%.2f units");
 			Help("As the jaw opens, the sides of the lower lip (between its middle and the corners) push out and down, so the opening is round instead of a diamond pinched in at the sides. 0 = off. Needs DeepFit's DF_LowerLipRound head shape.");
-
-			Section("Lower jaw (snouts)");
-			ImGuiMCP::TextDisabled("%s", T("Only heads with \"Lower Jaw\" bones (the Argonian and Khajiit High Poly Heads) - others ignore these."));
-			ch |= Slider("Jaw drops with the lower lip", &c.jawFollow, 0.0f, 2.0f, "x%.2f");
-			Help("The whole lower jaw drops (unhinges a little) this many times as far as the front of the lower lip has to go down, so the lip does not stretch on its own. Lower it if the jaw hangs open far below the shaft.");
-			ch |= Slider("Jaw drops at most", &c.jawFollowMax, 0.0f, 5.0f, "%.1f units");
-			Help("The furthest the jaw bones drop on top of the jaw-open shape.");
-			ch |= Check("Open the jaw only to the shaft's underside", &c.jawToUnderside);
-			Help("The jaw drops as far as the underside of the shaft is below the lower lip, not the shaft's whole height - a shaft riding high in the mouth (along the upper teeth) no longer leaves the jaw hanging open far below it.");
-			ch |= Slider("Jaw fits the shaft's slope", &c.jawFitShaft, 0.0f, 1.0f, "%.2f");
-			Help("Each lower jaw bone (front, middle, back) finds the underside of the shaft right above it and goes to it, so the front of the jaw bends up onto a shaft that slopes up out of the mouth while the back stays lower. 0 = they only follow the lower lip; 1 = they fit the shaft.");
 
 			Section("Corners");
 			ch |= Slider("Corners: furthest they move", &c.cornerMax, 0.0f, 2.5f, "%.1f units");
@@ -817,10 +787,57 @@ namespace DeepFit::Menu
 			ch |= Slider("Pull-out hold", &c.pullOutHold, 0.0f, 2.0f, "%.2f s");
 			Help("As he pulls back, only the thin tip is between the lips for a moment and the mouth snapped shut onto it and open again. With this the lips and jaw close no faster than this many seconds - they still open at once round a thicker part. 0 = off; about 0.4-0.8 for a snout.");
 
-			Section("With each stroke");
+			// 1.2.16b: the inside of the mouth (DeepFit's maw) on its own
+			Section("Inside of the mouth");
+			ch |= Slider("Inside of the mouth: corners tucked in", &c.mawCornerTuck, 0.0f, 1.0f, "%.2f units");   // 1.2.16
+			ch |= Slider("Inside of the mouth: top raised", &c.mawTopLift, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
+			ch |= Slider("Inside of the mouth: bottom lowered", &c.mawBottomDrop, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
+			Help("DeepFit's own mouth inside (the maw): how far its corners are drawn in toward the middle as his jaw opens, so they stay behind his lips' corners instead of poking out past them.");
+
+			// 1.2.16b: what the lips do as it moves (was spread over Upper lip and With each stroke)
+			Section("Lip motion");
 			ch |= Slider("Lips drag with the stroke", &c.lipDrag, 0.0f, 1.0f, "%.2f units");
 			Help("His lips roll out a little as the shaft pulls back and tuck in as it pushes in. 0 = off.");
 			ch |= Slider("Stroke speed for full drag", &c.lipDragSpeed, 5.0f, 60.0f, "%.0f units/s");
+			ch |= Slider("Lips ripple along the jaw", &c.lipWave, 0.0f, 2.0f, "%.2f units");   // 1.2.16
+			Help("With each stroke the lips roll out (pulling back) or tuck in (pushing in) - the front of the mouth first, then the sides and the corners a moment later, so it runs back along the jaw like a wave. Strongest on a snout's long mouth. 0 = off. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
+			ch |= Slider("Lips bounce", &c.lipBounce, 0.0f, 1.0f, "%.2f");
+			Help("When a stroke turns, the lips overshoot a little and settle, like loose flesh catching up. 0 = they just follow, 1 = loose. Works with the ripple above. It also springs the lips' reaction to a knot or flared head passing them. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
+			ch |= Slider("Sucking pulse when still", &c.suckPulse, 0.0f, 1.0f, "%.2f units");
+			Help("Held still or stroking slowly (under 2 units a second for over half a second): his side lips, corners and cheeks pull in onto the shaft and let go, every so often. 0 = off. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
+			if (c.suckPulse > 0.0f)
+				ch |= Slider("Sucking pulse every", &c.suckRate, 0.5f, 5.0f, "%.1f s");
+
+			// 1.2.16b: a snout's own settings, together - shown only for a head with Muzzle bones (Argonian, Khajiit); a
+			// person's head has none of the shapes or bones they move
+			if (g_headKind != 0) {
+				Section("Snout (Argonian, Khajiit)");
+				ImGuiMCP::TextDisabled("%s", T("Only snouts (heads with Muzzle bones and their own shapes) - other heads ignore these."));
+			ch |= Slider("Upper jaw tilts down", &c.upperJawDown, 0.0f, 1.0f, "%.2f");
+			Help("A beast's whole upper snout tilts down onto the shaft as the jaw opens (1 = 10 degrees, about 1.8 units at the tip of an Argonian's). Only heads with DeepFit's DF_UpperJawDown shape (the Argonian High Poly Head) - others ignore it.");
+			ch |= Slider("Corners pulled forward", &c.cornerPull, 0.0f, 2.0f, "%.2f");   // 1.2.16
+			Help("A snout's lip corners sit far back along the jaw, where its own shapes barely reach. DeepFit makes his face a shape of its own (DF_CornerPull, made on this PC the first time he is in a scene, from his own face) that draws the skin round each corner forward towards the front of his lips - as far as his corners are meant to close in, times this. 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - it finds which heads are snouts by them, but the shape itself is a shape. [Shape: works on any head, rigged-only heads (COR...) too.]");
+			ch |= Slider("Lips wrap round the shaft", &c.lipWrap, 0.0f, 1.0f, "%.2f");   // 1.2.16b
+			Help("The front of a snout's lips closes round the shaft in a ring the shaft's own size (plus \"Lip margin\") - thin or thick, it never closes past it. Comes in as the shaft goes in. Needs the head's own wrap shapes: the Argonian High Poly Heads have them; other heads ignore it. Keep \"Lips round forward\" low with it (that lifts the upper lip).");
+			ch |= Slider("Lips zip shut behind it", &c.lipZip, 0.0f, 1.0f, "%.2f");   // 1.2.16b
+			Help("Behind the wrap, the lips along the jaw meet as they do with the mouth shut - sealed from the corners forward, however far the jaw is open. On an Argonian it fades out \"Corners pulled forward\" as it goes up (it does that job). Needs the head's own zip shape (the Argonian and Khajiit High Poly Heads).");
+			ch |= Slider("Lower lip tip up", &c.lowerLipTip, 0.0f, 2.0f, "%.2f units");   // 1.2.16b
+			Help("Raises only the front of a snout's lower lip onto the underside of the shaft, the rest of the lower lip left where it is - for when the tip hangs below the shaft with the jaw open. Comes in as the shaft goes in. Needs the head's own shape (the Argonian High Poly Heads); other heads ignore it.");
+			ch |= Slider("Side lips close behind the shaft", &c.sideSeal, 0.0f, 1.0f, "%.2f");   // 1.2.16
+			Help("A snout's lips run far back along the jaw; the shaft only fills the front, and behind it the sides hung open with the jaw. This brings the upper and lower side lips (the head's \"Muzzle\" bones) together wherever the shaft is not, so the mouth closes along the jaw line and round the shaft's sides. 1 = they meet; 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - others ignore it. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
+
+				Section("Snout: lower jaw");
+				ImGuiMCP::TextDisabled("%s", T("Only heads with \"Lower Jaw\" bones (the Argonian and Khajiit High Poly Heads) - others ignore these."));
+			ch |= Slider("Jaw drops with the lower lip", &c.jawFollow, 0.0f, 2.0f, "x%.2f");
+			Help("The whole lower jaw drops (unhinges a little) this many times as far as the front of the lower lip has to go down, so the lip does not stretch on its own. Lower it if the jaw hangs open far below the shaft.");
+			ch |= Slider("Jaw drops at most", &c.jawFollowMax, 0.0f, 5.0f, "%.1f units");
+			Help("The furthest the jaw bones drop on top of the jaw-open shape.");
+			ch |= Check("Open the jaw only to the shaft's underside", &c.jawToUnderside);
+			Help("The jaw drops as far as the underside of the shaft is below the lower lip, not the shaft's whole height - a shaft riding high in the mouth (along the upper teeth) no longer leaves the jaw hanging open far below it.");
+			ch |= Slider("Jaw fits the shaft's slope", &c.jawFitShaft, 0.0f, 1.0f, "%.2f");
+			Help("Each lower jaw bone (front, middle, back) finds the underside of the shaft right above it and goes to it, so the front of the jaw bends up onto a shaft that slopes up out of the mouth while the back stays lower. 0 = they only follow the lower lip; 1 = they fit the shaft.");
+
+			}
 			return ch;
 		}
 
@@ -1512,7 +1529,7 @@ namespace DeepFit::Menu
 			}
 			sep("SkyrimNet");
 			ch |= Check("Tell SkyrimNet what happens", &c.snEvents);
-			Help("DeepFit sends a mod event when he gags, chokes, takes it down his throat, has his lips stretched wide round a big one or a knot, pulls off gasping for breath after a long or hard go, gets a finish, swallows, spits it out, shows it on his tongue, or is full (DeepFitSN_Gag, _Choke, _Deep, _Stretch, _Breathless, _Finish, _Swallow, _Spit, _Show, _Full - sender: whose mouth, the text: what happened). The DeepFit SkyrimNet pack's triggers turn them into narration and memories for the NPCs nearby; other mods can use them too.");
+			Help("DeepFit sends a mod event once each go, saying how deep he took it (shallow, halfway, into his throat or all the way down) and whether he gagged on it; and when he chokes, has his lips stretched wide round a big one or a knot, pulls off gasping for breath after a long or hard go, gets a finish, swallows, spits it out, shows it on his tongue, or is full (DeepFitSN_Depth, _Choke, _Stretch, _Breathless, _Finish, _Swallow, _Spit, _Show, _Full - sender: whose mouth, the text: what happened). The DeepFit SkyrimNet pack's triggers turn them into narration and memories for the NPCs nearby; other mods can use them too.");
 			sep("Anatomica");
 			ImGuiMCP::TextDisabled("%s", T(DeepFit::AnatomicaFound() ? "Anatomica found: it leaves the mouth to DeepFit (switched on by itself), reads where his lips are from DeepFit, and tells DeepFit of gags, gulps, the shaft's shape and a finish (with its amount)." :
 			                                                               "Anatomica not found."));
