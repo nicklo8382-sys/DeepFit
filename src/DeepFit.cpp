@@ -192,7 +192,9 @@ namespace
 	constexpr int         kLipZip = kLipWrapOut + 1;      // 1.2.16b: DF_LipZip - behind the ring, the jaw's opening undone at the lips (sealed shut)
 	constexpr int         kCornerFollow = kLipZip + 1;    // 1.2.16b: DF_CornerFollow - the skin round his corners following his corner bones in (3 units at 100; the head's own shape)
 	constexpr int         kLowerTip = kCornerFollow + 1;  // 1.2.16b: DF_LowerLipTip - the front of a snout's lower lip raised onto the shaft (2 units at 100)
-	constexpr int         kMorphs = kLowerTip + 1;
+	constexpr int         kTeethBack = kLowerTip + 1;     // 1.2.16b: DF_TeethBack - his upper teeth and gum drawn back into his mouth (2 units at 100; DeepFit's maws)
+	constexpr int         kMorphs = kTeethBack + 1;
+	constexpr float       kTeethBackUnits = 2.0f;
 	constexpr float       kLowerTipUnits = 2.0f;
 	constexpr float       kWrapOutUnits = 4.0f;
 	constexpr const char* kMorphNames[kMorphs] = { "PPA_JawWide", "PPA_LipStretch", "PPA_LipWiden", "PPA_TH1", "PPA_TH2", "PPA_TH3",
@@ -210,7 +212,7 @@ namespace
 		"DF_ThroatKnob1", "DF_ThroatKnob2", "DF_ThroatKnob3", "DF_ThroatKnob4", "DF_ThroatKnob5",
 		"DF_ThroatKnob6", "DF_ThroatKnob7", "DF_ThroatKnob8", "DF_ThroatKnob9", "DF_ThroatKnob10",
 		"DF_LowerLipRound", "DF_UpperJawDown", "DF_CornerPull", "DF_LipBulge", "DF_LipRollOut", "DF_LipRollIn",
-		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip", "DF_CornerFollow", "DF_LowerLipTip" };
+		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip", "DF_CornerFollow", "DF_LowerLipTip", "DF_TeethBack" };
 
 	// 0.4.4: DF_Throat / DF_ThroatWideT / DF_ThroatRidge / DF_ThroatKnob are 3 units at 100 in the head (were 1): every
 	// value DeepFit works out for them (in units x 100) is sent as a third, so a big bulge no longer hits MFEE's limit of
@@ -2121,7 +2123,27 @@ namespace
 		std::string rep;
 		int         lm[4];
 		const auto& hs = Heads::All();
-		if (r.profile < 0 || r.profile >= static_cast<int>(hs.size()))
+		// 1.2.16b: the profile his face takes now - a head changed just before (RaceMenu) and this ran before he was read
+		// again: a High Poly Head woman's measures went into the vanilla women's profile
+		int now = -2;
+		{
+			std::string race, mesh;
+			bool        fem = false;
+			if (auto* rc = act->GetRace(); rc && rc->GetFormEditorID())
+				race = rc->GetFormEditorID();
+			if (auto* base = act->GetActorBase()) {
+				fem = base->GetSex() == SEX::kFemale;
+				if (auto* hp = base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace); hp && hp->GetModel()) {
+					mesh = hp->GetModel();
+					if (hp->flags.any(BGSHeadPart::Flag::kFemale) && !hp->flags.any(BGSHeadPart::Flag::kMale))
+						fem = true;
+				}
+			}
+			now = Heads::Find(race, mesh, fem);
+		}
+		if (now != r.profile) {
+			rep = nameOf(act) + ": his head has just changed and is still being read - try again in a moment (nothing changed).";
+		} else if (r.profile < 0 || r.profile >= static_cast<int>(hs.size()))
 			rep = nameOf(act) + ": DeepFit has no head profile for his head.";
 		else if (r.beardHead.tri.empty() || !r.beardHead.geo)
 			rep = nameOf(act) + ": his face has not been read yet - try again in a moment.";
@@ -2839,6 +2861,9 @@ namespace
 					// shaft goes in and the jaw opens
 					want[kLowerTip] = 100.0f * std::clamp(cfg.lowerLipTip / kLowerTipUnits, 0.0f, 1.0f) * std::clamp(depth / 3.0f, 0.0f, 1.0f) *
 					                  std::clamp(want[0] / 50.0f, 0.0f, 1.0f);
+					// 1.2.16b: "Upper teeth pushed back" - his upper teeth and gum drawn back behind his upper lip while it is
+					// in his mouth (a Khajiit's stood out under his lip)
+					want[kTeethBack] = 100.0f * std::clamp(cfg.upperTeethBack / kTeethBackUnits, 0.0f, 1.0f);
 				}
 				want[2] = DeepFit::MegaMouthNow() ? cfg.morphMax : std::max(0.0f, (width + cfg.mouthExtra - restWidth) * 0.5f) / std::max(cfg.widenUnits, 0.1f) * 100.0f;
 				// 0.6.9k: his lips stretched wide round it (a big one, or a knot) - told once it has held a moment
@@ -5003,6 +5028,22 @@ namespace
 			}
 			if (!si || !si->skinData || !si->bones || !si->boneWorldTransforms || !rigMouthBones(nb))
 				return;
+			// 1.2.16b: DeepFit's own mouths only. Their bones past the first are DeepFit's (named "DF ..." / "DeepFit ...") or,
+			// before DeepFit hangs them, his head bone (the game hangs bones it cannot find there). A hair with the same number
+			// of bones (6 or 8, the first his head) was taken for one - its bones were swapped for DeepFit's mouth nodes and the
+			// hair vanished (KS Hairdos, the game's HairMaleNord07): any other bone in it and it is left alone
+			{
+				bool ours = true;
+				for (std::uint32_t i = 1; i < nb && ours; ++i) {
+					const NiAVObject* b = si->bones[i];
+					if (!b || b == r.head.get())
+						continue;
+					const char* bn = b->name.c_str();
+					ours = bn && (std::strncmp(bn, "DF ", 3) == 0 || std::strncmp(bn, "DeepFit", 7) == 0 || std::strcmp(bn, "NPC Head [Head]") == 0);
+				}
+				if (!ours)
+					return;
+			}
 			auto onHead = [&](NiAVObject* b) {
 				return b && (b == r.head.get() || (b->name.c_str() && std::strcmp(b->name.c_str(), "NPC Head [Head]") == 0));
 			};

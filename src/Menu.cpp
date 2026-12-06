@@ -794,6 +794,9 @@ namespace DeepFit::Menu
 			ch |= Slider("Inside of the mouth: bottom lowered", &c.mawBottomDrop, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
 			Help("DeepFit's own mouth inside (the maw): how far its corners are drawn in toward the middle as his jaw opens, so they stay behind his lips' corners instead of poking out past them.");
 
+			ch |= Slider("Upper teeth pushed back", &c.upperTeethBack, 0.0f, 2.0f, "%.2f units");   // 1.2.16b
+			Help("While it is in his mouth, his upper teeth and gum draw back into his mouth (and a little up), behind his upper lip - for a head whose teeth stand out under the lip in a scene. Back to where they were once it is out. Needs DeepFit's mouth with its DF_TeethBack shape (the Khajiit maws); others ignore it. (Unlike \"Teeth back\" on the Mouth page, which moves the game's own mouth, this moves DeepFit's maw teeth and their gum.)");
+
 			// 1.2.16b: what the lips do as it moves (was spread over Upper lip and With each stroke)
 			Section("Lip motion");
 			ch |= Slider("Lips drag with the stroke", &c.lipDrag, 0.0f, 1.0f, "%.2f units");
