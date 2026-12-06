@@ -203,6 +203,18 @@ namespace Heads
 				HeadProfile h;
 				if (!readProfile(p, h))
 					continue;
+				// 1.2.16c: never a child's head - a copy added before this check (its file, name, meshes or rig in a
+				// "child" folder) is not loaded, and no head takes a race named "child"
+				{
+					bool child = lower(p.filename().string() + " " + h.name + " " + h.rigTri).find("child") != std::string::npos;
+					for (auto& m : h.meshes)
+						child |= lower(m).find("child") != std::string::npos;
+					if (child) {
+						logs::info("DeepFit: head profile {} is a child's head - not used", p.filename().string());
+						continue;
+					}
+					std::erase_if(h.races, [](const std::string& r) { return lower(r).find("child") != std::string::npos; });
+				}
 				// its settings: the main set (or the women's, for a woman's head), then its own per-head ones over it
 				h.cfg = h.sex == 1 ? Config::female() : Config::get();
 				h.cfg.isFemale = false;
@@ -658,7 +670,12 @@ namespace Heads
 							races.push_back(lower(r->GetFormEditorID()));
 							adult |= !r->data.flags.any(RE::RACE_DATA::Flag::kChild);
 						}
-				if (!adult)
+				// 1.2.16c: nor one in a "child" folder or used by a race named so (a tester's SkyChild heads list adult
+				// races too and its races do not set the child flag - three of its heads were added as copies)
+				bool childish = path.find("child") != std::string::npos;
+				for (auto& r : races)
+					childish |= r.find("child") != std::string::npos;
+				if (!adult || childish)
 					continue;
 				const bool male = hp->flags.any(RE::BGSHeadPart::Flag::kMale), female = hp->flags.any(RE::BGSHeadPart::Flag::kFemale);
 				const int  sex = female && !male ? 1 : (female && male ? -1 : 0);

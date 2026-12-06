@@ -1117,9 +1117,46 @@ namespace
 		}
 		skinnedBones(root, out);
 	}
+	// 1.2.16c: never a child. The game's own child flag is not enough: child mods' races (a tester's SkyChild) leave it off,
+	// and those actors were given head profiles. Also a race whose editor ID says "child", or a face mesh in a "child"
+	// folder or file. Erring on the safe side - an adult race named so is left alone too.
+	bool hasChildWord(const char* s)
+	{
+		if (!s)
+			return false;
+		std::string t(s);
+		for (auto& c : t)
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		return t.find("child") != std::string::npos;
+	}
+	bool isChildActor(Actor* a)
+	{
+		if (!a)
+			return false;
+		if (a->IsChild())
+			return true;
+		bool child = false;
+		if (auto* r = a->GetRace())
+			child = r->data.flags.any(RE::RACE_DATA::Flag::kChild) || hasChildWord(r->GetFormEditorID());
+		if (!child)
+			if (auto* b = a->GetActorBase()) {
+				if (auto* f = b->GetRootFaceNPC(); f && f->GetRace())
+					child = f->GetRace()->data.flags.any(RE::RACE_DATA::Flag::kChild) || hasChildWord(f->GetRace()->GetFormEditorID());
+				if (!child)
+					if (auto* hp = b->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace))
+						child = hasChildWord(hp->GetModel());
+			}
+		if (child && Config::get().debugLog) {
+			static std::unordered_set<FormID> told;
+			if (told.insert(a->GetFormID()).second)
+				logs::info("DeepFit: {:08X} ({}) is a child - DeepFit leaves it alone", a->GetFormID(), a->GetDisplayFullName());
+		}
+		return child;
+	}
+
 	Receiver* getReceiver(Actor* actor, float delta)
 	{
-		if (!actor || actor->IsChild())   // 1.2.5: never a child - whatever head or scene
+		if (!actor || isChildActor(actor))   // 1.2.5: never a child - whatever head or scene (1.2.16c: by race and face too)
 			return nullptr;
 		auto* root = actor->Get3D(false);
 		if (!root)
@@ -1709,6 +1746,8 @@ namespace
 
 	Partner* getPartner(Actor* actor, float delta)
 	{
+		if (isChildActor(actor))   // 1.2.16c
+			return nullptr;
 		auto* root = actor->Get3D(false);
 		if (!root)
 			return nullptr;
@@ -6307,6 +6346,95 @@ namespace
 	// with none of DeepFit's morphs took them from any .tri with its vertex count - COR's brows (141 vertices) took the game
 	// mouth's PPA_JawWide and were dragged down over his eyes. Each such part gets a guard .tri (its own shape, DeepFit's
 	// morphs all zero), handed to MFEE now and listed in DeepFit_Beards.ini for the next game start
+	bool staticVerts(BSGeometry* g, std::vector<NiPoint3>& out, std::vector<std::uint16_t>& tris, std::vector<float>& uv);   // (below)
+	constexpr const char* kStaticListPath = "Data/SKSE/Plugins/DeepFit/StaticBeards.txt";   // (kStaticList, below - the parts named their own .tri at the game's start)
+	// 1.2.16c: a part with no .tri of its own (custom follower eyes, a tester's CS Visions ones) took DeepFit's mouth morphs
+	// through MFEE's "by vertex count" - her irises were smeared out sideways with the corners. It gets a guard of its own: a
+	// .tri made from its mesh with DeepFit's morphs all zero, named in the head part from the next game start (as a static
+	// beard's: the game cannot open a file made while it runs under MO2)
+	void guardNoTri(BGSHeadPart* hp, Actor* act, const std::vector<std::string>& names)
+	{
+		static std::unordered_set<const BGSHeadPart*> done;
+		if (!hp || !act || !done.insert(hp).second)
+			return;
+		const auto type = hp->type.get();
+		if (type != BGSHeadPart::HeadPartType::kEyes && type != BGSHeadPart::HeadPartType::kEyebrows && type != BGSHeadPart::HeadPartType::kMisc &&
+			type != BGSHeadPart::HeadPartType::kScar)
+			return;   // (hair is left alone - its physics)
+		const char* edid = hp->formEditorID.c_str();
+		auto*       root = act->Get3D(false);
+		auto*       o = (root && edid && *edid) ? root->GetObjectByName(hp->formEditorID) : nullptr;
+		auto*       g = o ? o->AsGeometry() : nullptr;
+		std::vector<NiPoint3>      pts;
+		std::vector<std::uint16_t> tris;
+		std::vector<float>         uv;
+		if (!g || !staticVerts(g, pts, tris, uv)) {
+			if (Config::get().debugLog)
+				logs::info("DeepFit: guard - {} has no .tri and its mesh could not be read - not guarded", edid && *edid ? edid : "?");
+			return;
+		}
+		std::string n = edid;
+		for (auto& c : n)
+			if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_')
+				c = '_';
+		const std::string  rel = "DeepFit\\Guards\\NoTri\\" + n + ".tri";
+		const std::int32_t nv = static_cast<std::int32_t>(pts.size()), nt = static_cast<std::int32_t>(tris.size() / 3), nm = static_cast<std::int32_t>(names.size());
+		std::vector<char>  out(64, 0);
+		std::memcpy(out.data(), "FRTRI003", 8);
+		const std::int32_t hdr[10] = { nv, nt, 0, 0, 0, nv, 1, nm, 0, 0 };
+		std::memcpy(out.data() + 8, hdr, sizeof(hdr));
+		auto put = [&](const void* q, std::size_t sz) { out.insert(out.end(), static_cast<const char*>(q), static_cast<const char*>(q) + sz); };
+		for (auto& q : pts) {
+			const float f[3] = { q.x, q.y, q.z };
+			put(f, 12);
+		}
+		for (auto t : tris) {
+			const std::int32_t q = t;
+			put(&q, 4);
+		}
+		put(uv.data(), uv.size() * sizeof(float));
+		for (auto t : tris) {
+			const std::int32_t q = t;
+			put(&q, 4);
+		}
+		const float             k = 1e-6f;
+		const std::vector<char> zeros(static_cast<std::size_t>(nv) * 6, 0);
+		for (auto& name : names) {
+			const std::string  nb = name + '\0';
+			const std::int32_t l = static_cast<std::int32_t>(nb.size());
+			put(&l, 4);
+			put(nb.data(), nb.size());
+			put(&k, 4);
+			put(zeros.data(), zeros.size());
+		}
+		const std::filesystem::path path = std::filesystem::path("Data\\meshes") / rel;
+		std::error_code             ec;
+		std::filesystem::create_directories(path.parent_path(), ec);
+		{
+			std::ofstream f(path, std::ios::binary | std::ios::trunc);
+			f.write(out.data(), static_cast<std::streamsize>(out.size()));
+		}
+		auto* file = hp->GetFile(0);
+		if (!file)
+			return;
+		const std::string key = std::format("{}|{:X}", file->GetFilename(), hp->GetLocalFormID());
+		bool              listed = false;
+		{
+			std::ifstream in(kStaticListPath);
+			std::string   line;
+			while (std::getline(in, line))
+				listed |= line.rfind(key + "=", 0) == 0;
+		}
+		if (!listed) {
+			std::filesystem::create_directories(std::filesystem::path(kStaticListPath).parent_path(), ec);
+			std::ofstream f(kStaticListPath, std::ios::app);
+			f << key << "=" << rel << "\n";
+		}
+		if (Config::get().debugLog)
+			logs::info("DeepFit: guard - {} has no .tri of its own: a guard made from its mesh ({} vertices){}", edid, nv,
+				listed ? " (named at the game's start)" : " - it takes effect from the next game start");
+	}
+
 	void guardFaceParts(Receiver& r, Actor* act)
 	{
 		if (r.guarded || !act)
@@ -6330,8 +6458,10 @@ namespace
 			if (type == BGSHeadPart::HeadPartType::kFace || type == BGSHeadPart::HeadPartType::kFacialHair)
 				continue;
 			const char* t = hp->morphs[RE::BGSHeadPart::MorphIndex::kDefaultMorph].GetModel();
-			if (!t || !*t)
+			if (!t || !*t) {
+				guardNoTri(hp, act, names);   // 1.2.16c
 				continue;
+			}
 			const std::string tri = lowerPath(t);
 			if (tri.find("mouth") != std::string::npos || tri.find("deepfit") != std::string::npos || tri.find("beard") != std::string::npos)
 				continue;   // (his mouth and DeepFit's own parts take DeepFit's morphs; beards are handled as beards)
@@ -8889,7 +9019,7 @@ namespace
 	}
 	std::string SNMawText(RE::StaticFunctionTag*, RE::Actor* a)
 	{
-		if (!a)
+		if (!a || isChildActor(a))   // (1.2.16c)
 			return {};
 		std::lock_guard lk(g_descLock);
 		auto it = g_mawDesc.find(a->GetFormID());
@@ -9022,7 +9152,7 @@ namespace
 		for (auto& h : pl->highActorHandles) {
 			auto  a = h.get();
 			auto* actor = a.get();
-			if (!actor || actor->IsPlayerRef() || !actor->Get3D(false))
+			if (!actor || actor->IsPlayerRef() || !actor->Get3D(false) || isChildActor(actor))   // (1.2.16c: never a child)
 				continue;
 			auto* base = actor->GetActorBase();
 			auto* face = base ? base->GetRootFaceNPC() : nullptr;
@@ -9187,6 +9317,9 @@ namespace
 		} else if (!actor) {
 			s.name = ref->GetName() ? ref->GetName() : "";
 			s.why = "That is not a character.";
+		} else if (isChildActor(actor)) {   // 1.2.16c
+			s.name = actor->GetName() ? actor->GetName() : "";
+			s.why = "DeepFit does not work on children.";
 		} else if (actor->IsPlayerRef()) {
 			s.name = actor->GetName() ? actor->GetName() : "";
 			s.why = "That is you - your own maw is on the \"Tongue, teeth & mouth look\" page.";
@@ -9556,7 +9689,7 @@ void DeepFit::LinkStaticBeards()
 		++n;
 	}
 	if (n)
-		logs::info("DeepFit: beards - {} static beard part(s) given their expression files", n);
+		logs::info("DeepFit: beards - {} static beard part(s) / guarded parts with no .tri of their own given their expression files", n);   // (1.2.16c: guards too)
 	// 0.6.9l: solid parts with their own expression file: given DeepFit's solid one
 	std::ifstream sin(kSolidList);
 	int           ns = 0;
