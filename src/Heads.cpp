@@ -1819,8 +1819,8 @@ namespace Heads
 		}
 		if (corner > 0.0f)
 			c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * corner), 1.0f, 4.0f);
-		else if (corner < 0.0f)
-			c.widenUnits = std::clamp(c.widenUnits * (1.0f + 0.4f * corner), 0.5f, 10.0f);
+		else if (corner < 0.0f)   // (1.2.16b: closing in less, not "Corners spread units" lowered - see ApplySceneCalibration)
+			c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * corner), 1.0f, 4.0f);
 		c.stretch = std::clamp(c.stretch + l.stretch, -1.0f, 1.0f);
 		c.throatShapeGain = std::clamp(c.throatShapeGain * (1.0f + l.throat), 0.1f, 6.0f);
 	}
@@ -2109,15 +2109,20 @@ namespace Heads
 			c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * eL / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
 		// 1.2.16: the upper lip pressed well into the shaft (up to 6 units - the shaft clipping through it): it is pulled down
 		// less and may rise further. (One standing far OFF it is still not trusted.)
+		const bool wrapped = c.lipWrap > 0.0f;   // (1.2.16b: see below)
 		const bool upIn = gapUp < -kFar && gapUp > -6.0f;
-		if (upIn) {
+		if (upIn && !wrapped) {
 			const float need = tgtU - gapUp;
 			c.upperLipDown = std::clamp(c.upperLipDown - std::min(need * 0.7f, st), -2.0f, 3.0f);
 			c.upperLipMax = std::clamp(c.upperLipMax + std::min(need, st), 0.5f, 4.0f);
 		}
-		if (gapUp < -0.3f && gapUp > -6.0f)   // (pressed in at all: room to rise)
+		if (!wrapped && gapUp < -0.3f && gapUp > -6.0f)   // (pressed in at all: room to rise)
 			c.upperLipMax = std::clamp(std::max(c.upperLipMax, std::min(c.upperLipMax + 0.3f, 4.0f)), 0.5f, 4.0f);
-		if (std::fabs(eU) > tol) {   // the upper lip down onto the shaft (or up off it)
+		// 1.2.16b: a head whose lips wrap round the shaft (its own wrap shapes): where its lips sit is the wrap's doing - pressed
+		// in, the wrap is eased off a step (below); its lip settings are left alone (pulled up off the shaft by them, the upper
+		// lip bared the front of the gum)
+		if (wrapped) {
+		} else if (std::fabs(eU) > tol) {   // the upper lip down onto the shaft (or up off it)
 			c.upperLipDown = std::clamp(c.upperLipDown + 0.7f * eU, -2.0f, 3.0f);
 			if (eU > 0.0f) c.upperLipClose = std::clamp(c.upperLipClose * (1.0f + 0.5f * eU), 1.0f, 3.0f);
 		}
@@ -2143,7 +2148,7 @@ namespace Heads
 			const float eJ = std::clamp(th.jawGap - tgtL, -st, st);
 			// (1.2.16b: the jaw dropped clear of the shaft for his teeth - his lip bone brings his lower lip back up onto it)
 			const float eLip = okL ? std::clamp(gapLo - tgt, -st, st) : 0.0f;
-			if (th.teethClear > 0.0f && eLip > tol)
+			if (th.teethClear > 0.0f && eLip > tol && !wrapped)
 				c.lowerLipUp = std::clamp(c.lowerLipUp + 0.7f * eLip, 0.0f, 3.0f);
 			// (1.2.16b: the jaw clear of the shaft but the lip pressed into it - his lip closes less hard)
 			if (eJ >= -tol && eLip < -tol)
@@ -2151,7 +2156,7 @@ namespace Heads
 			if (eJ > tol || (eJ < -tol && eL < -tol))
 				c.jawUnits = std::clamp(c.jawUnits * (1.0f + 0.5f * eJ / std::max(shaftTall, 1.0f)), 1.0f, 20.0f);
 			jawNote = std::format(" His jaw alone opens {:+.2f} past the shaft ({} readings).", th.jawGap, th.nJaw);
-		} else if (std::fabs(eL) > tol) {   // the lower lip up onto it
+		} else if (!wrapped && std::fabs(eL) > tol) {   // the lower lip up onto it
 			c.lowerLipUp = std::clamp(c.lowerLipUp + 0.7f * eL, 0.0f, 3.0f);
 			if (eL > 0.0f) c.lowerLipClose = std::clamp(c.lowerLipClose * (1.0f + 0.5f * eL), 1.0f, 3.0f);
 		}
@@ -2180,8 +2185,14 @@ namespace Heads
 				if (c.cornerCloseMax > 0.0f)
 					c.cornerCloseMax = std::clamp(c.cornerCloseMax + std::min(eC, st), 0.5f, 5.0f);
 				// (1.2.16b: a rigged head's corner strength is left as part 1 set it - raised here it went to 2, past the shaft)
-			} else   // inside its sides: the widen shape spreads them less than DeepFit thinks
-				c.widenUnits = std::clamp(c.widenUnits * (1.0f + 0.4f * eC), 0.5f, 10.0f);
+			} else {   // inside its sides: they close in less hard (and less far)
+				// (1.2.16b: not "Corners spread units" any more - that is the head's own shape, measured in step 2: lowered
+				// here (2.27 -> 1.7 on High Poly Head's man) the corners spread so far the inside of the mouth came out
+				// through his cheeks)
+				c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * eC), 1.0f, 4.0f);
+				if (c.cornerCloseMax > 0.0f)
+					c.cornerCloseMax = std::clamp(c.cornerCloseMax + std::max(eC, -st), 0.3f, 5.0f);
+			}
 		}
 		// 1.2.16: the throat (when ticked). Poking out just before the swelling starts: it starts sooner (Throat starts at,
 		// down). Poking out along the swelling: it swells more per unit of shaft (and may swell further). The skin standing
@@ -2203,7 +2214,7 @@ namespace Heads
 		}
 		// 1.2.16b: a snout's wrap / zip - its lips read pressed into the shaft with them on: they are eased off a step
 		// (rather than the lips pulled away by the other settings)
-		if (c.lipWrap > 0.0f && gapUp < -0.3f && gapLo < -0.3f && gapUp > -6.0f && gapLo > -6.0f)
+		if (c.lipWrap > 0.0f && (gapUp < -0.3f || gapLo < -0.3f) && gapUp > -6.0f && gapLo > -6.0f)
 			c.lipWrap = std::max(0.0f, c.lipWrap - 0.1f);
 		if (c.lipZip > 0.0f && okC && gapCorner < -0.3f)
 			c.lipZip = std::max(0.0f, c.lipZip - 0.1f);
