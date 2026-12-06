@@ -1808,6 +1808,7 @@ namespace Heads
 		// with them (stretched from the nose). The front comes down by tilting the upper jaw instead (calibration).
 		if (c.upperJawDown > 0.0f)
 			c.upperLipDown = std::min(c.upperLipDown, kSnoutLipDown);
+		c.upperLipDown = std::max(c.upperLipDown, c.upperLipMin);   // (1.2.16b: this head's floor)
 		if (lo >= 0.0f)
 			c.lowerLipUp += lo;
 		else {   // the lower lip pressed into the shaft: the jaw drops further with it (a rigged head: the lip itself may go further), the lip pushed up less
@@ -2059,6 +2060,7 @@ namespace Heads
 				if (c.lowerLipMax < 2.5f) set("Lower lip: furthest it moves", c.lowerLipMax, 2.5f);
 				if (c.rigCornerGain > 2.0f) set("Corner strength", c.rigCornerGain, 1.5f);   // 1.2.16 (1.2.16b: past 2 the corners overshoot)
 			}
+			if (c.upperLipDown < c.upperLipMin) set("Upper lip pulled down", c.upperLipDown, c.upperLipMin);   // 1.2.16b: this head's floor
 			if (h.cfg.upperJawDown > 0.0f) {   // a snout (kSnoutLipDown)
 				if (c.upperLipDown > kSnoutLipDown) set("Upper lip pulled down", c.upperLipDown, kSnoutLipDown);
 				if (c.upperLipClose > kSnoutLipClose) set("Upper lip closes", c.upperLipClose, kSnoutLipClose);
@@ -2094,7 +2096,9 @@ namespace Heads
 		// 1.2.16b: a beast's maw - its teeth stand right at his lips: his upper lip pulled down onto the shaft pressed into
 		// his teeth (a Khajiit's), and his jaw opened only to the shaft raked it with them (an Argonian's). Both kept that
 		// much further off it
-		const float  tgtU = tgt + th.teethClear, tgtL = tgt + th.teethClear;
+		// (1.2.16b: the jaw only - aimed off the shaft with the upper lip too, a Khajiit's upper lip was pulled up off it run after
+		// run, its corners flared out)
+		const float  tgtU = tgt, tgtL = tgt + th.teethClear;
 		const float  eU = okU ? std::clamp(gapUp - tgtU, -st, st) : 0.0f, eL = okL ? std::clamp(gapLo - tgtL, -st, st) : 0.0f,
 		             eC = okC ? std::clamp(gapCorner - tgt, -st, st) : 0.0f;
 		constexpr float tol = 0.12f;
@@ -2134,6 +2138,10 @@ namespace Heads
 			c.upperLipDown = std::min(c.upperLipDown, kSnoutLipDown);
 			c.upperLipClose = std::min(c.upperLipClose, kSnoutLipClose);
 		}
+		// 1.2.16b: this head's floor ("UpperLipMin": a Khajiit's upper lip pulled down less than 1.6 left his teeth bare above
+		// the shaft) - never set below it
+		if (c.upperLipDown < c.upperLipMin)
+			c.upperLipDown = std::max(c.upperLipMin, std::min(before.upperLipDown, c.upperLipMin));
 		// 1.2.16: a snout (its upper jaw tilts down): the upper lip standing off the shaft (up to 3 units - the front of the
 		// snout held up over it) once its lip bones are pulled down as far as they go, or read too far off to trust them -
 		// the whole upper jaw tilts down further onto the shaft (1 = 10 degrees; about 0.2 a unit, a step at a time)
@@ -2178,12 +2186,24 @@ namespace Heads
 					c.jawFollowMax = std::clamp(c.jawFollowMax + std::min(need, st), 0.0f, 5.0f);
 			}
 		}
+		bool cornersBeside = false;
 		if (okC && std::fabs(eC) > tol) {
-			if (eC > 0.0f) {   // the corners stand off the shaft's sides: closed in harder (a rigged head's carry more of their bone)
+			if (eC > 0.0f && th.teethClear > 0.0f) {
+				// (1.2.16b: a cat's or a snout's corners sit beside or behind the shaft - read off it however hard they close.
+				// Closed harder each run, they pulled in past the skin of his upper lip next to them (left standing out as a
+				// flap). Left as they are)
+				cornersBeside = true;
+			} else if (eC > 0.0f) {   // the corners stand off the shaft's sides: closed in harder (a rigged head's carry more of their bone)
 				c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * eC), 1.0f, 4.0f);
 				// (1.2.16b: and may close in further - "Corners close in at most" was what held a Khajiit's corners out)
 				if (c.cornerCloseMax > 0.0f)
 					c.cornerCloseMax = std::clamp(c.cornerCloseMax + std::min(eC, st), 0.5f, 5.0f);
+				// (1.2.16b: a cat's or a snout's corners sit behind the shaft - read off it however hard they close; closed
+				// harder than this they dragged the corners of his upper lip out and down instead)
+				if (th.teethClear > 0.0f) {
+					c.cornerClose = std::min(c.cornerClose, std::max(2.5f, before.cornerClose < 2.5f ? 2.5f : std::min(before.cornerClose, 2.5f)));
+					if (c.cornerCloseMax > 0.0f) c.cornerCloseMax = std::min(c.cornerCloseMax, 2.0f);
+				}
 				// (1.2.16b: a rigged head's corner strength is left as part 1 set it - raised here it went to 2, past the shaft)
 			} else {   // inside its sides: they close in less hard (and less far)
 				// (1.2.16b: not "Corners spread units" any more - that is the head's own shape, measured in step 2: lowered
@@ -2250,7 +2270,11 @@ namespace Heads
 			ch.empty() ? std::string("Nothing changed.") : "Changed: " + ch + ". Run it again in another scene to refine.",
 			skipped.empty() ? std::string() : " Left alone (found over 1.5 units off the shaft - its lip points may not fit this head, e.g. a snout):" + skipped + ".");
 		if (th.teethClear > 0.0f)
-			jawNote += std::format(" His teeth stand at his lips - his upper lip and jaw aimed {:.2f} further off the shaft.", th.teethClear);
+			jawNote += std::format(" His teeth stand at his lips - his jaw aimed {:.2f} further off the shaft.", th.teethClear);
+		if (cornersBeside)
+			jawNote += " His corners sit beside the shaft (a beast's mouth) - they were not closed in harder.";
+		if (c.upperLipMin > -2.0f)
+			jawNote += std::format(" Upper lip pulled down kept at {:.2f} or more (this head's floor).", c.upperLipMin);
 		report += jawNote + thNote + sane;
 		logs::info("DeepFit: in-scene calibration - {}", report);
 		return true;

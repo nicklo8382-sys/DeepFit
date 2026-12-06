@@ -221,6 +221,7 @@ struct Config
 	float suckRate = 1.4f;         //         seconds per pull
 	float cornerPull = 0.0f;       // 1.2.16: a snout's corners drawn forward onto the shaft by DF_CornerPull (units at full; 0 = off, the shape is not made)
 	float lipWrap = 0.0f;          // 1.2.16b: a snout's lips wrap round the shaft at the front - DF_LipWrap / DF_LipWrapOut, sized to the shaft (0-1; heads without the shapes ignore it)
+	float upperLipMin = -2.0f;     // 1.2.16b: the least "Upper lip pulled down" calibration / learning may set (this head's floor: a Khajiit's 1.6)
 	float lipZip = 0.0f;           // 1.2.16b: ... and seal shut behind it from the corners forward - DF_LipZip, with the jaw (0-1)
 	float sideSeal = 0.0f;         // 1.2.16: a snout's side lips (its "Muzzle" bones) close together behind the shaft, along the jaw line (0-1; 1 = they meet)
 	float upperJawDown = 0.0f;     // 0.4.7: a beast's upper snout tilted down onto the shaft (0-1 of its DF_UpperJawDown; 1 = 10 degrees)

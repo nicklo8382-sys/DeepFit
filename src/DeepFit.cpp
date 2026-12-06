@@ -3435,7 +3435,7 @@ namespace
 			for (int i : { 6, 7 })
 				if (i < r.nspecs() && r.bones[i].valid)
 					in += std::max(0.0f, -target[i]) * 0.5f;
-			const float want = (cfg.cornerPull > 0.0f && DeepFit::MouthNow() && inMouth) ? std::clamp(100.0f * in * cfg.cornerPull * (1.0f - cfg.lipZip), 0.0f, 100.0f) : 0.0f;   // (1.2.16b: the zip does its job)
+			const float want = (cfg.cornerPull > 0.0f && DeepFit::MouthNow() && inMouth) ? std::clamp(100.0f * in * cfg.cornerPull * (r.mawKindC == 0 ? 1.0f - cfg.lipZip : 1.0f), 0.0f, 100.0f) : 0.0f;   // (1.2.16b: the zip does its job)
 			r.morph[kCornerPull] += (want - r.morph[kCornerPull]) * (1.0f - std::exp(-delta * 8.0f));
 		}
 		// 0.5.4: the tongue (DeepFit's mouths): pushed down as far as the shaft's underside is below its top, between the
