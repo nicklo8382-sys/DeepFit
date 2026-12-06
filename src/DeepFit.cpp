@@ -9189,7 +9189,7 @@ namespace
 			s.why = "That is not a character.";
 		} else if (actor->IsPlayerRef()) {
 			s.name = actor->GetName() ? actor->GetName() : "";
-			s.why = "That is you - your own maw is on the Mouth colour page.";
+			s.why = "That is you - your own maw is on the \"Tongue, teeth & mouth look\" page.";
 		} else {
 			s.name = actor->GetName() ? actor->GetName() : "";
 			auto* base = actor->GetActorBase();
@@ -9210,7 +9210,7 @@ namespace
 			else if (hasFaceGen(face))
 				s.why = "A pre-made (FaceGen) face - it keeps its own mouth.";
 			else if (!(cfg.npcMaws && cfg.mawOn))
-				s.why = "NPCs' maws are off (\"Use DeepFit's maw\" and \"NPCs get maws too\" on the Mouth colour page).";
+				s.why = "NPCs' maws are off (\"Use DeepFit's maw\" and \"NPCs get maws too\" on the \"Tongue, teeth & mouth look\" page).";
 			else {
 				s.ok = true;
 				s.kind = kind;

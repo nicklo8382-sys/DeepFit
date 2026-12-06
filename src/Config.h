@@ -82,7 +82,7 @@ struct Config
 	float       mawBright = 1.0f;                      // 0.6.9j: how bright the inside of the mouth and the tongue are (their colour x this)
 	float       beardSolidFollow = 0.7f;               // 0.6.9j: how far a solid part (horn, hook...) in the beard slot follows the face under it
 	int         mawTongue = 0;                         // 0 normal, 1 long, 2 forked, 3 broad, 4 pointed (0.6.8), 5 thick, 6 serpent (0.6.8)
-	int         mawTongueTex = 7;                      // 0.6.8: the tongue's own texture: 0 natural, 1 velvet, 2 smooth, 3 rough, 4 scaled, 5 ridged, 6 two-tone, 7 dragon (0.6.8, the default)
+	int         mawTongueTex = 0;                      // 0.6.8: the tongue's own texture: 0 natural (1.2.16c: the default), 1 velvet, 2 smooth, 3 rough, 4 scaled, 5 ridged, 6 two-tone, 7 dragon
 	float       mawColour[3] = { 0.77f, 0.34f, 0.35f };   // the inside of the mouth (0.6.8: the dragon's, the default)
 	float       tongueColour[3] = { 0.84f, 0.50f, 0.55f };
 	bool        npcMaws = true;                        // 0.6.8: DeepFit's maws on NPCs whose faces are built in game, each its own
@@ -96,7 +96,7 @@ struct Config
 	float       tipColour[3] = { 0.35f, 0.10f, 0.20f };
 	float       tipStrength = 0.8f;                    //   ... how strong (0-1)
 	float       tipHueShift = 160.0f;                  //   ... from his skin, with "Match my skin"
-	int         mawStyle = 6;                          // 0.6.7: its texture: 0 natural, 1 ribbed, 2 soft, 3 pebbled, 4 veined, 5 reptile (0.6.8), 6 dragon (0.6.8, the default), 7 human (0.6.9)
+	int         mawStyle = 7;                          // 0.6.7: its texture: 0 natural, 1 ribbed, 2 soft, 3 pebbled, 4 veined, 5 reptile (0.6.8), 6 dragon (0.6.8), 7 human (0.6.9; 1.2.16c: the default)
 	int         teethLook = 0;                         // 0.6.9f: the teeth's look: 0 clean, 1 slightly dirty, 2 worn, 3 gold caps, 4 gappy (0.6.9g: 5 ivory .. 16 venom)
 	int         npcTeethLooks[5] = { 0x10867, 0x01A7, 0x01A7, 0x04067, 0x04067 };   // 0.6.9g: per head, the teeth looks NPCs may get (bits)
 	int         vampTeeth = 0;                         // 0.6.9f: vampires' teeth - a tick per teeth shape (bit 0 as made .. 9 filed); none: as everyone else

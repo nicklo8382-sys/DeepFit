@@ -311,6 +311,12 @@ namespace DeepFit::Menu
 
 		bool Check(const char* label, bool* v) { Track(1, v); return ImGuiMCP::Checkbox(T(label), v); }
 		bool Slider(const char* label, float* v, float lo, float hi, const char* fmt) { Track(0, v); return ImGuiMCP::SliderFloat(T(label), v, lo, hi, T(fmt)); }
+		// 1.2.16c: where the maw's own settings are - people asked for them without finding the page
+		void PointToMaw()
+		{
+			ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.8f, 0.35f, 1.0f }, "%s",
+				T(">> Tongue, teeth, the mouth's texture and colours: the \"Tongue, teeth & mouth look\" page."));
+		}
 		void Section(const char* t)
 		{
 			FinishSection();
@@ -744,9 +750,9 @@ namespace DeepFit::Menu
 			Help("While the mouth is full the upper lip is pulled down this far (its middle fully, the sides a little less) - the lip-round shape peaks it up towards the nose. Below 0 it is lifted instead (a cat's muzzle rising off the shaft).");
 			ch |= Slider("Upper lip: closes onto the shaft", &c.upperLipClose, 1.0f, 3.0f, "x%.2f");
 			Help("How hard the upper lip comes down onto the shaft. On a shallow stroke the thinner front of the shaft rides low and the lip has further to come. Its bones are only half weighted in the head, so they move about twice as far as the lip should: raise it if the upper lip floats above the shaft (2 = about right for High Poly Head).");
-			ch |= Slider("Nose rises with the upper lip", &c.noseFollow, 0.0f, 1.0f, "%.2f");   // 1.2.16 (NoseFollow / NoseMax)
-			Help("The base of his nose rises by this share of how far his upper lip is pushed up (heads with a nose bone).");
-			ch |= Slider("Nose rises at most", &c.noseMax, 0.0f, 2.0f, "%.2f units");
+			ch |= Slider("Nose rises with the upper lip", &c.noseFollow, 0.0f, 2.0f, "%.2f");   // 1.2.16 (NoseFollow / NoseMax)
+			Help("The base of his nose rises by this share of how far his upper lip is pushed up (heads with a nose bone). Above 1 it rises further than the lip - the nose bone only moves part of the nose, so a big one may need 1.2-1.5.");
+			ch |= Slider("Nose rises at most", &c.noseMax, 0.0f, 5.0f, "%.2f units");   // (1.2.16c: was 2 at most - a big one still went through the base of the nose)
 
 			Section("Lower lip");
 			ch |= Slider("Lower lip: furthest it moves", &c.lowerLipMax, 0.0f, 5.0f, "%.1f units");
@@ -789,6 +795,7 @@ namespace DeepFit::Menu
 
 			// 1.2.16b: the inside of the mouth (DeepFit's maw) on its own
 			Section("Inside of the mouth");
+			PointToMaw();   // 1.2.16c
 			ch |= Slider("Inside of the mouth: corners tucked in", &c.mawCornerTuck, 0.0f, 1.0f, "%.2f units");   // 1.2.16
 			ch |= Slider("Inside of the mouth: corners kept in as the lips spread", &c.mawCornerSpread, 0.0f, 2.0f, "%.2f units");   // 1.2.16c
 			ch |= Slider("Inside of the mouth: top raised", &c.mawTopLift, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
@@ -850,6 +857,7 @@ namespace DeepFit::Menu
 		bool MouthBody(Config& c, bool fem)
 		{
 			bool ch = false;
+			PointToMaw();   // 1.2.16c
 			if (!fem) {   // shared by both
 				Section("Opening");
 				ch |= Check("Mega mouth", &c.megaMouth);
@@ -1551,6 +1559,8 @@ namespace DeepFit::Menu
 		{
 			auto& c = Config::get();
 			bool  ch = false, again = false;
+			// 1.2.16c: said plainly at the top - people asked how to change the tongue / teeth without finding this page
+			ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.8f, 0.35f, 1.0f }, "%s", T("INSIDE OF THE MOUTH - choose the tongue, the teeth, the mouth's texture and its colours here."));
 			ImGuiMCP::TextWrapped("%s", T("What this page affects: DeepFit's own maw on your character - the inside of the mouth and the tongue (the teeth keep their own colour) - and on NPCs if you want. With High Poly Head: Argonian, Khajiit and human men and women (the elves too); other mouths are not changed. It needs DeepFit.esp in your load order."));
 			ImGuiMCP::Separator();
 			ImGuiMCP::TextWrapped("%s", DeepFit::MawText().c_str());
@@ -1798,7 +1808,7 @@ namespace DeepFit::Menu
 				ch |= ImGuiMCP::SliderFloat(T("Tip strength"), &ed.tipA, 0.0f, 1.0f, "%.2f");
 			}
 			ch |= ImGuiMCP::SliderFloat(T("Brightness"), &ed.bright, 0.2f, 2.0f, "x%.2f");
-			Help("How bright this maw's mouth and tongue are - on top of the Brightness on the Mouth colour page.");
+			Help("How bright this maw's mouth and tongue are - on top of the Brightness on the \"Tongue, teeth & mouth look\" page.");
 			bool ownWet = ed.wet >= 0.0f;
 			if (ImGuiMCP::Checkbox(T("Its own wetness"), &ownWet)) {
 				ed.wet = ownWet ? std::clamp(Config::get().mawWet, 0.0f, 1.0f) : -1.0f;
@@ -1808,7 +1818,7 @@ namespace DeepFit::Menu
 				ImGuiMCP::SameLine();
 				ch |= ImGuiMCP::SliderFloat(T("Wetness"), &ed.wet, 0.0f, 1.0f, "%.2f");
 			}
-			Help("Off: the Wetness on the Mouth colour page.");
+			Help("Off: the Wetness on the \"Tongue, teeth & mouth look\" page.");
 			return ch;
 		}
 		// 0.6.9k: named maws - use one, save this one, delete one
@@ -1843,7 +1853,7 @@ namespace DeepFit::Menu
 				pick = name;
 				name[0] = 0;
 			}
-			Help("A whole maw (tongue, teeth, their look, textures, colours, brightness and wetness) kept under a name, in Data\\SKSE\\Plugins\\DeepFit_MawPresets.ini - for yourself (the Mouth colour page), any NPC or a race.");
+			Help("A whole maw (tongue, teeth, their look, textures, colours, brightness and wetness) kept under a name, in Data\\SKSE\\Plugins\\DeepFit_MawPresets.ini - for yourself (the \"Tongue, teeth & mouth look\" page), any NPC or a race.");
 			return used;
 		}
 
@@ -2038,7 +2048,7 @@ namespace DeepFit::Menu
 				hold = 0;
 				resync = 30;
 			}
-			Help("A new maw picked at random for this NPC (from the ticks on the Mouth colour page) - kept as chosen by hand, so you can change it from there.");
+			Help("A new maw picked at random for this NPC (from the ticks on the \"Tongue, teeth & mouth look\" page) - kept as chosen by hand, so you can change it from there.");
 			if (s.from == 2) {
 				ImGuiMCP::SameLine();
 				if (ImGuiMCP::Button(T("Back to its default"))) {
@@ -2058,7 +2068,7 @@ namespace DeepFit::Menu
 			bool on = DeepFit::RaceMawsOn();
 			if (ImGuiMCP::Checkbox(T("Use race defaults"), &on))
 				DeepFit::SetRaceMawsOn(on);
-			Help("Off: NPCs without a hand-picked maw get one picked at random (from the ticks on the Mouth colour page), as before.");
+			Help("Off: NPCs without a hand-picked maw get one picked at random (from the ticks on the \"Tongue, teeth & mouth look\" page), as before.");
 			const auto sel = DeepFit::GetSelectedNpc();
 			auto       races = DeepFit::GetRaceMaws();
 			if (sel.ok && !sel.raceKey.empty() && std::none_of(races.begin(), races.end(), [&](const auto& r) { return r.key == sel.raceKey; })) {
@@ -2395,13 +2405,13 @@ namespace DeepFit::Menu
 		SKSEMenuFramework::AddSectionItem("Calibrate", DrawCalibrate);   // 1.2.15 (1.2.16: the first page)
 		SKSEMenuFramework::AddSectionItem("Lips", DrawLips);
 		SKSEMenuFramework::AddSectionItem("Mouth", DrawMouthPage);
+		SKSEMenuFramework::AddSectionItem("Tongue, teeth & mouth look", DrawMawColour);   // 0.6.5 (1.2.16c: was "Mouth colour", last but a few - moved up and named for what is on it)
 		SKSEMenuFramework::AddSectionItem("Schlong shaping", DrawShaping);   // 1.2.16
 		SKSEMenuFramework::AddSectionItem("Face", DrawFace);
 		SKSEMenuFramework::AddSectionItem("Throat", DrawThroat);
 		SKSEMenuFramework::AddSectionItem("Beards", DrawBeards);   // 0.5.0
 		SKSEMenuFramework::AddSectionItem("Sounds", DrawSounds);
 		SKSEMenuFramework::AddSectionItem("Integrations", DrawIntegrations);   // 0.6.9i
-		SKSEMenuFramework::AddSectionItem("Mouth colour", DrawMawColour);   // 0.6.5
 		SKSEMenuFramework::AddSectionItem("Selected NPC", DrawSelectedNpc);   // 0.6.9k
 		SKSEMenuFramework::AddSectionItem("Race defaults", DrawRaceMaws);   // 0.6.9k
 		SKSEMenuFramework::AddSectionItem("Testing", DrawTesting);
