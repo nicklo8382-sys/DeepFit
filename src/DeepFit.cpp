@@ -1207,9 +1207,18 @@ namespace
 		float keepMorph[kMorphs];
 		std::copy(std::begin(r.morph), std::end(r.morph), keepMorph);
 		const bool keep = r.root == root;
+		// 1.2.16c: and the go SkyrimNet is told about (DeepFitSN_Depth) - his face is rebuilt as a scene ends (he is
+		// dressed again), within the 3 seconds the go waited to be told, and the go was wiped: it was never sent
+		const double kGoAt = r.goAt, kGoToldAt = r.goToldAt, kLeftAt = r.leftAt;
+		const float  kGoDeep = r.goDeep;
+		const int    kGoGags = r.goGags, kGoStretch = r.goStretch;
+		const bool   kGoIn = r.goIn, kWasIn = r.wasIn;
+		const FormID kGiver = r.giver;
 		r = Receiver{};
 		if (keep)
 			std::copy(std::begin(keepMorph), std::end(keepMorph), r.morph);
+		r.goAt = kGoAt; r.goToldAt = kGoToldAt; r.leftAt = kLeftAt; r.goDeep = kGoDeep; r.goGags = kGoGags;
+		r.goStretch = kGoStretch; r.goIn = kGoIn; r.wasIn = kWasIn; r.giver = kGiver;
 		r.root = root;
 		r.actor = actor->GetHandle();
 		r.checked = true;
@@ -1670,6 +1679,10 @@ namespace
 		if (b.size() < 2)
 			return;
 		const NiPoint3 last = b.back() - b[b.size() - 2];
+		// 1.2.16c: "Shaft thickness when read from his bones" - his mesh read wrong (a tester's schlong addon made for another
+		// body sat 4.8 off his bones and read 2.7 across, about half what was drawn) and the tube took that, so the mouth
+		// opened for a slim one and his lips went through it
+		const float rad = Config::get().boneShaftThick > 0.1f ? 0.5f * Config::get().boneShaftThick : p.radius;
 		b.push_back(b.back() + norm(last) * std::min(1.5f, len(last) + 0.5f));
 		for (std::size_t i = 0; i + 1 < b.size(); ++i) {
 			const NiPoint3 d = b[i + 1] - b[i];
@@ -1684,7 +1697,7 @@ namespace
 			for (int s = 0; s < steps; ++s) {
 				const float    t = static_cast<float>(s) / static_cast<float>(steps);
 				const bool     tip = i + 2 == b.size();
-				const float    r = p.radius * (tip ? 1.0f - 0.5f * t : 1.0f);
+				const float    r = rad * (tip ? 1.0f - 0.5f * t : 1.0f);
 				const NiPoint3 c = b[i] + d * t;
 				for (int k = 0; k < 12; ++k) {
 					const float a = 0.5235988f * static_cast<float>(k);
@@ -1793,7 +1806,8 @@ namespace
 			}
 			if (method != p.method && Config::get().debugLog)
 				logs::info("DeepFit: shaft from {} ({} points, thickness {:.1f} across; the skinned mesh sits {:.1f} from his bones){}",
-					method == 0 ? "his mesh" : "his bone line", p.world.size(), p.radius * 2.0f, off < 1e8f ? off : -1.0f,
+					method == 0 ? "his mesh" : "his bone line", p.world.size(),
+					method == 1 && Config::get().boneShaftThick > 0.1f ? Config::get().boneShaftThick : p.radius * 2.0f, off < 1e8f ? off : -1.0f,
 					method == 1 ? " - the mesh reads wrong here, the bones are used" : "");
 			p.method = method;
 			p.meshOff = off;
@@ -3267,8 +3281,14 @@ namespace
 				}
 			} else if (spec.kind == Kind::Cheek) {
 				// 0.4.0: a shaft pushed to his side of the mouth (at the cheek's depth) bulges that cheek out
+				// 1.2.16c: both cheeks fill as his lip corners spread (CheekSpread) - round a big one the corners stretched
+				// out past the hollow of his cheeks and the inside of his mouth showed behind them
+				const float spreadPuff = cfg.cheekSpread > 0.0f ?
+				                             cfg.cheekSpread * cfg.cheekMax *
+				                                 std::clamp(std::max(r.morph[2] / 100.0f, r.morph[kMouthWide] / 100.0f / std::max(cfg.mouthWideMax, 0.1f)), 0.0f, 1.0f) :
+				                             0.0f;
 				if (cfg.cheekGain <= 0.0f) {
-					target[i] = r.puff;
+					target[i] = std::max(r.puff, spreadPuff);
 					continue;
 				}
 				const float sgn = r.dir(i).x < 0.0f ? -1.0f : 1.0f;
@@ -3279,7 +3299,7 @@ namespace
 					sMax = std::max(sMax, p.x * sgn - cfg.cheekInner);
 				}
 				target[i] = std::clamp(sMax * cfg.cheekGain, 0.0f, cfg.cheekMax);
-				target[i] = std::max(target[i], r.puff);   // 0.6.9i: his mouth full - both cheeks out
+				target[i] = std::max({ target[i], r.puff, spreadPuff });   // 0.6.9i: his mouth full - both cheeks out
 			} else if (spec.kind == Kind::Throat) {
 				if (!cfg.throatEnabled)
 					continue;
@@ -4823,7 +4843,10 @@ namespace
 			// them and sat right already - drawn in, its side walls folded in on themselves and stood apart from his lips.
 			// A Khajiit's: moved by the tuck itself (not made up for), its side lips left alone
 			const float tuckFollow = 1.0f;   // (1.2.16b: tested - the man's maw corners follow these nodes fully, not 28%: made up for, 0.3 pulled them in a whole unit and the maw went round)
-			const float tuck = r.mawKindC == 0 ? 0.0f : cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 25.0f, 0.0f, 1.0f);   // (1.2.16b: all of it by a quarter open - his corners close in on the shaft however wide his jaw is)
+			// 1.2.16c: + drawn in further as his lip corners spread wide (MawCornerSpread at their full spread) - a wide mouth
+			// (low Corners spread units) carried the maw's corners out past his lips, through his cheeks
+			const float spread01 = std::clamp(r.morph[2] / 100.0f, 0.0f, 1.0f);
+			const float tuck = r.mawKindC == 0 ? 0.0f : cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 25.0f, 0.0f, 1.0f) + cfgOf(r).mawCornerSpread * spread01 * spread01;   // (1.2.16b: all of it by a quarter open - his corners close in on the shaft however wide his jaw is)
 			const DrivenBone* cornerB[2] = { nullptr, nullptr };
 			for (int i = 0; i < r.nspecs(); ++i)
 				if (r.bones[i].valid && r.bones[i].node) {
@@ -10828,6 +10851,9 @@ void DeepFit::OnFrame(float delta)
 				// and he is no longer looked at once the scene is over)
 				if (r0->goAt > 0.0) {
 					const double end = r0->leftAt > r0->goAt ? r0->leftAt : g_clock;
+					if (cfg.debugLog)
+						logs::info("DeepFit: {:08X} - the scene ended mid-go ({:.1f} s){}", recv->GetFormID(), end - r0->goToldAt,
+							end - r0->goToldAt >= 5.0 ? "" : " - too short to tell");
 					if (end - r0->goToldAt >= 5.0)
 						tellGo(*r0, recv);
 					r0->goAt = -1e9;
@@ -10959,6 +10985,8 @@ void DeepFit::OnFrame(float delta)
 		{
 			if (r->full && !r->goIn) {   // (back in: a new go if it was out over 3 seconds)
 				if (r->goAt < 0.0 || g_clock - r->leftAt > 3.0) {
+					if (cfg.debugLog)
+						logs::info("DeepFit: {:08X} - a go starts (told to SkyrimNet once it has been out 3 seconds)", recv->GetFormID());
 					r->goAt = r->goToldAt = g_clock;
 					r->goDeep = 0.0f;
 					r->goGags = 0;
@@ -10973,6 +11001,8 @@ void DeepFit::OnFrame(float delta)
 			const bool ended = r->goAt > 0.0 && !r->full && g_clock - r->leftAt > 3.0;
 			const bool longGo = false;   // (1.2.16b: once a go, when it ends - no more every 2 minutes)
 			if (ended && r->leftAt - r->goToldAt < 5.0) {   // (too short to tell, or told a moment ago)
+				if (cfg.debugLog)
+					logs::info("DeepFit: {:08X} - a go ends after {:.1f} s - too short to tell", recv->GetFormID(), r->leftAt - r->goToldAt);
 				r->goAt = -1e9;
 			} else if ((ended && r->leftAt - r->goAt >= 5.0) || longGo) {
 				tellGo(*r, recv);

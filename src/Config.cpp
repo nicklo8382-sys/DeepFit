@@ -35,7 +35,8 @@ static const std::unordered_set<std::string>& lookKeys()
 		"RigCornerGain", "BrowsHide",   // (1.2.15: the 1.2.14 two are per head too - they were not saved with a head)
 		// 1.2.16b: the 1.2.16b ones too - left out, a head's own (its file's) were never read: every head took the main
 		// set's, so a Khajiit's upper-lip floor (1.6) and a snout's wrap / zip were ignored and calibration went past them
-		"MawCornerTuck", "MawTopLift", "MawBottomDrop", "LipWrap", "LipZip", "UpperLipMin", "LowerLipTip", "UpperTeethBack", "LowerTeethDown" };
+		"MawCornerTuck", "MawTopLift", "MawBottomDrop", "LipWrap", "LipZip", "UpperLipMin", "LowerLipTip", "UpperTeethBack", "LowerTeethDown",
+		"CheekSpread", "MawCornerSpread" };   // 1.2.16c
 	return k;
 }
 bool Config::isLookKey(const std::string& k) { return lookKeys().contains(k); }
@@ -216,6 +217,8 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "AnyMeshAtLips") bl(anyMeshAtLips);
 		else if (k == "CheekGain") fl(cheekGain);
 		else if (k == "CheekMax") fl(cheekMax);
+		else if (k == "CheekSpread") fl(cheekSpread);   // 1.2.16c
+		else if (k == "BoneShaftThickness") fl(boneShaftThick);   // 1.2.16c
 		else if (k == "CheekInner") fl(cheekInner);
 		else if (k == "GulpSize") fl(gulpSize);
 		else if (k == "GulpTime") fl(gulpTime);
@@ -249,6 +252,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "LowerLipClose") fl(lowerLipClose);
 		else if (k == "LipSmooth") fl(lipSmooth);
 		else if (k == "MawCornerTuck") fl(mawCornerTuck);
+		else if (k == "MawCornerSpread") fl(mawCornerSpread);   // 1.2.16c
 		else if (k == "MawTopLift") fl(mawTopLift);
 		else if (k == "MawBottomDrop") fl(mawBottomDrop);
 		else if (k == "PullOutHold") fl(pullOutHold);
@@ -386,14 +390,14 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "RecoverHold", f2(recoverHold) }, { "RecoverOpen", f2(recoverOpen) }, { "RecoverGulp", b2(recoverGulp) },
 		{ "AutoGagGulp", b2(autoGagGulp) }, { "AutoDeep", f2(autoDeep) }, { "AutoGagSpeed", f2(autoGagSpeed) },
 		{ "AutoGagCooldown", f2(autoGagCooldown) }, { "AutoGulpHold", f2(autoGulpHold) }, { "RaceStrength", raceStrength }, { "Language", language },
-		{ "CheekGain", f2(cheekGain) }, { "CheekMax", f2(cheekMax) }, { "CheekInner", f2(cheekInner) },
+		{ "CheekGain", f2(cheekGain) }, { "CheekMax", f2(cheekMax) }, { "CheekInner", f2(cheekInner) }, { "CheekSpread", f2(cheekSpread) }, { "BoneShaftThickness", f2(boneShaftThick) },
 		{ "GulpSize", f2(gulpSize) }, { "GulpTime", f2(gulpTime) }, { "GagJaw", f2(gagJaw) }, { "GagSqueeze", f2(gagSqueeze) },
 		{ "GagTime", f2(gagTime) }, { "ShapeRidge", f2(shapeRidge) }, { "ShapeKnob", f2(shapeKnob) }, { "LipRound", f2(lipRound) }, { "MouthWideGain", f2(mouthWideGain) },
 		{ "MouthWideMax", f2(mouthWideMax) }, { "CornerOpen", f2(cornerOpen) }, { "ThroatShape", b2(throatShape) }, { "ThroatBand", f2(throatBand) }, { "ThroatFill", f2(throatFill) }, { "ThroatRest", f2(throatRest) },
 		{ "ThroatShapeGain", f2(throatShapeGain) }, { "ThroatShapeMax", f2(throatShapeMax) }, { "ThroatWideUnits", f2(throatWideUnits) },
 		{ "ThroatWideExtra", f2(throatWideExtra) }, { "ThroatDetail", f2(throatDetail) },
 		{ "ThroatMotion", f2(throatMotion) }, { "ThroatMotionLength", f2(throatMotionLen) },
-		{ "TeethOpen", b2(teethOpen) }, { "LipCloseMax", f2(lipCloseMax) }, { "UpperLipDown", f2(upperLipDown) }, { "UpperLipClose", f2(upperLipClose) }, { "LowerLipClose", f2(lowerLipClose) }, { "LipSmooth", f2(lipSmooth) }, { "MawCornerTuck", f2(mawCornerTuck) }, { "MawTopLift", f2(mawTopLift) }, { "MawBottomDrop", f2(mawBottomDrop) }, { "PullOutHold", f2(pullOutHold) }, { "CornerClose", f2(cornerClose) }, { "JawFitShaft", f2(jawFitShaft) }, { "JawToUnderside", b2(jawToUnderside) }, { "TonguePush", f2(tonguePush) }, { "TongueHeight", f2(tongueHeight) }, { "TongueMax", f2(tongueMax) }, { "TongueUp", f2(tongueUp) }, { "TongueLick", f2(tongueLick) }, { "TongueLickRate", f2(tongueLickRate) }, { "OpenEase", f2(openEase) }, { "CornerCloseMax", f2(cornerCloseMax) }, { "LowerLipInward", f2(lowerLipInward) }, { "JawFollow", f2(jawFollow) }, { "JawFollowMax", f2(jawFollowMax) }, { "SmoothSpeed", f2(smoothSpeed) }, { "UpperJawDown", f2(upperJawDown) }, { "SideSeal", f2(sideSeal) }, { "LipWrap", f2(lipWrap) }, { "LipZip", f2(lipZip) }, { "UpperLipMin", f2(upperLipMin) }, { "LowerLipTip", f2(lowerLipTip) }, { "UpperTeethBack", f2(upperTeethBack) }, { "LowerTeethDown", f2(lowerTeethDown) }, { "CornerPull", f2(cornerPull) }, { "LipWave", f2(lipWave) }, { "LipBounce", f2(lipBounce) }, { "SuckPulse", f2(suckPulse) }, { "SuckRate", f2(suckRate) },
+		{ "TeethOpen", b2(teethOpen) }, { "LipCloseMax", f2(lipCloseMax) }, { "UpperLipDown", f2(upperLipDown) }, { "UpperLipClose", f2(upperLipClose) }, { "LowerLipClose", f2(lowerLipClose) }, { "LipSmooth", f2(lipSmooth) }, { "MawCornerTuck", f2(mawCornerTuck) }, { "MawCornerSpread", f2(mawCornerSpread) }, { "MawTopLift", f2(mawTopLift) }, { "MawBottomDrop", f2(mawBottomDrop) }, { "PullOutHold", f2(pullOutHold) }, { "CornerClose", f2(cornerClose) }, { "JawFitShaft", f2(jawFitShaft) }, { "JawToUnderside", b2(jawToUnderside) }, { "TonguePush", f2(tonguePush) }, { "TongueHeight", f2(tongueHeight) }, { "TongueMax", f2(tongueMax) }, { "TongueUp", f2(tongueUp) }, { "TongueLick", f2(tongueLick) }, { "TongueLickRate", f2(tongueLickRate) }, { "OpenEase", f2(openEase) }, { "CornerCloseMax", f2(cornerCloseMax) }, { "LowerLipInward", f2(lowerLipInward) }, { "JawFollow", f2(jawFollow) }, { "JawFollowMax", f2(jawFollowMax) }, { "SmoothSpeed", f2(smoothSpeed) }, { "UpperJawDown", f2(upperJawDown) }, { "SideSeal", f2(sideSeal) }, { "LipWrap", f2(lipWrap) }, { "LipZip", f2(lipZip) }, { "UpperLipMin", f2(upperLipMin) }, { "LowerLipTip", f2(lowerLipTip) }, { "UpperTeethBack", f2(upperTeethBack) }, { "LowerTeethDown", f2(lowerTeethDown) }, { "CornerPull", f2(cornerPull) }, { "LipWave", f2(lipWave) }, { "LipBounce", f2(lipBounce) }, { "SuckPulse", f2(suckPulse) }, { "SuckRate", f2(suckRate) },
 		{ "LowerLipUp", f2(lowerLipUp) }, { "LowerLipRound", f2(lowerLipRound) }, { "LipsAlongShaft", b2(lipsAlongShaft) },
 		{ "ReadAfterPPA", b2(readAfterPpa) }, { "FollowAim", b2(followAim) }, { "AimRadius", f2(aimRadius) }, { "AimMaxDeg", f2(aimMaxDeg) },
 		{ "DetectShapes", b2(detectShapes) }, { "LearnShaping", std::to_string(learnShaping) }, { "LearnFor", learnFor }, { "FarUpdate", f2(farUpdate) }, { "ShapeFlare", f2(shapeFlare) }, { "ShapeKnotOpen", f2(shapeKnotOpen) },

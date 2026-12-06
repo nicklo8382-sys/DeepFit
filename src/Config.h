@@ -66,7 +66,9 @@ struct Config
 	bool  throatAxisFit = true;    // 0.4.0: measure the shaft along its own line (angled / bent shafts)
 	float cheekGain = 1.0f;        // 0.4.0: a shaft pushed to one side bulges that cheek (units per unit past CheekInner)
 	float cheekMax = 1.2f;
-	float cheekInner = 1.6f;       // 0.4.0: room inside his mouth to each side before the cheek is pushed
+	float cheekInner = 1.6f;
+	float cheekSpread = 0.0f;      // 1.2.16c: both cheeks fill as the corners spread (share of CheekMax at the corners' full spread; 0 = off)
+	float boneShaftThick = 0.0f;   // 1.2.16c: a shaft read from his bones (his mesh reads wrong) is taken this thick across (0 = as read)       // 0.4.0: room inside his mouth to each side before the cheek is pushed
 	float gulpSize = 1.2f;         // 0.4.0: a swallow running down his throat (units; 0 = off) - Anatomica's gulps
 	float gulpTime = 0.7f;         // seconds from chin to neck
 	float gagJaw = 25.0f;          // 0.4.0: a gag drops his jaw this much more (morph), ...
@@ -210,6 +212,7 @@ struct Config
 	float jawFitShaft = 0.0f;      // 0.5.3: the jaw bones fit the shaft's underside at their own depth (0-1; the front bends up onto a sloping shaft)
 	float cornerClose = 1.0f;      // 0.5.2: the corners come in onto the shaft's sides this many times harder
 	float pullOutHold = 0.0f;      // 0.5.2: the mouth closes at most this slowly (seconds to close fully; 0 = off) - no snapping on the thin tip
+	float mawCornerSpread = 0.6f;  // 1.2.16c: DeepFit's maw: its corners drawn in further as his lip corners spread wide (units at full spread)
 	float mawCornerTuck = 0.0f;    // 1.2.16: DeepFit's maw: its corners drawn in toward the middle as the jaw opens (units) - kept behind his face's corners
 	float mawTopLift = 0.0f;       // 1.2.16b: DeepFit's maw: the top of it raised toward his upper lip as the jaw opens (units) - hides a gap between them
 	float mawBottomDrop = 0.0f;    // 1.2.16b: ... and the bottom of it lowered toward his lower lip (units)

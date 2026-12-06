@@ -790,6 +790,7 @@ namespace DeepFit::Menu
 			// 1.2.16b: the inside of the mouth (DeepFit's maw) on its own
 			Section("Inside of the mouth");
 			ch |= Slider("Inside of the mouth: corners tucked in", &c.mawCornerTuck, 0.0f, 1.0f, "%.2f units");   // 1.2.16
+			ch |= Slider("Inside of the mouth: corners kept in as the lips spread", &c.mawCornerSpread, 0.0f, 2.0f, "%.2f units");   // 1.2.16c
 			ch |= Slider("Inside of the mouth: top raised", &c.mawTopLift, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
 			ch |= Slider("Inside of the mouth: bottom lowered", &c.mawBottomDrop, 0.0f, 1.0f, "%.2f units");   // 1.2.16b
 			Help("DeepFit's own mouth inside (the maw): how far its corners are drawn in toward the middle as his jaw opens, so they stay behind his lips' corners instead of poking out past them.");
@@ -911,6 +912,8 @@ namespace DeepFit::Menu
 			Help("A shaft pushed to one side of his mouth bulges that cheek out (the head's cheek bones). 0 = off.");
 			ch |= Slider("Cheek, at most", &c.cheekMax, 0.0f, 3.0f, "%.1f units");
 			ch |= Slider("Room before the cheek", &c.cheekInner, 0.5f, 3.0f, "%.1f units");
+			ch |= Slider("Cheeks fill as the corners spread", &c.cheekSpread, 0.0f, 1.0f, "%.2f");   // 1.2.16c
+			Help("Both cheeks puff out as the lip corners stretch wide round a big one (this share of \"Cheek, at most\" with the corners fully spread), filling the hollow behind the corners. 0 = off.");
 			Section("Teeth");
 			ch |= Check("Teeth part while the mouth is full", &c.teethOpen);
 			Help("The game's own teeth-open shape is set while the shaft is in his mouth, so the teeth part round it.");
@@ -2174,6 +2177,8 @@ namespace DeepFit::Menu
 			Help("PPA bends his schlong into the mouth after the animation, later in the frame than DeepFit runs. On: DeepFit reads it as the last frame ended (where PPA put it, as you see it). Off: as the animation has it (before PPA's aim) - a scene where it is clearly in his mouth but the mouth does not open needs this on.");
 			ch |= Check("Anything at his lips counts", &c.anyMeshAtLips);
 			Help("Last resort for a partner where nothing is found at all: any part of his mesh that reaches the lips opens the mouth and fills the throat. Heavier, and his body near the face can be read too - leave it off unless you need it.");
+			ch |= Slider("Shaft thickness when read from his bones", &c.boneShaftThick, 0.0f, 12.0f, c.boneShaftThick > 0.1f ? "%.1f units" : "as read");   // 1.2.16c
+			Help("When a partner's schlong mesh reads wrong (the log says \"the mesh reads wrong here, the bones are used\"), DeepFit builds the shaft round his bones at the thickness it measured. Set this to use your own thickness instead - for a big schlong addon whose mesh is not read. Partners whose mesh reads fine are not changed. 0 = as read.");
 			{   // 0.6.9q: the menu's language
 				static std::vector<std::string> langs;
 				static bool                     looked = false;
