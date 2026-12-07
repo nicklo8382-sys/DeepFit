@@ -138,6 +138,7 @@ namespace DeepFit
 	std::string SceneCalibrationStatus();
 	bool     WriteGuardTri(const std::string& a_baseTri, const std::string& a_outRelToMeshes, const std::vector<std::string>& a_names);   // 1.2.12: rigs made before this are made again (the mouth bent onto the reference's)
 	void     RequestBeardHandOver();   // 0.6.4: the Beards page's button - his beards' files handed to MFEE again, next frame
+	int      RemoveMadeFiles();    // 1.2.16c: the Info page - beards', guards' and made shapes' files deleted (made again as needed)
 	void     LinkStaticBeards();   // 0.6.6: at data loaded - static beard parts named their expression files
 	void     RequestMawUpdate();   // 0.6.5: the maw's settings changed - put on / taken off / tongue swapped, next frame
 	std::string MawText();       // 0.6.5: what the maw is doing on the player (the menu)

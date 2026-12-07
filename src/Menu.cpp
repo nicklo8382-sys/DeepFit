@@ -2316,6 +2316,27 @@ namespace DeepFit::Menu
 				if (ImGuiMCP::Button(T("Refresh my head")))
 					DeepFit::RequestPlayerRefresh();
 				Help("After changing race or head (RaceMenu): DeepFit lets go of your old head and finds your new one's bones, head profile and teeth again at once - no scene needed.");
+				{   // 1.2.16c: the files DeepFit made while playing (beards, guards, lip / corner shapes) - asked twice
+					static bool        ask = false;
+					static std::string done;
+					if (!ask) {
+						if (ImGuiMCP::Button(T("Remove the files DeepFit made")))
+							ask = true;
+					} else {
+						ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.6f, 0.3f, 1.0f }, "%s", T("Remove them?"));
+						ImGuiMCP::SameLine();
+						if (ImGuiMCP::SmallButton(T("Yes, remove"))) {
+							done = std::to_string(DeepFit::RemoveMadeFiles()) + " " + T("removed - restart the game; DeepFit makes them again as faces are seen.");
+							ask = false;
+						}
+						ImGuiMCP::SameLine();
+						if (ImGuiMCP::SmallButton(T("Cancel")))
+							ask = false;
+					}
+					if (!done.empty())
+						ImGuiMCP::TextWrapped("%s", done.c_str());
+					Help("The files DeepFit writes while you play (in MO2: your overwrite folder) - beards' expression files, face-part guards, the lip and corner shapes made for each head, and the lists naming them. Use it before uninstalling DeepFit, or as a reset if beards or face parts behave oddly. They are made again as characters are seen in scenes. Added head copies and their settings are kept. Missing files are also tidied out of the lists by themselves at each game start.");
+				}
 				Help("Each head DeepFit fits can have a profile: a file in Data\\SKSE\\Plugins\\DeepFit\\Heads. It names the races (or head meshes) it is for, the head's bones and which way each pushes, and keeps that head's own settings (the drop-downs at the bottom of each page). To add a head, copy one of the files, change it and press Reload - nothing needs compiling. Heads without a profile use the settings above.");
 			}
 

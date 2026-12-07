@@ -9661,8 +9661,84 @@ void DeepFit::SetMawPreset(const std::string& a_name, const NpcMawChoice* a_choi
 
 // 0.6.6: the static beard parts DeepFit made an expression .tri for (StaticBeards.txt) - named in their head parts now, before
 // any face is built, so the game animates them
+// 1.2.16c: DeepFit's lists of the files it made tidied at the game's start - a line whose file (or head part) is gone (the
+// file deleted, the mod that had the beard or face part removed) is dropped, so MFEE is not handed files that are not there
+namespace
+{
+	void tidyList(const char* listPath, bool mfeeLines)
+	{
+		std::ifstream in(listPath);
+		if (!in)
+			return;
+		std::vector<std::string> keep;
+		std::string              line;
+		int                      dropped = 0;
+		auto*                    dh = TESDataHandler::GetSingleton();
+		while (std::getline(in, line)) {
+			while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+				line.pop_back();
+			bool ok = true;
+			std::error_code ec;
+			if (mfeeLines) {   // ExtensionFile = his own .tri, DeepFit's .tri
+				const auto eq = line.find('='), comma = line.rfind(',');
+				if (line.rfind(';', 0) != 0 && eq != std::string::npos && comma != std::string::npos && comma > eq) {
+					std::string ours = line.substr(comma + 1);
+					while (!ours.empty() && ours.front() == ' ')
+						ours.erase(ours.begin());
+					ok = std::filesystem::exists(std::filesystem::path("Data\\meshes") / ours, ec);
+				}
+			} else {   // plugin|ID=DeepFit's .tri[|its own]
+				const auto eq = line.find('='), bar = line.find('|');
+				if (eq != std::string::npos && bar != std::string::npos && bar < eq) {
+					std::string rel = line.substr(eq + 1);
+					if (const auto b2 = rel.find('|'); b2 != std::string::npos)
+						rel = rel.substr(0, b2);
+					BGSHeadPart* hp = nullptr;
+					try {
+						hp = dh ? dh->LookupForm<BGSHeadPart>(static_cast<FormID>(std::stoul(line.substr(bar + 1, eq - bar - 1), nullptr, 16)), line.substr(0, bar)) : nullptr;
+					} catch (...) {
+					}
+					ok = hp && std::filesystem::exists(std::filesystem::path("Data\\meshes") / rel, ec);
+				}
+			}
+			if (ok)
+				keep.push_back(line);
+			else
+				++dropped;
+		}
+		in.close();
+		if (!dropped)
+			return;
+		std::ofstream out(listPath, std::ios::binary | std::ios::trunc);
+		for (auto& l : keep)
+			out << l << (mfeeLines ? "\r\n" : "\n");
+		logs::info("DeepFit: {} - {} line(s) for files or face parts no longer there dropped", listPath, dropped);
+	}
+}
+
+// 1.2.16c: the Info page's "Remove the files DeepFit made" - beards', guards' and the made lip / corner shapes, and the lists
+// naming them (DeepFit makes them again as faces are seen). Added head copies (their settings) and their rigs are kept.
+int DeepFit::RemoveMadeFiles()
+{
+	int             n = 0;
+	std::error_code ec;
+	for (const char* d : { "Data\\meshes\\DeepFit\\Beards", "Data\\meshes\\DeepFit\\Guards", "Data\\meshes\\DeepFit\\Generated" }) {
+		const auto r = std::filesystem::remove_all(d, ec);
+		if (r != static_cast<std::uintmax_t>(-1))
+			n += static_cast<int>(r);
+	}
+	for (const char* f : { kBeardIni, kStaticList, kSolidList })
+		if (std::filesystem::remove(f, ec))
+			++n;
+	logs::info("DeepFit: removed {} file(s) and folder(s) DeepFit made - they are made again as faces are seen (restart the game first)", n);
+	return n;
+}
+
 void DeepFit::LinkStaticBeards()
 {
+	tidyList(kBeardIni, true);     // 1.2.16c
+	tidyList(kStaticList, false);
+	tidyList(kSolidList, false);
 	std::ifstream in(kStaticList);
 	std::string   line;
 	int           n = 0;
