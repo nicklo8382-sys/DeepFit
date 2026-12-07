@@ -539,6 +539,7 @@ namespace
 		float                   radius = 1.6f;
 		int                     method = -1;   // 0 the mesh, 1 the bone line (last frame), for the log
 		float                   meshOff = 0.0f;
+		bool                    slot52 = false;    // 1.2.16c: his shaft's mesh is a schlong's own piece (an armour addon on body slot 52)
 		bool                    anyMesh = false;   // 0.4.0: nothing recognisable - his whole mesh is read (only what reaches the lips counts)
 		std::string             source;            // 0.4.0: how he was read, for the menu
 		int                     kind = -1;         // 0.4.4: his schlong's shape, found by DeepFit itself (-1 not looked yet)
@@ -1440,6 +1441,29 @@ namespace
 
 	// ------------------------------------------------------------------ partner (shaft) cache
 
+	// 1.2.16c: a mesh the game names after its armour addon - "(armour ID)[n]/ (addon ID) [x%]" - whose addon covers body slot 52,
+	// the slot every schlong framework uses (TNG, SOS and their add-ons): it is his schlong, not his body or an outfit
+	bool schlongSlotPiece(const char* geomName)
+	{
+		if (!geomName)
+			return false;
+		const std::string_view n(geomName);
+		const auto at = n.find("/ (");
+		if (at == std::string_view::npos)
+			return false;
+		const auto end = n.find(')', at + 3);
+		if (end == std::string_view::npos || end - (at + 3) != 8)
+			return false;
+		FormID id = 0;
+		try {
+			id = static_cast<FormID>(std::stoul(std::string(n.substr(at + 3, 8)), nullptr, 16));
+		} catch (...) {
+			return false;
+		}
+		auto* arma = TESForm::LookupByID<TESObjectARMA>(id);
+		return arma && arma->HasPartOf(BGSBipedObjectForm::BipedObjectSlot::kModPelvisSecondary);
+	}
+
 	void buildPartner(Partner& p, NiAVObject* root)
 	{
 		p.shapes.clear();
@@ -1450,6 +1474,7 @@ namespace
 		p.drawnOther = 0;
 		p.chain = findChain(root);
 		p.anyMesh = false;
+		p.slot52 = false;
 		if (p.chain.empty() && Config::get().anyMeshAtLips) {   // 0.4.0: no schlong bones known or guessed: is any of his mesh weighted to one?
 			bool named = false;
 			traverse(root, [&](NiAVObject* o) { if (!named && o && !o->AsGeometry() && isGenitalBone(o->name.c_str())) named = true; });
@@ -1518,6 +1543,8 @@ namespace
 			if (!any)
 				return;
 			++p.genital;
+			if (!p.anyMesh && schlongSlotPiece(geom->name.c_str()))   // 1.2.16c
+				p.slot52 = true;
 			auto& part = sp->partitions[0];
 			auto  flags = part.vertexDesc.GetFlags();
 			if (!(flags & BSGraphics::Vertex::VF_SKINNED) || !(flags & BSGraphics::Vertex::VF_VERTEX))
@@ -1838,15 +1865,21 @@ namespace
 				std::nth_element(dd.begin(), dd.begin() + dd.size() / 2, dd.end());
 				off = dd[dd.size() / 2];
 			}
-			const int method = off < p.radius * 2.0f + 3.0f ? 0 : 1;
+			// 1.2.16c: a schlong's own piece (slot 52, and shaft-sized) may sit further off its bones - TNG's default male mesh is
+			// built about 2 units off its bone line, more at TNG's bigger sizes (the bones are scaled), and shapes made on it more
+			// (3.2-5.4 in game): read as "wrong", the lips fitted a thin tube round the bones instead of the shaft drawn beside it.
+			// Anything else (his body, an outfit - a body read as his shaft sat 6 off) keeps the strict limit
+			const bool  own = p.slot52 && p.world.size() < 6000;
+			const int   method = off < p.radius * 2.0f + (own ? 5.0f : 3.0f) ? 0 : 1;
 			if (method == 1) {
 				p.world.clear();
 				tubePoints(p, p.world);
 			}
 			if (method != p.method && Config::get().debugLog)
-				logs::info("DeepFit: shaft from {} ({} points, thickness {:.1f} across; the skinned mesh sits {:.1f} from his bones){}",
+				logs::info("DeepFit: shaft from {} ({} points, thickness {:.1f} across; the skinned mesh sits {:.1f} from his bones{}){}",
 					method == 0 ? "his mesh" : "his bone line", p.world.size(),
 					method == 1 && Config::get().boneShaftThick > 0.1f ? Config::get().boneShaftThick : p.radius * 2.0f, off < 1e8f ? off : -1.0f,
+					own ? " - his schlong's own piece (slot 52), allowed further off" : "",
 					method == 1 ? " - the mesh reads wrong here, the bones are used" : "");
 			p.method = method;
 			p.meshOff = off;
