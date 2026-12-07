@@ -212,6 +212,12 @@ struct Config
 	float jawFitShaft = 0.0f;      // 0.5.3: the jaw bones fit the shaft's underside at their own depth (0-1; the front bends up onto a sloping shaft)
 	float cornerClose = 1.0f;      // 0.5.2: the corners come in onto the shaft's sides this many times harder
 	float pullOutHold = 0.0f;      // 0.5.2: the mouth closes at most this slowly (seconds to close fully; 0 = off) - no snapping on the thin tip
+	float lowerLipFull = 0.0f;     // 1.2.16c: the same for his lower lip (units)
+	float lipFullByThick = 0.7f;   // 1.2.16c: fullness by how thick the shaft is at his lips (1) or by how far his jaw is open (0)
+	float lipPress = 0.0f;         // 1.2.16c: his lips' inner edges pressed onto the shaft (units)
+	float upperLipDrag = 0.0f;     // 1.2.16c: his upper lip drawn forward along the shaft as it pulls back (units)
+	float cornerStrain = 0.0f;     // 1.2.16c: creases at his corners as they are spread wide (0-1)
+	float upperLipFull = 0.0f;     // 1.2.16c: his upper lip's red kept full and rounded while it is stretched over the shaft (units)
 	float mawCornerSpread = 0.6f;  // 1.2.16c: DeepFit's maw: its corners drawn in further as his lip corners spread wide (units at full spread)
 	float mawCornerTuck = 0.0f;    // 1.2.16: DeepFit's maw: its corners drawn in toward the middle as the jaw opens (units) - kept behind his face's corners
 	float mawTopLift = 0.0f;       // 1.2.16b: DeepFit's maw: the top of it raised toward his upper lip as the jaw opens (units) - hides a gap between them

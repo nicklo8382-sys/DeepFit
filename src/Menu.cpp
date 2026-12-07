@@ -821,6 +821,22 @@ namespace DeepFit::Menu
 			if (c.suckPulse > 0.0f)
 				ch |= Slider("Sucking pulse every", &c.suckRate, 0.5f, 5.0f, "%.1f s");
 
+			// 1.2.16c: the lips' own shape round the shaft - shapes made for each head on this PC from its own lips
+			Section("Lip shaping");
+			ImGuiMCP::TextDisabled("%s", T("Shapes made for each head on your PC from its own lips. A head first seen before these existed gets them after one game restart."));
+			ch |= Slider("Upper lip: fullness while stretched", &c.upperLipFull, 0.0f, 1.5f, "%.2f units");
+			Help("Stretched over a thick shaft the upper lip goes flat. This keeps its red full and rounded - it comes in as the shaft goes in. 0 = off.");
+			ch |= Slider("Lower lip: fullness while stretched", &c.lowerLipFull, 0.0f, 1.5f, "%.2f units");
+			Help("The same for the lower lip, so both can be balanced. 0 = off.");
+			ch |= Slider("Fullness follows thickness", &c.lipFullByThick, 0.0f, 1.0f, "%.2f");
+			Help("1: the fuller the thicker the shaft is at the lips (a thin one leaves them almost as they are). 0: by how far the jaw is open. In between: some of each.");
+			ch |= Slider("Lips pressed onto the shaft", &c.lipPress, 0.0f, 1.0f, "%.2f units");
+			Help("The lips' inner edges drawn in onto the shaft where they touch it, so they grip it instead of standing off it with a gap. 0 = off.");
+			ch |= Slider("Upper lip drawn along on the pull-out", &c.upperLipDrag, 0.0f, 1.0f, "%.2f units");
+			Help("As the shaft pulls back, the upper lip is drawn forward along it (the lower lip already rolls out with \"Lips drag with the stroke\"); stronger the faster the stroke. 0 = off.");
+			ch |= Slider("Creases at the corners", &c.cornerStrain, 0.0f, 1.0f, "%.2f");
+			Help("Fine creases fan out from the corners as they are spread wide round a big one. 0 = off.");
+
 			// 1.2.16b: a snout's own settings, together - shown only for a head with Muzzle bones (Argonian, Khajiit); a
 			// person's head has none of the shapes or bones they move
 			if (g_headKind != 0) {

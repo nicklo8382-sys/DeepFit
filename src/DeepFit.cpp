@@ -194,7 +194,13 @@ namespace
 	constexpr int         kLowerTip = kCornerFollow + 1;  // 1.2.16b: DF_LowerLipTip - the front of a snout's lower lip raised onto the shaft (2 units at 100)
 	constexpr int         kTeethBack = kLowerTip + 1;     // 1.2.16b: DF_TeethBack - his upper teeth and gum drawn back into his mouth (2 units at 100; DeepFit's maws)
 	constexpr int         kTeethDown = kTeethBack + 1;    // 1.2.16b: DF_TeethDown - his lower teeth and gum drawn down into his jaw (2 units at 100; DeepFit's maws)
-	constexpr int         kMorphs = kTeethDown + 1;
+	constexpr int         kUpperFull = kTeethDown + 1;    // 1.2.16c: DF_UpperLipFull - his upper lip's red kept full and rounded while stretched (1.5 units at 100; made on this PC)
+	constexpr int         kLowerFull = kUpperFull + 1;    // 1.2.16c: DF_LowerLipFull - the same for his lower lip (1.5 units at 100)
+	constexpr int         kLipPress = kLowerFull + 1;     // 1.2.16c: DF_LipPress - his lips' inner edges pressed onto the shaft (1 unit at 100)
+	constexpr int         kUpperDrag = kLipPress + 1;     // 1.2.16c: DF_UpperLipDrag - his upper lip drawn forward along the shaft (1 unit at 100)
+	constexpr int         kCornerStrain = kUpperDrag + 1; // 1.2.16c: DF_CornerStrain - creases fanning out from his corners (0.3 units deep at 100)
+	constexpr int         kMorphs = kCornerStrain + 1;
+	constexpr float       kUpperFullUnits = 1.5f;
 	constexpr float       kTeethBackUnits = 2.0f;
 	constexpr float       kLowerTipUnits = 2.0f;
 	constexpr float       kWrapOutUnits = 4.0f;
@@ -213,7 +219,8 @@ namespace
 		"DF_ThroatKnob1", "DF_ThroatKnob2", "DF_ThroatKnob3", "DF_ThroatKnob4", "DF_ThroatKnob5",
 		"DF_ThroatKnob6", "DF_ThroatKnob7", "DF_ThroatKnob8", "DF_ThroatKnob9", "DF_ThroatKnob10",
 		"DF_LowerLipRound", "DF_UpperJawDown", "DF_CornerPull", "DF_LipBulge", "DF_LipRollOut", "DF_LipRollIn",
-		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip", "DF_CornerFollow", "DF_LowerLipTip", "DF_TeethBack", "DF_TeethDown" };
+		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip", "DF_CornerFollow", "DF_LowerLipTip", "DF_TeethBack", "DF_TeethDown", "DF_UpperLipFull",
+		"DF_LowerLipFull", "DF_LipPress", "DF_UpperLipDrag", "DF_CornerStrain" };
 
 	// 0.4.4: DF_Throat / DF_ThroatWideT / DF_ThroatRidge / DF_ThroatKnob are 3 units at 100 in the head (were 1): every
 	// value DeepFit works out for them (in units x 100) is sent as a third, so a big bulge no longer hits MFEE's limit of
@@ -2993,6 +3000,26 @@ namespace
 					want[kTeethBack] = 100.0f * std::clamp(cfg.upperTeethBack / kTeethBackUnits, 0.0f, 1.0f);
 					// 1.2.16b: "Lower teeth pushed down" - his lower teeth and gum drawn down (and a little back) under his lower lip
 					want[kTeethDown] = 100.0f * std::clamp(cfg.lowerTeethDown / kTeethBackUnits, 0.0f, 1.0f);
+					// 1.2.16c: the Lip shaping section. Fullness: stretched over a thick shaft his lips went flat (the upper one had
+					// no thickness at all); their red kept full and rounded - by how thick the shaft is at his lips and/or how far
+					// his jaw is open ("Fullness follows thickness"), coming in as it goes in
+					{
+						const float ins = std::clamp(depth / 3.0f, 0.0f, 1.0f);
+						const float thickK = std::clamp((std::max(height, width) - 2.0f) / 4.0f, 0.0f, 1.0f);   // (2 units across: none, 6: all)
+						const float jawK = std::clamp(want[0] / 40.0f, 0.0f, 1.0f);
+						const float byT = std::clamp(cfg.lipFullByThick, 0.0f, 1.0f);
+						const float stretch = (jawK + (thickK - jawK) * byT) * ins;
+						want[kUpperFull] = 100.0f * std::clamp(cfg.upperLipFull / kUpperFullUnits, 0.0f, 1.0f) * stretch;
+						want[kLowerFull] = 100.0f * std::clamp(cfg.lowerLipFull / kUpperFullUnits, 0.0f, 1.0f) * stretch;
+						// pressed onto it: their inner edges drawn in onto the shaft (no gap between lip and shaft)
+						want[kLipPress] = 100.0f * std::clamp(cfg.lipPress, 0.0f, 1.0f) * std::clamp(depth / 2.0f, 0.0f, 1.0f);
+						// the upper lip drawn forward along the shaft as it pulls back (the lower lip already rolls out with it)
+						want[kUpperDrag] = 100.0f * std::clamp(cfg.upperLipDrag, 0.0f, 1.0f) * ins *
+						                   std::clamp(-r.vel / std::max(cfg.lipDragSpeed, 1.0f), 0.0f, 1.0f);
+						// creases at the corners, as they are spread wide
+						const float spreadK = std::clamp(std::max(want[2] / 100.0f, want[kMouthWide] / (100.0f * std::max(cfg.mouthWideMax, 0.1f))), 0.0f, 1.0f);
+						want[kCornerStrain] = 100.0f * std::clamp(cfg.cornerStrain, 0.0f, 1.0f) * spreadK * ins;
+					}
 				}
 				want[2] = DeepFit::MegaMouthNow() ? cfg.morphMax : std::max(0.0f, (width + cfg.mouthExtra - restWidth) * 0.5f) / std::max(cfg.widenUnits, 0.1f) * 100.0f;
 				// 0.6.9k: his lips stretched wide round it (a big one, or a knot) - told once it has held a moment
@@ -10605,10 +10632,12 @@ namespace
 		Z = Z - X * Z.Dot(X);
 		if (Z.Length() < 1e-3f) Z = NiPoint3(0, 0, 1) - X * X.z;
 		Z = Z * (1.0f / Z.Length());
-		NiPoint3 F(X.y * Z.z - X.z * Z.y, X.z * Z.x - X.x * Z.z, X.x * Z.y - X.y * Z.x);
 		NiPoint3 cen;   // (out of his mouth: away from the middle of his head)
 		for (auto& v : t.base) cen += v;
 		cen = cen * (1.0f / static_cast<float>(t.nv));
+		if (Z.Dot(cen - M) < 0.0f)   // 1.2.16c: up = toward the middle of his head (his lip points can sit the other way round at the slit)
+			Z = Z * -1.0f;
+		NiPoint3 F(X.y * Z.z - X.z * Z.y, X.z * Z.x - X.x * Z.z, X.x * Z.y - X.y * Z.x);
 		if (F.Dot(M - cen) < 0.0f) F = F * -1.0f;
 		const float reach = std::clamp(hw * 0.45f, 0.6f, 1.6f);   // how far from the slit his lips reach
 		std::vector<NiPoint3> bulge(static_cast<std::size_t>(t.nv)), out(bulge.size()), in(bulge.size());
@@ -10630,8 +10659,82 @@ namespace
 			out[v] = (F * 0.8f + Z * (0.3f * side)) * edge;
 			in[v] = (F * -0.6f - Z * (0.2f * side)) * edge;
 		}
+		// 1.2.16c: the Lip shaping shapes, all from his own lips: each a band across a lip (zr: up the lip from the slit, in lip
+		// heights), along most of its width, fading into his mouth, then smoothed over its neighbours in space so seams and the
+		// lips' inner lining move with them (no tears)
+		const float lipH = std::clamp(hw * 0.6f, 0.8f, 2.0f);
+		std::vector<int> reg;
+		for (int v = 0; v < t.nv; ++v)
+			if ((t.base[v] - M).Length() < hw * 1.6f + 1.0f)
+				reg.push_back(v);
+		auto smooth = [&](std::vector<NiPoint3>& fld) {
+			for (int it = 0; it < 3; ++it) {
+				std::vector<NiPoint3> nf = fld;
+				for (int v : reg) {
+					NiPoint3 acc;
+					float    ws = 0.0f;
+					for (int u : reg) {
+						const float d = (t.base[u] - t.base[v]).Length();
+						if (d >= 0.45f)
+							continue;
+						const float wt = 1.0f - d / 0.45f;
+						acc += fld[u] * wt;
+						ws += wt;
+					}
+					if (ws > 0.0f)
+						nf[v] = acc * (1.0f / ws);
+				}
+				fld = std::move(nf);
+			}
+		};
+		// sign: +1 the upper lip, -1 the lower; peak / width: where across the lip (lip heights from the slit); dir: per unit
+		auto band = [&](float sign, float peak, float width, const NiPoint3& dirIn, float units) {
+			std::vector<NiPoint3> fld(bulge.size());
+			NiPoint3              dir = dirIn * (units / dirIn.Length());
+			for (int v = 0; v < t.nv; ++v) {
+				const NiPoint3 rel = t.base[v] - M;
+				const float    f = rel.Dot(F), x = rel.Dot(X), zr = sign * rel.Dot(Z) / lipH;
+				if (f < -reach * 1.2f || f > reach * 1.5f || std::fabs(x) > hw * 1.05f || zr < -0.2f || zr > 1.6f)
+					continue;
+				const float w = std::exp(-((zr - peak) / width) * ((zr - peak) / width));
+				const float mid = std::pow(std::max(0.0f, 1.0f - (x / (hw * 1.05f)) * (x / (hw * 1.05f))), 0.25f);   // (broad: most of the lip's width)
+				const float bk = std::clamp(1.0f + f / (reach * 0.6f), 0.0f, 1.0f);
+				fld[v] = dir * (w * mid * bk * bk);
+			}
+			smooth(fld);
+			return fld;
+		};
+		// DF_UpperLipFull / DF_LowerLipFull: the red pushed out (and a touch away from the slit), most a third of the way across
+		std::vector<NiPoint3> full = band(1.0f, 0.3f, 0.4f, F * 0.9f + Z * 0.15f, kUpperFullUnits);
+		std::vector<NiPoint3> lowFull = band(-1.0f, 0.3f, 0.4f, F * 0.9f - Z * 0.15f, kUpperFullUnits);
+		// DF_LipPress: both lips' inner edges drawn toward the slit and a little in - onto the shaft between them
+		std::vector<NiPoint3> press = band(1.0f, 0.1f, 0.3f, Z * -0.85f - F * 0.3f, 1.0f);
+		{
+			const std::vector<NiPoint3> lo = band(-1.0f, 0.1f, 0.3f, Z * 0.85f - F * 0.3f, 1.0f);
+			for (std::size_t i = 0; i < press.size(); ++i)
+				press[i] += lo[i];
+		}
+		// DF_UpperLipDrag: the upper lip's edge drawn forward and a little down - along the shaft as it pulls back
+		std::vector<NiPoint3> drag = band(1.0f, 0.15f, 0.35f, F * 0.9f - Z * 0.35f, 1.0f);
+		// DF_CornerStrain: three shallow creases fanning out from each corner, out on his cheek (not inside his mouth)
+		std::vector<NiPoint3> strain(bulge.size());
+		for (int v = 0; v < t.nv; ++v)
+			for (const NiPoint3& c : { cl, cr }) {
+				const NiPoint3 rel = t.base[v] - c;
+				const float    f = (t.base[v] - M).Dot(F);
+				if (f < -reach * 0.3f)
+					continue;
+				const float out = rel.Dot(X) * (c.Dot(X) > M.Dot(X) ? 1.0f : -1.0f), up = rel.Dot(Z);
+				const float rad = std::sqrt(out * out + up * up), rc = std::max(hw * 0.7f, 0.6f);
+				if (out < 0.05f || rad > rc)
+					continue;
+				const float ang = std::atan2(up, out);                    // (-90..90 degrees round the corner, outward)
+				const float ridge = std::pow(0.5f + 0.5f * std::cos(ang * 6.0f), 4.0f);   // (three creases: up-out, out, down-out)
+				const float fall = (1.0f - rad / rc) * std::clamp(rad / (rc * 0.15f), 0.0f, 1.0f);
+				strain[v] += F * (-0.3f * ridge * fall);
+			}
 		std::vector<char>  buf = t.geo;
-		const std::int32_t nm = 3;
+		const std::int32_t nm = 8;
 		std::memcpy(buf.data() + 36, &nm, 4);
 		auto add = [&](const char* name, const std::vector<NiPoint3>& d) {
 			float mx = 1e-4f;
@@ -10651,6 +10754,11 @@ namespace
 		add("DF_LipBulge", bulge);
 		add("DF_LipRollOut", out);
 		add("DF_LipRollIn", in);
+		add("DF_UpperLipFull", full);   // 1.2.16c
+		add("DF_LowerLipFull", lowFull);
+		add("DF_LipPress", press);
+		add("DF_UpperLipDrag", drag);
+		add("DF_CornerStrain", strain);
 		std::string safe = tri;
 		for (auto& ch : safe)
 			if (ch == '\\' || ch == '/' || ch == ' ' || ch == ',' || ch == ':')
