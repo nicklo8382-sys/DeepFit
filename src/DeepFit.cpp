@@ -540,6 +540,7 @@ namespace
 		int                     method = -1;   // 0 the mesh, 1 the bone line (last frame), for the log
 		float                   meshOff = 0.0f;
 		bool                    slot52 = false;    // 1.2.16c: his shaft's mesh is a schlong's own piece (an armour addon on body slot 52)
+		NiAVObject*             slotRoot = nullptr;   // 1.2.16c: what he wears on body slot 52 (while he is read)
 		bool                    anyMesh = false;   // 0.4.0: nothing recognisable - his whole mesh is read (only what reaches the lips counts)
 		std::string             source;            // 0.4.0: how he was read, for the menu
 		int                     kind = -1;         // 0.4.4: his schlong's shape, found by DeepFit itself (-1 not looked yet)
@@ -1543,8 +1544,16 @@ namespace
 			if (!any)
 				return;
 			++p.genital;
-			if (!p.anyMesh && schlongSlotPiece(geom->name.c_str()))   // 1.2.16c
-				p.slot52 = true;
+			if (!p.anyMesh) {   // 1.2.16c
+				bool under = false;
+				for (NiAVObject* up = geom; up && !under; up = up->parent)
+					under = p.slotRoot && up == p.slotRoot;
+				if (under || schlongSlotPiece(geom->name.c_str()))
+					p.slot52 = true;
+				if (Config::get().debugLog && !p.told)
+					logs::info("DeepFit: {} - {}", geom->name.c_str() ? geom->name.c_str() : "?",
+						under ? "worn on body slot 52 (his schlong's own piece)" : p.slot52 ? "its armour addon covers body slot 52" : "not on body slot 52");
+			}
 			auto& part = sp->partitions[0];
 			auto  flags = part.vertexDesc.GetFlags();
 			if (!(flags & BSGraphics::Vertex::VF_SKINNED) || !(flags & BSGraphics::Vertex::VF_VERTEX))
@@ -1782,7 +1791,15 @@ namespace
 		p.age += delta;
 		if (p.root != root || p.age > Config::get().cacheRefreshSeconds) {
 			std::size_t before = p.shapes.size();
+			// 1.2.16c: what he wears on body slot 52 - every schlong framework's slot (TNG, SOS and their add-ons): a mesh
+			// under it is his schlong's own piece (as Anatomica finds it). The addon's name alone was not enough - the
+			// tester's TNG shaped schlong was still read as "off its bones"
+			{
+				const auto& biped = actor->GetBiped2();
+				p.slotRoot = biped ? biped->objects[BIPED_OBJECTS::kModPelvisSecondary].partClone.get() : nullptr;
+			}
 			buildPartner(p, root);
+			p.slotRoot = nullptr;
 			// 0.4.0: how he was read (the menu shows it)
 			if (p.anyMesh)
 				p.source = "anything at his lips (no schlong bones found)";
