@@ -200,7 +200,8 @@ namespace
 	constexpr int         kUpperDrag = kLipPress + 1;     // 1.2.16c: DF_UpperLipDrag - his upper lip drawn forward along the shaft (1 unit at 100)
 	constexpr int         kCornerStrain = kUpperDrag + 1; // 1.2.16c: DF_CornerStrain - creases fanning out from his corners (0.3 units deep at 100)
 	constexpr int         kMorphs = kCornerStrain + 1;
-	constexpr float       kUpperFullUnits = 1.5f;
+	constexpr float       kUpperFullUnits = 2.5f;   // 1.2.16d: the upper lip can go thicker (tune it down)
+	constexpr float       kLowerFullUnits = 1.5f;
 	constexpr float       kTeethBackUnits = 2.0f;
 	constexpr float       kLowerTipUnits = 2.0f;
 	constexpr float       kWrapOutUnits = 4.0f;
@@ -226,6 +227,29 @@ namespace
 	// value DeepFit works out for them (in units x 100) is sent as a third, so a big bulge no longer hits MFEE's limit of
 	// 100 (all shapes looked the same, flattened at 1 unit)
 	constexpr float kThroatScale = 3.0f;
+	// 1.2.16d: MFEE's own Max (its MuFacialExpressionExtended.ini) - no morph goes past it. The throat's swelling families are 3
+	// units at 100, so with MFEE's default 100 a bulge stops at 3 units; raise MFEE's Max (300 = 9 units) for a bigger one.
+	float mfeeMax()
+	{
+		static float v = -1.0f;
+		if (v < 0.0f) {
+			v = 100.0f;
+			std::ifstream in("Data\\SKSE\\Plugins\\MuFacialExpressionExtended.ini");
+			std::string   line;
+			while (std::getline(in, line)) {
+				const auto h = line.find_first_of("#;");
+				if (h != std::string::npos) line.erase(h);
+				const auto eq = line.find('=');
+				if (eq == std::string::npos) continue;
+				std::string k = line.substr(0, eq);
+				k.erase(std::remove_if(k.begin(), k.end(), [](unsigned char ch) { return std::isspace(ch); }), k.end());
+				if (_stricmp(k.c_str(), "Max") != 0) continue;
+				try { v = std::clamp(std::stof(line.substr(eq + 1)), 1.0f, 1000.0f); } catch (...) {}
+				break;
+			}
+		}
+		return v;
+	}
 	constexpr bool throatScaled(int m)
 	{
 		return (m >= kBand0 && m < kBand0 + kBands) || (m >= kWideT0 && m < kWideT0 + kBands) || (m >= kRidge0 && m < kRidge0 + kBands) ||
@@ -3010,7 +3034,7 @@ namespace
 						const float byT = std::clamp(cfg.lipFullByThick, 0.0f, 1.0f);
 						const float stretch = (jawK + (thickK - jawK) * byT) * ins;
 						want[kUpperFull] = 100.0f * std::clamp(cfg.upperLipFull / kUpperFullUnits, 0.0f, 1.0f) * stretch;
-						want[kLowerFull] = 100.0f * std::clamp(cfg.lowerLipFull / kUpperFullUnits, 0.0f, 1.0f) * stretch;
+						want[kLowerFull] = 100.0f * std::clamp(cfg.lowerLipFull / kLowerFullUnits, 0.0f, 1.0f) * stretch;
 						// pressed onto it: their inner edges drawn in onto the shaft (no gap between lip and shaft)
 						want[kLipPress] = 100.0f * std::clamp(cfg.lipPress, 0.0f, 1.0f) * std::clamp(depth / 2.0f, 0.0f, 1.0f);
 						// the upper lip drawn forward along the shaft as it pulls back (the lower lip already rolls out with it)
@@ -3266,7 +3290,8 @@ namespace
 			r.dragWant = r.full ? std::clamp(-r.vel / std::max(cfg.lipDragSpeed, 1.0f), -1.0f, 1.0f) * cfg.lipDrag : 0.0f;
 			const float km = 1.0f - std::exp(-delta * 10.0f);
 			for (int m = 0; m < kMorphs; ++m) {
-				want[m] = std::clamp(want[m], 0.0f, cfg.morphMax * (throatScaled(m) ? kThroatScale : 1.0f));
+				// (1.2.16d: the throat's swelling families by MFEE's Max - the real limit - not MorphMax, so a bigger bulge is possible)
+				want[m] = std::clamp(want[m], 0.0f, throatScaled(m) ? mfeeMax() * kThroatScale : cfg.morphMax);
 				// 0.5.2: "Pull-out hold" - the jaw and lip morphs close at most this fast (all the way in that many seconds):
 				// as he pulls back, the thin tip at the lips no longer snaps the mouth shut and open again
 				if (cfg.pullOutHold > 0.0f && (m == 0 || m == 1 || m == 2 || m == kMouthWide) && want[m] < r.morph[m])
@@ -9795,6 +9820,11 @@ namespace
 
 // 1.2.16c: the Info page's "Remove the files DeepFit made" - beards', guards' and the made lip / corner shapes, and the lists
 // naming them (DeepFit makes them again as faces are seen). Added head copies (their settings) and their rigs are kept.
+float DeepFit::ThroatUnitsLimit()
+{
+	return mfeeMax() * kThroatScale / 100.0f;
+}
+
 int DeepFit::RemoveMadeFiles()
 {
 	int             n = 0;
@@ -10704,9 +10734,86 @@ namespace
 			smooth(fld);
 			return fld;
 		};
-		// DF_UpperLipFull / DF_LowerLipFull: the red pushed out (and a touch away from the slit), most a third of the way across
-		std::vector<NiPoint3> full = band(1.0f, 0.3f, 0.4f, F * 0.9f + Z * 0.15f, kUpperFullUnits);
-		std::vector<NiPoint3> lowFull = band(-1.0f, 0.3f, 0.4f, F * 0.9f - Z * 0.15f, kUpperFullUnits);
+		// DF_UpperLipFull / DF_LowerLipFull (1.2.16d): the lip made THICKER - only its outside (the red facing out of his mouth) is
+		// pushed out along its own surface, so the edge rolled into the slit and the inside stay on the shaft. (1.2.16c moved the
+		// whole lip forward, which on a thin lip - the HPH male's is a single sheet - only made it longer and pulled it off the shaft.)
+		std::vector<NiPoint3> vnorm(t.nv);
+		{
+			const std::size_t triAt = 64 + static_cast<std::size_t>(t.nv) * 12;
+			std::int32_t      ntri = 0;
+			std::memcpy(&ntri, t.geo.data() + 12, 4);
+			if (ntri > 0 && triAt + static_cast<std::size_t>(ntri) * 12 <= t.geo.size())
+				for (std::int32_t k = 0; k < ntri; ++k) {
+					std::int32_t q[3];
+					std::memcpy(q, t.geo.data() + triAt + static_cast<std::size_t>(k) * 12, 12);
+					if (q[0] < 0 || q[1] < 0 || q[2] < 0 || q[0] >= t.nv || q[1] >= t.nv || q[2] >= t.nv)
+						continue;
+					const NiPoint3 a = t.base[q[1]] - t.base[q[0]], b = t.base[q[2]] - t.base[q[0]];
+					const NiPoint3 fn(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+					for (int e = 0; e < 3; ++e)
+						vnorm[q[e]] += fn;
+				}
+			float outward = 0.0f;   // (the head's winding: make the lips' normals point out of his mouth)
+			for (int v : reg) {
+				const float l = vnorm[v].Length();
+				if (l > 1e-9f) {
+					vnorm[v] = vnorm[v] * (1.0f / l);
+					outward += vnorm[v].Dot(F) * ((t.base[v] - M).Dot(F) > 0.0f ? 1.0f : 0.0f);
+				}
+			}
+			if (outward < 0.0f)
+				for (int v : reg)
+					vnorm[v] = vnorm[v] * -1.0f;
+		}
+		auto thicken = [&](float sign, float units, float peak, float width) {
+			std::vector<float> w(t.nv, 0.0f);
+			for (int v : reg) {
+				const NiPoint3 rel = t.base[v] - M;
+				const float    f = rel.Dot(F), x = rel.Dot(X), zr = sign * rel.Dot(Z) / lipH;
+				if (f < -reach * 1.2f || f > reach * 1.5f || std::fabs(x) > hw * 1.05f || zr < -0.2f || zr > 1.8f)
+					continue;
+				const float band = std::exp(-((zr - peak) / width) * ((zr - peak) / width));
+				const float mid = std::pow(std::max(0.0f, 1.0f - (x / (hw * 1.05f)) * (x / (hw * 1.05f))), 0.25f);
+				const float face = std::clamp((vnorm[v].Dot(F) - 0.15f) / 0.5f, 0.0f, 1.0f);   // its outside only
+				w[v] = band * mid * face;
+			}
+			std::vector<NiPoint3> dir(t.nv);
+			for (int v : reg)
+				dir[v] = vnorm[v];
+			for (int it = 0; it < 3; ++it) {   // smooth the amount and the direction over neighbours in space (no creases, no tears)
+				std::vector<float>    nw = w;
+				std::vector<NiPoint3> nd = dir;
+				for (int v : reg) {
+					float    acc = 0.0f, ws = 0.0f;
+					NiPoint3 dacc;
+					for (int u : reg) {
+						const float d = (t.base[u] - t.base[v]).Length();
+						if (d >= 0.45f)
+							continue;
+						const float wt = 1.0f - d / 0.45f;
+						acc += w[u] * wt;
+						dacc += dir[u] * wt;
+						ws += wt;
+					}
+					if (ws > 0.0f) {
+						nw[v] = acc / ws;
+						nd[v] = dacc;
+					}
+				}
+				w = std::move(nw);
+				dir = std::move(nd);
+				for (int v : reg) {
+					const float l = dir[v].Length();
+					if (l > 1e-9f) dir[v] = dir[v] * (1.0f / l);
+				}
+			}
+			std::vector<NiPoint3> fld(bulge.size());
+			for (int v : reg)
+				fld[v] = dir[v] * (w[v] * units);
+			return fld;
+		};
+		std::vector<NiPoint3> full = thicken(1.0f, kUpperFullUnits, 0.5f, 0.65f);   // (more of the upper lip, and further)
+		std::vector<NiPoint3> lowFull = thicken(-1.0f, kLowerFullUnits, 0.45f, 0.5f);
 		// DF_LipPress: both lips' inner edges drawn toward the slit and a little in - onto the shaft between them
 		std::vector<NiPoint3> press = band(1.0f, 0.1f, 0.3f, Z * -0.85f - F * 0.3f, 1.0f);
 		{

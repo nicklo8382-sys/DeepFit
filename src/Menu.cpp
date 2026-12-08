@@ -823,8 +823,8 @@ namespace DeepFit::Menu
 
 			// 1.2.16c: the lips' own shape round the shaft - shapes made for each head on this PC from its own lips
 			Section("Lip shaping");
-			ImGuiMCP::TextDisabled("%s", T("Shapes made for each head on your PC from its own lips. A head first seen before these existed gets them after one game restart."));
-			ch |= Slider("Upper lip: fullness while stretched", &c.upperLipFull, 0.0f, 1.5f, "%.2f units");
+			ImGuiMCP::TextDisabled("%s", T("Shapes made for each head on your PC from its own lips. DeepFit makes them the first time it sees a head with this version; the game loads them at its next start - so a head you have seen before shows them from the game start after that."));
+			ch |= Slider("Upper lip: fullness while stretched", &c.upperLipFull, 0.0f, 2.5f, "%.2f units");
 			Help("Stretched over a thick shaft the upper lip goes flat. This keeps its red full and rounded - it comes in as the shaft goes in. 0 = off.");
 			ch |= Slider("Lower lip: fullness while stretched", &c.lowerLipFull, 0.0f, 1.5f, "%.2f units");
 			Help("The same for the lower lip, so both can be balanced. 0 = off.");
@@ -1022,8 +1022,10 @@ namespace DeepFit::Menu
 				ch |= Slider("Bulge per thickness", &c.throatShapeGain, 0.2f, 4.0f, "x%.1f");
 				ch |= Slider("Shape stands out", &c.throatDetail, 1.0f, 3.0f, "x%.1f");
 				Help("A flared head, medial ring or knot this many times more pronounced than the shaft itself (1 = exactly as the schlong is shaped).");
-				ch |= Slider("Bulge, at most", &c.throatShapeMax, 0.5f, 3.0f, "%.1f units");
-				Help("3 units is as far as the head's throat morphs go (MFEE's limit of 100) - past that every bulge would look the same.");
+				ch |= Slider("Bulge, at most", &c.throatShapeMax, 0.5f, 9.0f, "%.1f units");
+				Help("How far a bulge can stand out. The head's throat morphs go 3 units per 100 of MFEE's own limit (its Max in MuFacialExpressionExtended.ini, 100 by default = 3 units) - for more, raise that Max (200 = 6 units, 300 = 9 units).");
+				if (c.throatShapeMax > DeepFit::ThroatUnitsLimit() + 0.05f)
+					ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.75f, 0.3f, 1.0f }, "%s", std::format("{} {:.0f} - {:.1f} {}", T("MFEE's Max is"), DeepFit::ThroatUnitsLimit() * 100.0f / 3.0f, DeepFit::ThroatUnitsLimit(), T("units is as far as the bulge goes until it is raised")).c_str());
 				ch |= Slider("Wider", &c.throatWideExtra, 0.0f, 1.0f, "%.2f");
 				Help("Every bulge spreads further across his neck as soft shoulders round the shaft's own ridge (0 = as wide as the shaft, 1 = most of the front of his neck).");
 				ch |= Slider("Spreads fully sideways at", &c.throatWideUnits, 0.3f, 3.0f, "%.1f units wider");
