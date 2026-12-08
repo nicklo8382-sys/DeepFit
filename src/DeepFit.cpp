@@ -199,7 +199,9 @@ namespace
 	constexpr int         kLipPress = kLowerFull + 1;     // 1.2.16c: DF_LipPress - his lips' inner edges pressed onto the shaft (1 unit at 100)
 	constexpr int         kUpperDrag = kLipPress + 1;     // 1.2.16c: DF_UpperLipDrag - his upper lip drawn forward along the shaft (1 unit at 100)
 	constexpr int         kCornerStrain = kUpperDrag + 1; // 1.2.16c: DF_CornerStrain - creases fanning out from his corners (0.3 units deep at 100)
-	constexpr int         kMorphs = kCornerStrain + 1;
+	constexpr int         kUpperThick = kCornerStrain + 1; // 1.2.16e: DF_UpperLipThick - his upper lip's red thickened in place (taller, hardly forward; 2.5 units at 100)
+	constexpr int         kLowerThick = kUpperThick + 1;   // 1.2.16e: DF_LowerLipThick - the same for his lower lip (1.5 units at 100)
+	constexpr int         kMorphs = kLowerThick + 1;
 	constexpr float       kUpperFullUnits = 2.5f;   // 1.2.16d: the upper lip can go thicker (tune it down)
 	constexpr float       kLowerFullUnits = 1.5f;
 	constexpr float       kTeethBackUnits = 2.0f;
@@ -221,7 +223,7 @@ namespace
 		"DF_ThroatKnob6", "DF_ThroatKnob7", "DF_ThroatKnob8", "DF_ThroatKnob9", "DF_ThroatKnob10",
 		"DF_LowerLipRound", "DF_UpperJawDown", "DF_CornerPull", "DF_LipBulge", "DF_LipRollOut", "DF_LipRollIn",
 		"DF_LipWrap", "DF_LipWrapOut", "DF_LipZip", "DF_CornerFollow", "DF_LowerLipTip", "DF_TeethBack", "DF_TeethDown", "DF_UpperLipFull",
-		"DF_LowerLipFull", "DF_LipPress", "DF_UpperLipDrag", "DF_CornerStrain" };
+		"DF_LowerLipFull", "DF_LipPress", "DF_UpperLipDrag", "DF_CornerStrain", "DF_UpperLipThick", "DF_LowerLipThick" };
 
 	// 0.4.4: DF_Throat / DF_ThroatWideT / DF_ThroatRidge / DF_ThroatKnob are 3 units at 100 in the head (were 1): every
 	// value DeepFit works out for them (in units x 100) is sent as a third, so a big bulge no longer hits MFEE's limit of
@@ -388,6 +390,9 @@ namespace
 		bool                  tied = false;
 		float                 critFull = 0.0f, bellySent = 0.0f, cumThick = 1.0f;
 		double                bellyAt = -1e9;
+		// 1.2.16e: Anatomica's body - the shaft's bulge carried on down his chest past the neck seam ("Anatomica Oral Bulge 1-8")
+		float                 chestWant[8]{}, chestCur[8]{}, chestSent[8]{};
+		double                chestWantAt = -1e9, chestAt = -1e9;
 		bool                  toldSpit = false, toldShow = false, toldSwallow = false, toldNose = false;
 		NiPoint3              tipPos{};              // the shaft's point nearest his lips (its tip once it is out)
 		bool                  tipOk = false;
@@ -705,6 +710,8 @@ namespace
 		double   popAt = -1e9;   // 1.2.16: a knot / flared head popped out of his lips
 	};
 	std::mutex                           g_mouthFrameLock;
+	// 1.2.16d: how full OStrands says his mouth is (0-1.5) and when it said so - his cheeks fill with it
+	std::unordered_map<RE::FormID, std::pair<float, double>> g_osMouthFull;
 	std::unordered_map<FormID, MouthFrame> g_mouthFrames;
 	std::mt19937                         g_rng{ std::random_device{}() };   // 0.4.4 (extra push, sounds)
 	std::atomic<bool>                    g_gameLoading{ false };   // 0.6.9c: a save loading (see gameSettled; 1.1.1: declared here, TNG's asks use it)
@@ -3033,8 +3040,14 @@ namespace
 						const float jawK = std::clamp(want[0] / 40.0f, 0.0f, 1.0f);
 						const float byT = std::clamp(cfg.lipFullByThick, 0.0f, 1.0f);
 						const float stretch = (jawK + (thickK - jawK) * byT) * ins;
-						want[kUpperFull] = 100.0f * std::clamp(cfg.upperLipFull / kUpperFullUnits, 0.0f, 1.0f) * stretch;
-						want[kLowerFull] = 100.0f * std::clamp(cfg.lowerLipFull / kLowerFullUnits, 0.0f, 1.0f) * stretch;
+						// 1.2.16e: shared between the two looks - thickened in place (0) or full and rolled out (1)
+						const float rolled = std::clamp(cfg.lipFullRolled, 0.0f, 1.0f);
+						const float upFull = 100.0f * std::clamp(cfg.upperLipFull / kUpperFullUnits, 0.0f, 1.0f) * stretch;
+						const float loFull = 100.0f * std::clamp(cfg.lowerLipFull / kLowerFullUnits, 0.0f, 1.0f) * stretch;
+						want[kUpperFull] = upFull * rolled;
+						want[kLowerFull] = loFull * rolled;
+						want[kUpperThick] = upFull * (1.0f - rolled);
+						want[kLowerThick] = loFull * (1.0f - rolled);
 						// pressed onto it: their inner edges drawn in onto the shaft (no gap between lip and shaft)
 						want[kLipPress] = 100.0f * std::clamp(cfg.lipPress, 0.0f, 1.0f) * std::clamp(depth / 2.0f, 0.0f, 1.0f);
 						// the upper lip drawn forward along the shaft as it pulls back (the lower lip already rolls out with it)
@@ -3070,7 +3083,7 @@ namespace
 			// once the shaft reaches it, and swells past it by how much thicker than an empty throat (ThroatRest) the part
 			// passing it is - a flared head, a medial ring or a knot shows as it goes down
 			if (cfg.throatShape && (through || inMouth)) {
-				constexpr int kBins = 80;   // half-unit bins, 40 units
+				constexpr int kBins = 140;   // half-unit bins, 70 units (1.2.16e: was 40 - deep enough for his chest now)
 				float zLo[kBins], zHi[kBins], xLo[kBins], xHi[kBins];
 				for (int b = 0; b < kBins; ++b) { zLo[b] = xLo[b] = 1e9f; zHi[b] = xHi[b] = -1e9f; }
 				// 0.4.0: measured along the shaft's own line, not straight back from his lips - a shaft that goes in at an angle
@@ -3179,6 +3192,26 @@ namespace
 					for (int k = 0; k < kBands; ++k)
 						if (reachK[k] > 0.0f)
 							raw[k] = std::min(raw[k] + cfg.extraSwell * (r.extraCur / cfg.extraDepth), cfg.throatShapeMax + cfg.extraSwell);
+				// 1.2.16e: past the neck seam - Anatomica's body sliders carry the bulge on down his chest: eight segments 3.6 units
+				// apart from just under the seam, each swelling by how thick the shaft is there (a horse's flared head just
+				// behind the tip), rounded off over the last 3 units before the tip
+				if (g_anatomica && cfg.chestBulge > 0.0f && tip > 0.0f) {
+					const float seam = cfg.throatFrom + kBands * cfg.throatBand;
+					const bool  flare = g_clock - r.shapeAt < 5.0 && r.shape == 3 && cfg.shapeFlare > 0.0f;
+					for (int k = 0; k < 8; ++k) {
+						const float s = seam + 1.2f + 3.6f * k;
+						float       reach = std::clamp((tip - (s - 1.8f)) / 3.0f, 0.0f, 1.0f);
+						reach = reach * reach * (3.0f - 2.0f * reach);
+						float rz = 0.0f;
+						for (float o = -1.5f; o <= 1.51f; o += 0.5f)
+							rz = std::max(rz, halfH(std::max(s + o - ex, 0.25f)));
+						float u = rz > 0.0f ? cfg.throatFill * 0.6f + std::max(rz - cfg.throatRest, 0.0f) * cfg.throatShapeGain : 0.0f;
+						if (flare && rz > 0.0f)
+							u += cfg.shapeFlare * std::exp(-std::pow((tip - s - 0.9f) / 1.6f, 2.0f));
+						r.chestWant[k] = std::clamp(u * cfg.chestBulge, 0.0f, cfg.chestBulgeMax) * reach;
+					}
+					r.chestWantAt = g_clock;
+				}
 				for (int k = 0; k < kBands; ++k)   // 0.3.8: tapered towards the tip (after the shape is brought out)
 					raw[k] *= reachK[k];
 				// 0.4.0: what measuring cannot see - a ridged schlong's ridge, a segmented one's knobs (Anatomica says which,
@@ -4379,6 +4412,43 @@ namespace
 		if (scriptFunc("NiOverride", "UpdateModelWeight", 1) == 1)
 			vm->DispatchStaticCall("NiOverride", "UpdateModelWeight", MakeFunctionArguments(static_cast<TESObjectREFR*>(act)), none);
 	}
+	// 1.2.16e: the chest bulge sent as Anatomica's body sliders (RaceMenu's NiOverride body morphs, key "DeepFit"; 1 = 3 units),
+	// eased, a few times a second (each send rebuilds his body), and let go when the shaft is out
+	void chestFor(Receiver& r, Actor* act, float delta)
+	{
+		const auto& cfg = Config::get();
+		const bool  live = g_clock - r.chestWantAt < 0.3;
+		bool        any = false;
+		for (int k = 0; k < 8; ++k) {
+			const float want = live ? r.chestWant[k] : 0.0f;
+			r.chestCur[k] += (want - r.chestCur[k]) * std::clamp(delta * 6.0f, 0.0f, 1.0f);
+			any = any || r.chestCur[k] > 0.01f || r.chestSent[k] > 0.0f;
+		}
+		if (!act || !any || !g_anatomica || g_clock - r.chestAt < 0.2)
+			return;
+		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm || scriptFunc("NiOverride", "SetBodyMorph", 4) != 1)
+			return;
+		BSTSmartPointer<BSScript::IStackCallbackFunctor> none;
+		bool sent = false;
+		for (int k = 0; k < 8; ++k) {
+			float v = r.chestCur[k] / 3.0f;
+			if (v < 0.005f) v = 0.0f;
+			if (std::fabs(v - r.chestSent[k]) < 0.03f && !(v == 0.0f && r.chestSent[k] > 0.0f))
+				continue;
+			r.chestSent[k] = v;
+			const std::string name = std::format("Anatomica Oral Bulge {}", k + 1);
+			vm->DispatchStaticCall("NiOverride", "SetBodyMorph",
+				MakeFunctionArguments(static_cast<TESObjectREFR*>(act), BSFixedString(name.c_str()), BSFixedString("DeepFit"), static_cast<float>(v)), none);
+			sent = true;
+		}
+		if (!sent)
+			return;
+		r.chestAt = g_clock;
+		if (scriptFunc("NiOverride", "UpdateModelWeight", 1) == 1)
+			vm->DispatchStaticCall("NiOverride", "UpdateModelWeight", MakeFunctionArguments(static_cast<TESObjectREFR*>(act)), none);
+		(void)cfg;
+	}
 	void finishFor(Receiver& r, Actor* act, float delta)
 	{
 		const auto& cfg = Config::get();
@@ -4398,6 +4468,11 @@ namespace
 					want *= std::clamp(1.0f - static_cast<float>(tl) / 1.5f, 0.0f, 1.0f);
 			}
 			want = std::max(want, r.puffWant);   // (1.2.16: tied round a knot)
+			{   // 1.2.16d: OStrands says how full his mouth is - his cheeks fill with it (and go down as it spills or he swallows)
+				std::lock_guard lk(g_mouthFrameLock);
+				if (auto it = g_osMouthFull.find(act->GetFormID()); it != g_osMouthFull.end() && g_clock - it->second.second < 1.0)
+					want = std::max(want, std::clamp(it->second.first, 0.0f, 1.2f) * std::max(cfg.finishPuff, 0.3f));
+			}
 			r.puffWant = 0.0f;
 			r.puff += (want - r.puff) * (1.0f - std::exp(-delta * (want > r.puff ? 8.0f : 2.0f)));
 			float jaw = 0.0f;
@@ -6028,9 +6103,16 @@ namespace
 	}
 
 	// 0.5.2: a file as the game sees it - loose, or packed in a BSA (vanilla beards' .tri files are in Skyrim - Meshes)
+	bool g_looseFilesOnly = false;   // 1.2.16d: at the plugin's load the game's file reader is not up yet - loose files only
 	std::vector<char> readGameFile(const std::string& relToMeshes)
 	{
-		std::vector<char>        out;
+		std::vector<char> out;
+		if (g_looseFilesOnly) {
+			std::ifstream in("Data\\meshes\\" + relToMeshes, std::ios::binary);
+			if (in)
+				out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			return out;
+		}
 		BSResourceNiBinaryStream st(("meshes\\" + relToMeshes).c_str());
 		static char buf[65536];
 		for (; st.good();) {   // (the last piece is short: how much came is told by where the stream now is)
@@ -10629,6 +10711,43 @@ namespace
 	// for his face on this PC, from his own face, the first time he is in a scene: DF_LipBulge (the ring of his lips pushed out
 	// from the mouth and a little forward, most at the middle of each lip), DF_LipRollOut / DF_LipRollIn (their edges turned
 	// out and forward / tucked in and back). 1 unit at 100. Shapes, not bones: rigged heads (COR...) take them as well.
+	// 1.2.16d: the lip shapes' own version - raised whenever how they are made changes, so files made by an older DeepFit
+	// are made again at the game's start (from the lip points kept beside each file), before MFEE reads them. Before
+	// this a changed shape only showed from the second game start after an update (made in the first, loaded in the next).
+	constexpr int kLipShapesVersion = 4;   // 1.2.16e: fullness follows the lips' red, press not lifting the lower lip's middle
+	const char*   kLipShapesDir = "Data\\meshes\\DeepFit\\Generated\\LipShapes";
+	std::string lipShapesName(const std::string& tri)
+	{
+		std::string safe = tri;
+		for (auto& ch : safe)
+			if (ch == '\\' || ch == '/' || ch == ' ' || ch == ',' || ch == ':')
+				ch = '_';
+		return safe;
+	}
+	// the lip points (and version) a head's lip shapes were made from: <file>.lm beside them
+	bool readLipPoints(const std::filesystem::path& lmFile, int& version, std::string& tri, int lm[4])
+	{
+		std::ifstream in(lmFile);
+		if (!in)
+			return false;
+		std::string line;
+		bool        gotTri = false, gotLm = false;
+		version = 0;
+		while (std::getline(in, line)) {
+			if (!line.empty() && line.back() == '\r')
+				line.pop_back();
+			if (line.rfind("v=", 0) == 0)
+				version = std::atoi(line.c_str() + 2);
+			else if (line.rfind("tri=", 0) == 0) {
+				tri = line.substr(4);
+				gotTri = !tri.empty();
+			} else if (line.rfind("lm=", 0) == 0)
+				gotLm = std::sscanf(line.c_str() + 3, "%d,%d,%d,%d", &lm[0], &lm[1], &lm[2], &lm[3]) == 4;
+		}
+		return gotTri && gotLm;
+	}
+	bool buildLipShapes(const std::string& tri, const int lm[4], std::string& extOut, float& widthOut);   // (below)
+
 	void makeLipShapes(Receiver& r, Actor* act)
 	{
 		if (!act || r.lipShapesTried || r.beardHead.tri.empty() || !r.beardHead.geo)
@@ -10644,19 +10763,48 @@ namespace
 		}
 		if (!done.insert(tri).second)
 			return;
+		const std::string ext = "DeepFit\\Generated\\LipShapes\\" + lipShapesName(tri);
+		const bool        atStart = beardsAtStart().contains(tri);
+		{   // 1.2.16d: already made by this version from the same lip points - nothing to do
+			int         v = 0, old[4];
+			std::string t;
+			std::error_code ec;
+			if (atStart && std::filesystem::exists(std::filesystem::path("Data\\meshes") / ext, ec) &&
+				readLipPoints(std::filesystem::path("Data\\meshes") / (ext + ".lm"), v, t, old) && v == kLipShapesVersion &&
+				old[0] == lm[0] && old[1] == lm[1] && old[2] == lm[2] && old[3] == lm[3]) {
+				if (Config::get().debugLog)
+					logs::info("DeepFit: lip shapes - {} has them already ({})", nameOf(act), tri);
+				return;
+			}
+		}
+		std::string made;
+		float       width = 0.0f;
+		if (!buildLipShapes(tri, lm, made, width))
+			return;
+		beardIniLine(tri, made, true);
+		if (!atStart)
+			mfeeRegister(tri, made, act);
+		logs::info("DeepFit: lip shapes - made for {} ({}, mouth {:.1f} wide){}", nameOf(act), tri, width,
+			atStart ? " - they show from the next game start" : " - handed to MFEE now");
+	}
+
+	// the lip shapes for one head's .tri from its lip points (upper / lower lip middle, left / right corner): written to
+	// meshes\DeepFit\Generated\LipShapes\<its name>, with <its name>.lm beside it (version, .tri, lip points)
+	bool buildLipShapes(const std::string& tri, const int lm[4], std::string& extOut, float& widthOut)
+	{
 		TriFull t;
 		static const std::vector<std::string> none;
 		if (!readTriFull(tri, t, &none) || t.nv <= 0)
-			return;
+			return false;
 		for (int q = 0; q < 4; ++q)
-			if (lm[q] >= t.nv)
-				return;
+			if (lm[q] < 0 || lm[q] >= t.nv)
+				return false;
 		const NiPoint3 U = t.base[lm[0]], L = t.base[lm[1]], cl = t.base[lm[2]], cr = t.base[lm[3]];
 		const NiPoint3 M = (U + L) * 0.5f;
 		NiPoint3       X = cr - cl;
 		const float    hw = X.Length() * 0.5f;
 		if (hw < 0.3f)
-			return;
+			return false;
 		X = X * (1.0f / (2.0f * hw));
 		NiPoint3 Z = U - L;
 		Z = Z - X * Z.Dot(X);
@@ -10765,61 +10913,144 @@ namespace
 				for (int v : reg)
 					vnorm[v] = vnorm[v] * -1.0f;
 		}
-		auto thicken = [&](float sign, float units, float peak, float width) {
-			std::vector<float> w(t.nv, 0.0f);
+		// 1.2.16e: where each lip's red is - from the head's texture coordinates (the red sits at the same place on every head
+		// using the game's face layout: the upper lip's red 0.21, the lower's 0.36 of half the mouth's width from the slit at the
+		// middle, narrowing to the corners). du: across the mouth (-1..1 corner to corner), dv: up (-) / down (+) from the slit,
+		// both in half mouth-widths. Heads without them (or another layout): from the lips' shape instead
+		std::vector<float> du(t.nv, 9.0f), dv(t.nv, 9.0f);
+		{
+			bool          uvOk = false;
+			std::int32_t  hdr[10]{};
+			std::memcpy(hdr, t.geo.data() + 8, 40);   // nv, ntri, nquad, -, -, nuv, flags, nmorph, nmod, nmodv
+			const std::int32_t ntri = hdr[1], nquad = hdr[2], nuv = hdr[5], flags = hdr[6], nmodv = hdr[9];
+			const std::size_t  uvAt = 64 + static_cast<std::size_t>(t.nv) * 12 + static_cast<std::size_t>(std::max(nmodv, 0)) * 12 +
+			                         static_cast<std::size_t>(std::max(ntri, 0)) * 12 + static_cast<std::size_t>(std::max(nquad, 0)) * 16;
+			const std::size_t  ttAt = uvAt + static_cast<std::size_t>(std::max(nuv, 0)) * 8;
+			if ((flags & 1) && nuv > 0 && ntri > 0 && ttAt + static_cast<std::size_t>(ntri) * 12 <= t.geo.size()) {
+				std::vector<float> vu(t.nv, -1.0f), vv(t.nv, -1.0f);
+				const std::size_t  geoAt = 64 + static_cast<std::size_t>(t.nv) * 12 + static_cast<std::size_t>(std::max(nmodv, 0)) * 12;
+				for (std::int32_t k = 0; k < ntri; ++k) {
+					std::int32_t q[3], qt[3];
+					std::memcpy(q, t.geo.data() + geoAt + static_cast<std::size_t>(k) * 12, 12);
+					std::memcpy(qt, t.geo.data() + ttAt + static_cast<std::size_t>(k) * 12, 12);
+					for (int e = 0; e < 3; ++e)
+						if (q[e] >= 0 && q[e] < t.nv && qt[e] >= 0 && qt[e] < nuv) {
+							float uv[2];
+							std::memcpy(uv, t.geo.data() + uvAt + static_cast<std::size_t>(qt[e]) * 8, 8);
+							vu[q[e]] = uv[0];
+							vv[q[e]] = uv[1];
+						}
+				}
+				bool have = true;
+				for (int q = 0; q < 4; ++q) have = have && vu[lm[q]] >= 0.0f;
+				const float ha = have ? 0.5f * std::fabs(vu[lm[2]] - vu[lm[3]]) : 0.0f;
+				if (ha > 0.01f) {
+					const float um = 0.5f * (vu[lm[0]] + vu[lm[1]]), vm = 0.5f * (vv[lm[0]] + vv[lm[1]]);
+					float       upSide = 0.0f;
+					for (int v : reg)
+						if (vu[v] >= 0.0f) {
+							du[v] = (vu[v] - um) / ha;
+							dv[v] = (vv[v] - vm) / ha;
+							const float zz = (t.base[v] - M).Dot(Z);
+							if (zz > 0.2f && std::fabs(du[v]) < 0.5f) upSide += dv[v];
+						}
+					if (upSide > 0.0f)   // (texture upside down: the upper lip is at -dv)
+						for (int v : reg) if (dv[v] < 9.0f) dv[v] = -dv[v];
+					uvOk = true;
+				}
+			}
+			if (!uvOk)
+				for (int v : reg) {
+					const NiPoint3 rel = t.base[v] - M;
+					du[v] = rel.Dot(X) / hw;
+					dv[v] = -rel.Dot(Z) / (1.2f * hw);
+				}
+		}
+		// DF_UpperLipFull / DF_LowerLipFull (1.2.16e): the lip's RED made full - rolled out along its own surface (most at the red's
+		// middle, none at the edge on the shaft) and made taller (its border and the skin past it, fading, moved away from the slit),
+		// so the red covers the fuller lip and the edge stays on the shaft. (1.2.16d pushed out the skin above the lip as well:
+		// a skin-coloured shelf standing off the shaft.)
+		// rollK / growK: how much rolled out along the surface / made taller; fwdK: how much of the roll may go forward (1: all)
+		auto thicken = [&](float sign, float units, float h0, float hp, float rollK, float growK, float fwdK, float awayF) {
+			std::vector<float> roll(t.nv, 0.0f), grow(t.nv, 0.0f);
 			for (int v : reg) {
-				const NiPoint3 rel = t.base[v] - M;
-				const float    f = rel.Dot(F), x = rel.Dot(X), zr = sign * rel.Dot(Z) / lipH;
-				if (f < -reach * 1.2f || f > reach * 1.5f || std::fabs(x) > hw * 1.05f || zr < -0.2f || zr > 1.8f)
+				if (dv[v] > 8.0f)
 					continue;
-				const float band = std::exp(-((zr - peak) / width) * ((zr - peak) / width));
-				const float mid = std::pow(std::max(0.0f, 1.0f - (x / (hw * 1.05f)) * (x / (hw * 1.05f))), 0.25f);
-				const float face = std::clamp((vnorm[v].Dot(F) - 0.15f) / 0.5f, 0.0f, 1.0f);   // its outside only
-				w[v] = band * mid * face;
+				const NiPoint3 rel = t.base[v] - M;
+				const float    ax = std::min(std::fabs(du[v]), 1.0f);
+				if (std::fabs(du[v]) > 1.05f || rel.Dot(F) < -0.6f || rel.Length() > hw * 1.6f)
+					continue;
+				const float h = h0 * std::pow(std::max(1.0f - ax * ax, 0.02f), hp);
+				const float sr = -dv[v] * sign / h;   // (0 at the slit, 1 at the red's border)
+				if (sr <= 0.0f)
+					continue;
+				const float mid = std::pow(std::max(1.0f - ax * ax, 0.0f), 0.35f);
+				const float front = std::clamp((vnorm[v].Dot(F) + 0.2f) / 0.5f, 0.0f, 1.0f);   // (not the lining in his mouth)
+				if (sr < 1.6f)
+					roll[v] = std::pow(std::sin(3.14159265f * std::min(sr / 1.25f, 1.0f)), 0.8f) * front * mid;
+				grow[v] = std::min(sr, 1.0f) * std::exp(-std::max(sr - 1.0f, 0.0f) / 1.8f) * mid;
 			}
 			std::vector<NiPoint3> dir(t.nv);
 			for (int v : reg)
-				dir[v] = vnorm[v];
-			for (int it = 0; it < 3; ++it) {   // smooth the amount and the direction over neighbours in space (no creases, no tears)
-				std::vector<float>    nw = w;
+				if (roll[v] > 0.01f) dir[v] = fwdK >= 1.0f ? vnorm[v] + F * 0.3f : vnorm[v] - F * (vnorm[v].Dot(F) * (1.0f - fwdK));
+			for (int it = 0; it < 3; ++it) {   // smoothed over neighbours in space (no creases, no tears)
+				std::vector<float>    nr = roll, ng = grow;
 				std::vector<NiPoint3> nd = dir;
 				for (int v : reg) {
-					float    acc = 0.0f, ws = 0.0f;
+					float    ar = 0.0f, ag = 0.0f, ws = 0.0f;
 					NiPoint3 dacc;
 					for (int u : reg) {
 						const float d = (t.base[u] - t.base[v]).Length();
 						if (d >= 0.45f)
 							continue;
 						const float wt = 1.0f - d / 0.45f;
-						acc += w[u] * wt;
+						ar += roll[u] * wt;
+						ag += grow[u] * wt;
 						dacc += dir[u] * wt;
 						ws += wt;
 					}
 					if (ws > 0.0f) {
-						nw[v] = acc / ws;
+						nr[v] = ar / ws;
+						ng[v] = ag / ws;
 						nd[v] = dacc;
 					}
 				}
-				w = std::move(nw);
+				roll = std::move(nr);
+				grow = std::move(ng);
 				dir = std::move(nd);
-				for (int v : reg) {
-					const float l = dir[v].Length();
-					if (l > 1e-9f) dir[v] = dir[v] * (1.0f / l);
-				}
 			}
 			std::vector<NiPoint3> fld(bulge.size());
-			for (int v : reg)
-				fld[v] = dir[v] * (w[v] * units);
+			const NiPoint3        away = Z * sign + F * awayF;
+			for (int v : reg) {
+				const float l = dir[v].Length();
+				const NiPoint3 n = l > 1e-6f ? dir[v] * (1.0f / l) : NiPoint3();
+				fld[v] = n * (roll[v] * units * rollK) + away * (grow[v] * units * growK);
+			}
 			return fld;
 		};
-		std::vector<NiPoint3> full = thicken(1.0f, kUpperFullUnits, 0.5f, 0.65f);   // (more of the upper lip, and further)
-		std::vector<NiPoint3> lowFull = thicken(-1.0f, kLowerFullUnits, 0.45f, 0.5f);
-		// DF_LipPress: both lips' inner edges drawn toward the slit and a little in - onto the shaft between them
-		std::vector<NiPoint3> press = band(1.0f, 0.1f, 0.3f, Z * -0.85f - F * 0.3f, 1.0f);
-		{
-			const std::vector<NiPoint3> lo = band(-1.0f, 0.1f, 0.3f, Z * 0.85f - F * 0.3f, 1.0f);
+		std::vector<NiPoint3> full = thicken(1.0f, kUpperFullUnits, 0.21f, 0.3f, 0.6f, 0.5f, 1.0f, 0.35f);       // full and rolled out
+		std::vector<NiPoint3> lowFull = thicken(-1.0f, kLowerFullUnits, 0.36f, 0.5f, 0.6f, 0.5f, 1.0f, 0.35f);
+		std::vector<NiPoint3> thick = thicken(1.0f, kUpperFullUnits, 0.21f, 0.3f, 0.45f, 0.65f, 0.25f, 0.0f);    // thickened in place
+		std::vector<NiPoint3> lowThick = thicken(-1.0f, kLowerFullUnits, 0.36f, 0.5f, 0.45f, 0.65f, 0.25f, 0.0f);
+		// DF_LipPress (1.2.16e): both lips' inner edges drawn in onto the shaft - and toward the slit only out at the sides, beside
+		// the shaft (1.2.16d drew the middle of the lower lip up too, into the shaft, where it should be pushed down round it)
+		std::vector<NiPoint3> press(bulge.size());
+		for (float sign : { 1.0f, -1.0f }) {
+			std::vector<NiPoint3> fld(bulge.size());
+			for (int v = 0; v < t.nv; ++v) {
+				const NiPoint3 rel = t.base[v] - M;
+				const float    f = rel.Dot(F), x = rel.Dot(X), zr = sign * rel.Dot(Z) / lipH;
+				if (f < -reach * 1.2f || f > reach * 1.5f || std::fabs(x) > hw * 1.05f || zr < -0.2f || zr > 1.6f)
+					continue;
+				const float w = std::exp(-((zr - 0.1f) / 0.3f) * ((zr - 0.1f) / 0.3f));
+				const float mid = std::pow(std::max(0.0f, 1.0f - (x / (hw * 1.05f)) * (x / (hw * 1.05f))), 0.25f);
+				const float bk = std::clamp(1.0f + f / (reach * 0.6f), 0.0f, 1.0f);
+				const float sideK = std::pow(std::clamp(std::fabs(x) / hw, 0.0f, 1.0f), 1.5f);
+				fld[v] = (Z * (-0.85f * sign * sideK) - F * 0.3f) * (w * mid * bk * bk);
+			}
+			smooth(fld);
 			for (std::size_t i = 0; i < press.size(); ++i)
-				press[i] += lo[i];
+				press[i] += fld[i];
 		}
 		// DF_UpperLipDrag: the upper lip's edge drawn forward and a little down - along the shaft as it pulls back
 		std::vector<NiPoint3> drag = band(1.0f, 0.15f, 0.35f, F * 0.9f - Z * 0.35f, 1.0f);
@@ -10841,7 +11072,7 @@ namespace
 				strain[v] += F * (-0.3f * ridge * fall);
 			}
 		std::vector<char>  buf = t.geo;
-		const std::int32_t nm = 8;
+		const std::int32_t nm = 10;
 		std::memcpy(buf.data() + 36, &nm, 4);
 		auto add = [&](const char* name, const std::vector<NiPoint3>& d) {
 			float mx = 1e-4f;
@@ -10866,24 +11097,22 @@ namespace
 		add("DF_LipPress", press);
 		add("DF_UpperLipDrag", drag);
 		add("DF_CornerStrain", strain);
-		std::string safe = tri;
-		for (auto& ch : safe)
-			if (ch == '\\' || ch == '/' || ch == ' ' || ch == ',' || ch == ':')
-				ch = '_';
-		const std::string ext = "DeepFit\\Generated\\LipShapes\\" + safe;
+		add("DF_UpperLipThick", thick);   // 1.2.16e
+		add("DF_LowerLipThick", lowThick);
+		const std::string ext = "DeepFit\\Generated\\LipShapes\\" + lipShapesName(tri);
 		{
 			const std::filesystem::path file = std::filesystem::path("Data\\meshes") / ext;
 			std::error_code ec;
 			std::filesystem::create_directories(file.parent_path(), ec);
 			std::ofstream f(file, std::ios::binary | std::ios::trunc);
 			if (!f || !f.write(buf.data(), static_cast<std::streamsize>(buf.size())))
-				return;
+				return false;
+			std::ofstream m(std::filesystem::path("Data\\meshes") / (ext + ".lm"), std::ios::trunc);
+			m << "v=" << kLipShapesVersion << "\ntri=" << tri << "\nlm=" << lm[0] << "," << lm[1] << "," << lm[2] << "," << lm[3] << "\n";
 		}
-		beardIniLine(tri, ext, true);
-		const bool atStart = beardsAtStart().contains(tri);
-		if (!atStart)
-			mfeeRegister(tri, ext, act);
-		logs::info("DeepFit: lip shapes - made for {} ({}, mouth {:.1f} wide){}", nameOf(act), tri, hw * 2.0f, atStart ? "" : " - handed to MFEE now");
+		extOut = ext;
+		widthOut = hw * 2.0f;
+		return true;
 	}
 
 }
@@ -11499,6 +11728,7 @@ void DeepFit::OnFrame(float delta)
 			snSend("DeepFitSN_KnotPop", recv, std::format("{}'s knot pops free of {}'s lips with a wet gasp.", giverName(r->giver), nameOf(recv)), 1.0f);
 		}
 		bellyFor(*r, recv, delta);
+		chestFor(*r, recv, delta);   // 1.2.16e
 		// pulled off after a long or hard go: gasping for breath, lips wet and swollen
 		if (!r->full && r->leftAt > r->breathToldAt && g_clock - r->leftAt > 0.3 && g_clock - r->leftAt < 2.0 && g_clock - r->breathToldAt > 120.0) {
 			const float in = static_cast<float>(r->leftAt - r->inAt);
@@ -11846,14 +12076,53 @@ bool DeepFit::MouthStateOf(RE::Actor* a_actor, float* a_out)
 
 extern "C"
 {
-	__declspec(dllexport) int DeepFit_ApiVersion() { return 3; }   // 1.2.16: 2 - DeepFit_MouthState, 3 - DeepFit_MouthPop
+	__declspec(dllexport) int DeepFit_ApiVersion() { return 4; }   // 1.2.16: 2 - DeepFit_MouthState, 3 - DeepFit_MouthPop, 4 - DeepFit_SetMouthFull
 	// (game thread) 1.2.16: his mouth this frame, float[18] - see DeepFit::MouthStateOf
 	__declspec(dllexport) bool DeepFit_MouthState(RE::Actor* a_actor, float* a_out) { return DeepFit::MouthStateOf(a_actor, a_out); }
 	// (game thread) 1.2.16: seconds since a knot / flared head last popped out of his lips (large: never; negative: not fitted)
 	__declspec(dllexport) float DeepFit_MouthPop(RE::Actor* a_actor) { return DeepFit::MouthPopOf(a_actor); }
+	// (game thread) 1.2.16d: how full his mouth is (OStrands: 0 empty, 1 as much as it holds, up to 1.5) - his cheeks fill with it
+	__declspec(dllexport) void DeepFit_SetMouthFull(RE::Actor* a_actor, float a_full)
+	{
+		if (!a_actor)
+			return;
+		std::lock_guard lk(g_mouthFrameLock);
+		g_osMouthFull[a_actor->GetFormID()] = { a_full, g_clock };
+	}
 	// (game thread) the middle of his lips and his face's forward / up, world space; float[3] each, forward / up may be null
 	__declspec(dllexport) bool DeepFit_MouthFrame(RE::Actor* a_actor, float* a_centre, float* a_forward, float* a_up)
 	{
 		return DeepFit::MouthFrameOf(a_actor, a_centre, a_forward, a_up);
 	}
+}
+
+int DeepFit::RefreshLipShapes(bool looseOnly)
+{
+	// 1.2.16d: lip shapes an older DeepFit made are made again now, from the lip points kept beside them - before MFEE
+	// reads them - so a changed shape shows from the first game start after an update
+	int             made = 0, failed = 0;
+	std::error_code ec;
+	if (!std::filesystem::is_directory(kLipShapesDir, ec))
+		return 0;
+	g_looseFilesOnly = looseOnly;
+	for (auto& e : std::filesystem::directory_iterator(kLipShapesDir, ec)) {
+		if (!e.is_regular_file(ec) || e.path().extension() != ".lm")
+			continue;
+		int         v = 0, lm[4];
+		std::string tri;
+		if (!readLipPoints(e.path(), v, tri, lm) || v == kLipShapesVersion)
+			continue;
+		std::string ext;
+		float       width = 0.0f;
+		if (buildLipShapes(tri, lm, ext, width)) {
+			++made;
+			logs::info("DeepFit: lip shapes for {} made again at the start (an older DeepFit made them)", tri);
+		} else
+			++failed;
+	}
+	g_looseFilesOnly = false;
+	if (made || failed)
+		logs::info("DeepFit: lip shapes - {} made again at the start{}", made,
+			failed ? std::format(", {} could not be read {}", failed, looseOnly ? "yet (tried again once the game's files are up)" : "") : "");
+	return made;
 }

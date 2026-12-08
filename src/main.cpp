@@ -33,6 +33,7 @@ namespace
 			DeepFit::OnGameLoad(false);
 		if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
 			Config::get().load();
+			DeepFit::RefreshLipShapes(false);   // 1.2.16d: any a loose read could not reach (a head in an archive)
 			DeepFit::LinkStaticBeards();   // 0.6.6
 			DeepFit::Install();
 			// (0.6.4: DeepFit's human mouth is no longer an extra part - it replaces the human mouth's own mesh)
@@ -46,6 +47,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SetupLog();
 	logs::info("DeepFit 1.2.16 loading");
 	Config::get().load();
+	DeepFit::RefreshLipShapes(true);   // 1.2.16d: before MFEE reads them (its plugin loads after this one)
 	if (auto* msg = SKSE::GetMessagingInterface())
 		msg->RegisterListener(MessageHandler);
 	if (auto* pap = SKSE::GetPapyrusInterface())   // 0.6.9k: DeepFitNative.MawText (SkyrimNet)

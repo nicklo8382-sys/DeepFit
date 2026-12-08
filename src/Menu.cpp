@@ -830,6 +830,8 @@ namespace DeepFit::Menu
 			Help("The same for the lower lip, so both can be balanced. 0 = off.");
 			ch |= Slider("Fullness follows thickness", &c.lipFullByThick, 0.0f, 1.0f, "%.2f");
 			Help("1: the fuller the thicker the shaft is at the lips (a thin one leaves them almost as they are). 0: by how far the jaw is open. In between: some of each.");
+			ch |= Slider("Fullness: in place - rolled out", &c.lipFullRolled, 0.0f, 1.0f, "%.2f");
+			Help("0: the lips thicken in place - their red grows taller and rounder but hardly comes forward off his face. 1: full and rolled out - pushed out round the shaft as well. In between: a mix of the two.");
 			ch |= Slider("Lips pressed onto the shaft", &c.lipPress, 0.0f, 1.0f, "%.2f units");
 			Help("The lips' inner edges drawn in onto the shaft where they touch it, so they grip it instead of standing off it with a gap. 0 = off.");
 			ch |= Slider("Upper lip drawn along on the pull-out", &c.upperLipDrag, 0.0f, 1.0f, "%.2f units");
@@ -1039,6 +1041,9 @@ namespace DeepFit::Menu
 				Help("A flared (horse) schlong's head swells this much more just behind the tip, even when his mesh does not read as flared.");
 				ch |= Slider("A knot all the way in opens the mouth", &c.shapeKnotOpen, 0.0f, 4.0f, "%.1f units");
 				Help("The schlong's shape (ridged, segmented, flared, knotted) comes from Anatomica when it is installed (the same shape its belly bulge uses), otherwise DeepFit finds it itself - see Info, \"Schlong shapes\".");
+				ch |= Slider("Down his chest (Anatomica)", &c.chestBulge, 0.0f, 2.0f, "x%.2f");
+				Help("Past the neck seam the bulge carries on down his chest - a long one (a horse's) shows all the way down. Needs Anatomica and its body built in BodySlide (its \"Anatomica Oral Bulge\" sliders). This many times the throat's bulge; 0 = off.");
+				ch |= Slider("Down his chest, at most", &c.chestBulgeMax, 0.5f, 9.0f, "%.1f units");
 			}
 			Section("Extra push");
 			ch |= Check("Now and then it goes deeper", &c.extraPush);

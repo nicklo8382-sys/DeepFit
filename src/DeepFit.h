@@ -138,6 +138,7 @@ namespace DeepFit
 	std::string SceneCalibrationStatus();
 	bool     WriteGuardTri(const std::string& a_baseTri, const std::string& a_outRelToMeshes, const std::vector<std::string>& a_names);   // 1.2.12: rigs made before this are made again (the mouth bent onto the reference's)
 	void     RequestBeardHandOver();   // 0.6.4: the Beards page's button - his beards' files handed to MFEE again, next frame
+	int      RefreshLipShapes(bool looseOnly);   // 1.2.16d: lip shapes made by an older DeepFit made again (at the start)
 	float    ThroatUnitsLimit();   // 1.2.16d: how far a throat bulge can go (units), from MFEE's own Max
 	int      RemoveMadeFiles();    // 1.2.16c: the Info page - beards', guards' and made shapes' files deleted (made again as needed)
 	void     LinkStaticBeards();   // 0.6.6: at data loaded - static beard parts named their expression files

@@ -216,6 +216,7 @@ struct Config
 	float lipFullByThick = 0.7f;   // 1.2.16c: fullness by how thick the shaft is at his lips (1) or by how far his jaw is open (0)
 	float lipPress = 0.0f;         // 1.2.16c: his lips' inner edges pressed onto the shaft (units)
 	float upperLipDrag = 0.0f;     // 1.2.16c: his upper lip drawn forward along the shaft as it pulls back (units)
+	float lipFullRolled = 0.0f;    // 1.2.16e: lip fullness thickened in place (0) or full and rolled out (1), or a mix
 	float cornerStrain = 0.0f;     // 1.2.16c: creases at his corners as they are spread wide (0-1)
 	float upperLipFull = 0.0f;     // 1.2.16c: his upper lip's red kept full and rounded while it is stretched over the shaft (units)
 	float mawCornerSpread = 0.6f;  // 1.2.16c: DeepFit's maw: its corners drawn in further as his lip corners spread wide (units at full spread)
@@ -256,6 +257,8 @@ struct Config
 	int   learnShaping = 1;        // 1.2.16: schlong shaping learns from scenes of: 0 nobody, 1 you, 2 everyone, 3 the characters chosen (LearnFor)
 	std::string learnFor;          // 1.2.16: "00000014, 0001A6A5" - the characters chosen to learn from (LearnShaping = 3)
 	float farUpdate = 2000.0f;     // 1.2.16: men further than this from the camera are fitted every few frames, not every one (0 = always every frame)
+	float chestBulge = 1.0f;       // 1.2.16e: Anatomica's body - the bulge carried on down his chest, this many times the throat's (0 = off)
+	float chestBulgeMax = 4.5f;    // 1.2.16e: ... at most this far out (units)
 	float shapeFlare = 0.8f;       // a flared head swells this much more just behind the tip (units)
 	float shapeKnotOpen = 1.5f;    // a knot all the way in opens his mouth this much more (units)
 
