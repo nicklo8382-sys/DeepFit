@@ -10714,7 +10714,8 @@ namespace
 	// 1.2.16d: the lip shapes' own version - raised whenever how they are made changes, so files made by an older DeepFit
 	// are made again at the game's start (from the lip points kept beside each file), before MFEE reads them. Before
 	// this a changed shape only showed from the second game start after an update (made in the first, loaded in the next).
-	constexpr int kLipShapesVersion = 4;   // 1.2.16e: fullness follows the lips' red, press not lifting the lower lip's middle
+	constexpr int kLipShapesVersion = 5;   // 1.2.16e (5: the lips' red found from the corners)
+	// (4:   // 1.2.16e: fullness follows the lips' red, press not lifting the lower lip's middle
 	const char*   kLipShapesDir = "Data\\meshes\\DeepFit\\Generated\\LipShapes";
 	std::string lipShapesName(const std::string& tri)
 	{
@@ -10945,14 +10946,17 @@ namespace
 				for (int q = 0; q < 4; ++q) have = have && vu[lm[q]] >= 0.0f;
 				const float ha = have ? 0.5f * std::fabs(vu[lm[2]] - vu[lm[3]]) : 0.0f;
 				if (ha > 0.01f) {
-					const float um = 0.5f * (vu[lm[0]] + vu[lm[1]]), vm = 0.5f * (vv[lm[0]] + vv[lm[1]]);
-					float       upSide = 0.0f;
+					// (1.2.16e: from the corners - they sit on the slit. The upper / lower lip points are out on the lips' red, so
+					// their middle is below the slit, and the red was read in the wrong place: the shapes came out almost flat)
+					const float    um = 0.5f * (vu[lm[2]] + vu[lm[3]]), vm = 0.5f * (vv[lm[2]] + vv[lm[3]]);
+					const NiPoint3 slit = (cl + cr) * 0.5f;
+					float          upSide = 0.0f;
 					for (int v : reg)
 						if (vu[v] >= 0.0f) {
 							du[v] = (vu[v] - um) / ha;
 							dv[v] = (vv[v] - vm) / ha;
-							const float zz = (t.base[v] - M).Dot(Z);
-							if (zz > 0.2f && std::fabs(du[v]) < 0.5f) upSide += dv[v];
+							const float zz = (t.base[v] - slit).Dot(Z);
+							if (zz > 0.5f && std::fabs(du[v]) < 0.5f) upSide += dv[v];
 						}
 					if (upSide > 0.0f)   // (texture upside down: the upper lip is at -dv)
 						for (int v : reg) if (dv[v] < 9.0f) dv[v] = -dv[v];
@@ -10963,7 +10967,7 @@ namespace
 				for (int v : reg) {
 					const NiPoint3 rel = t.base[v] - M;
 					du[v] = rel.Dot(X) / hw;
-					dv[v] = -rel.Dot(Z) / (1.2f * hw);
+					dv[v] = -(t.base[v] - (cl + cr) * 0.5f).Dot(Z) / (1.2f * hw);
 				}
 		}
 		// DF_UpperLipFull / DF_LowerLipFull (1.2.16e): the lip's RED made full - rolled out along its own surface (most at the red's
