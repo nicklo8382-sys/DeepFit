@@ -392,7 +392,8 @@ namespace
 		double                bellyAt = -1e9;
 		// 1.2.16e: Anatomica's body - the shaft's bulge carried on down his chest past the neck seam ("Anatomica Oral Bulge 1-8")
 		float                 chestWant[8]{}, chestCur[8]{}, chestSent[8]{};
-		double                chestWantAt = -1e9, chestAt = -1e9;
+		double                chestWantAt = -1e9, chestAt = -1e9, chestLogAt = -1e9;
+		float                 chestTip = 0.0f;
 		bool                  toldSpit = false, toldShow = false, toldSwallow = false, toldNose = false;
 		NiPoint3              tipPos{};              // the shaft's point nearest his lips (its tip once it is out)
 		bool                  tipOk = false;
@@ -3125,8 +3126,12 @@ namespace
 					const float sAlong = dot(q, ax);
 					const NiPoint3 d = q - ax * sAlong;
 					const float px = dot(d, ux), pz = dot(d, uz);
-					if (px * px + pz * pz > 64.0f)
-						continue;   // not on the shaft's line (the balls, his partner's belly)
+					// not on the shaft's line (the balls, his partner's belly). 1.2.16e: further in, further off the line is
+					// still the shaft (a long one curves away from the straight line through his lips - a horse's tip at 20
+					// units was read as the end of it)
+					const float rad = 8.0f + 0.3f * std::max(sAlong - 10.0f, 0.0f);
+					if (px * px + pz * pz > rad * rad)
+						continue;
 					const int b = static_cast<int>(std::floor(sAlong * 2.0f));
 					if (b < 0 || b >= kBins)
 						continue;
@@ -3134,13 +3139,26 @@ namespace
 					xLo[b] = std::min(xLo[b], px); xHi[b] = std::max(xHi[b], px);
 				}
 				// the shaft's half height (towards the front of his throat) and half width (across it) s units past the lips
+				// 1.2.16e: read over a unit each way - a low-poly schlong (a horse's) has its rings of vertices a couple of
+				// units apart, so a half-unit slice often held one or two vertices of a ring, or none: its thickness read
+				// as almost nothing there and the throat stayed flat in the middle of a deep one
 				auto halfH = [&](float s) {
 					const int b = static_cast<int>(std::floor(s * 2.0f));
-					return (b < 0 || b >= kBins || zHi[b] < zLo[b]) ? 0.0f : 0.5f * (zHi[b] - zLo[b]);
+					if (b < 0 || b >= kBins)
+						return 0.0f;
+					float lo = 1e9f, hi = -1e9f;
+					for (int q = std::max(b - 2, 0); q <= std::min(b + 2, kBins - 1); ++q)
+						if (zHi[q] >= zLo[q]) { lo = std::min(lo, zLo[q]); hi = std::max(hi, zHi[q]); }
+					return hi >= lo ? 0.5f * (hi - lo) : 0.0f;
 				};
 				auto halfW = [&](float s) {
 					const int b = static_cast<int>(std::floor(s * 2.0f));
-					return (b < 0 || b >= kBins || xHi[b] < xLo[b]) ? 0.0f : 0.5f * (xHi[b] - xLo[b]);
+					if (b < 0 || b >= kBins)
+						return 0.0f;
+					float lo = 1e9f, hi = -1e9f;
+					for (int q = std::max(b - 2, 0); q <= std::min(b + 2, kBins - 1); ++q)
+						if (xHi[q] >= xLo[q]) { lo = std::min(lo, xLo[q]); hi = std::max(hi, xHi[q]); }
+					return hi >= lo ? 0.5f * (hi - lo) : 0.0f;
 				};
 				float tip = -1.0f;   // how far in the tip is (the deepest bin with shaft in it)
 				for (int b = kBins - 1; b >= 0; --b)
@@ -3195,6 +3213,7 @@ namespace
 				// 1.2.16e: past the neck seam - Anatomica's body sliders carry the bulge on down his chest: eight segments 3.6 units
 				// apart from just under the seam, each swelling by how thick the shaft is there (a horse's flared head just
 				// behind the tip), rounded off over the last 3 units before the tip
+				r.chestTip = tip;
 				if (g_anatomica && cfg.chestBulge > 0.0f && tip > 0.0f) {
 					const float seam = cfg.throatFrom + kBands * cfg.throatBand;
 					const bool  flare = g_clock - r.shapeAt < 5.0 && r.shape == 3 && cfg.shapeFlare > 0.0f;
@@ -4419,6 +4438,11 @@ namespace
 		const auto& cfg = Config::get();
 		const bool  live = g_clock - r.chestWantAt < 0.3;
 		bool        any = false;
+		if (cfg.debugLog && live && g_clock - r.chestLogAt > 1.0) {
+			r.chestLogAt = g_clock;
+			logs::info("DeepFit: chest - tip {:.1f} deep (neck seam at {:.1f}) | {:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f} units", r.chestTip,
+				cfg.throatFrom + kBands * cfg.throatBand, r.chestCur[0], r.chestCur[1], r.chestCur[2], r.chestCur[3], r.chestCur[4], r.chestCur[5], r.chestCur[6], r.chestCur[7]);
+		}
 		for (int k = 0; k < 8; ++k) {
 			const float want = live ? r.chestWant[k] : 0.0f;
 			r.chestCur[k] += (want - r.chestCur[k]) * std::clamp(delta * 6.0f, 0.0f, 1.0f);
