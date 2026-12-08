@@ -3243,6 +3243,21 @@ namespace
 				}
 				for (int k = 0; k < kBands; ++k)   // a touch of blur along it, so a sudden step in the shaft is not a shelf
 					want[kBand0 + k] = 100.0f * (0.1f * raw[std::max(k - 1, 0)] + 0.8f * raw[k] + 0.1f * raw[std::min(k + 1, kBands - 1)]);
+				// 1.2.16e: the last band runs right onto the neck seam (the High Poly Head's round bands), so the top of his chest
+				// must stand out as far there or a step shows: the first chest section follows it. No chest bulge to meet it
+				// (no Anatomica, or it is off): the last band is kept low instead
+				{
+					const float last = want[kBand0 + kBands - 1] / 100.0f;
+					if (g_anatomica && cfg.chestBulge > 0.0f) {
+						if (last > r.chestWant[0] || g_clock - r.chestWantAt > 0.25) {
+							if (g_clock - r.chestWantAt > 0.25)
+								for (float& c : r.chestWant) c = 0.0f;
+							r.chestWant[0] = std::max(r.chestWant[0], std::min(last, cfg.chestBulgeMax));
+							r.chestWantAt = g_clock;
+						}
+					} else
+						want[kBand0 + kBands - 1] *= 0.3f;
+				}
 				// 0.3.6: it keeps moving with every stroke, even when the throat is as full as it gets: a soft ripple tied to the
 				// tip (it slides along his throat as the shaft goes in and out), on top of the shape and past its cap
 				if (cfg.throatMotion > 0.0f && tip > 0.0f) {
@@ -10738,7 +10753,8 @@ namespace
 	// 1.2.16d: the lip shapes' own version - raised whenever how they are made changes, so files made by an older DeepFit
 	// are made again at the game's start (from the lip points kept beside each file), before MFEE reads them. Before
 	// this a changed shape only showed from the second game start after an update (made in the first, loaded in the next).
-	constexpr int kLipShapesVersion = 5;   // 1.2.16e (5: the lips' red found from the corners)
+	constexpr int kLipShapesVersion = 6;   // (6: the lips' own up / forward from the texture)
+	// (5:   // 1.2.16e (5: the lips' red found from the corners)
 	// (4:   // 1.2.16e: fullness follows the lips' red, press not lifting the lower lip's middle
 	const char*   kLipShapesDir = "Data\\meshes\\DeepFit\\Generated\\LipShapes";
 	std::string lipShapesName(const std::string& tri)
@@ -10999,6 +11015,47 @@ namespace
 		// so the red covers the fuller lip and the edge stays on the shaft. (1.2.16d pushed out the skin above the lip as well:
 		// a skin-coloured shelf standing off the shaft.)
 		// rollK / growK: how much rolled out along the surface / made taller; fwdK: how much of the roll may go forward (1: all)
+		// 1.2.16e: the lips' own up and forward for these, from the texture too (up = against the texture's v across the lips). The
+		// mouth's frame above leans with the lip points - the lower one sits further forward than the upper - so its "forward"
+		// pointed well up, and the lower lip's fullness pushed its middle up toward the shaft and cancelled out
+		NiPoint3 Zl = Z, Fl = F;
+		{
+			double s[3][3]{}, r[3][3]{};   // least squares: position = c + a du + b dv, over the lips
+			int    nfit = 0;
+			for (int v : reg) {
+				if (dv[v] > 8.0f || std::fabs(du[v]) > 0.8f || std::fabs(dv[v]) > 0.6f)
+					continue;
+				const double row[3] = { 1.0, du[v], dv[v] };
+				const double p[3] = { t.base[v].x, t.base[v].y, t.base[v].z };
+				for (int i = 0; i < 3; ++i) {
+					for (int j = 0; j < 3; ++j) s[i][j] += row[i] * row[j];
+					for (int c = 0; c < 3; ++c) r[i][c] += row[i] * p[c];
+				}
+				++nfit;
+			}
+			const double det = s[0][0] * (s[1][1] * s[2][2] - s[1][2] * s[2][1]) - s[0][1] * (s[1][0] * s[2][2] - s[1][2] * s[2][0]) +
+			                   s[0][2] * (s[1][0] * s[2][1] - s[1][1] * s[2][0]);
+			if (nfit >= 12 && std::fabs(det) > 1e-9) {
+				// b (row 2 of the solution): Cramer's rule, column 2 replaced
+				NiPoint3 b;
+				float*   bc[3] = { &b.x, &b.y, &b.z };
+				for (int c = 0; c < 3; ++c) {
+					const double m0 = r[0][c], m1 = r[1][c], m2 = r[2][c];
+					const double d2 = s[0][0] * (s[1][1] * m2 - m1 * s[2][1]) - s[0][1] * (s[1][0] * m2 - m1 * s[2][0]) + m0 * (s[1][0] * s[2][1] - s[1][1] * s[2][0]);
+					*bc[c] = static_cast<float>(d2 / det);
+				}
+				NiPoint3 up = b * -1.0f;   // (dv grows down the lips)
+				up = up - X * up.Dot(X);
+				if (up.Length() > 1e-4f) {
+					up = up * (1.0f / up.Length());
+					if (up.Dot(Z) < 0.0f) up = up * -1.0f;
+					NiPoint3 fw(X.y * up.z - X.z * up.y, X.z * up.x - X.x * up.z, X.x * up.y - X.y * up.x);
+					if (fw.Dot(F) < 0.0f) fw = fw * -1.0f;
+					Zl = up;
+					Fl = fw;
+				}
+			}
+		}
 		auto thicken = [&](float sign, float units, float h0, float hp, float rollK, float growK, float fwdK, float awayF) {
 			std::vector<float> roll(t.nv, 0.0f), grow(t.nv, 0.0f);
 			for (int v : reg) {
@@ -11006,21 +11063,25 @@ namespace
 					continue;
 				const NiPoint3 rel = t.base[v] - M;
 				const float    ax = std::min(std::fabs(du[v]), 1.0f);
-				if (std::fabs(du[v]) > 1.05f || rel.Dot(F) < -0.6f || rel.Length() > hw * 1.6f)
+				if (std::fabs(du[v]) > 1.05f || rel.Dot(Fl) < -0.6f || rel.Length() > hw * 1.6f)
 					continue;
 				const float h = h0 * std::pow(std::max(1.0f - ax * ax, 0.02f), hp);
 				const float sr = -dv[v] * sign / h;   // (0 at the slit, 1 at the red's border)
 				if (sr <= 0.0f)
 					continue;
 				const float mid = std::pow(std::max(1.0f - ax * ax, 0.0f), 0.35f);
-				const float front = std::clamp((vnorm[v].Dot(F) + 0.2f) / 0.5f, 0.0f, 1.0f);   // (not the lining in his mouth)
+				const float front = std::clamp((vnorm[v].Dot(Fl) + 0.2f) / 0.5f, 0.0f, 1.0f);   // (not the lining in his mouth)
 				if (sr < 1.6f)
-					roll[v] = std::pow(std::sin(3.14159265f * std::min(sr / 1.25f, 1.0f)), 0.8f) * front * mid;
+					roll[v] = std::pow(std::max(std::sin(3.14159265f * std::min(sr / 1.25f, 1.0f)), 0.0f), 0.8f) * front * mid;   // (1.2.16e: sin(pi) is a hair below 0 in floats - pow of it was NaN and wiped the shapes out)
 				grow[v] = std::min(sr, 1.0f) * std::exp(-std::max(sr - 1.0f, 0.0f) / 1.8f) * mid;
 			}
 			std::vector<NiPoint3> dir(t.nv);
 			for (int v : reg)
-				if (roll[v] > 0.01f) dir[v] = fwdK >= 1.0f ? vnorm[v] + F * 0.3f : vnorm[v] - F * (vnorm[v].Dot(F) * (1.0f - fwdK));
+				if (roll[v] > 0.01f) {
+					dir[v] = fwdK >= 1.0f ? vnorm[v] + Fl * 0.3f : vnorm[v] - Fl * (vnorm[v].Dot(Fl) * (1.0f - fwdK));
+					const float back = dir[v].Dot(Zl * sign);   // (never toward the slit - onto the shaft)
+					if (back < 0.0f) dir[v] = dir[v] - Zl * (sign * back);
+				}
 			for (int it = 0; it < 3; ++it) {   // smoothed over neighbours in space (no creases, no tears)
 				std::vector<float>    nr = roll, ng = grow;
 				std::vector<NiPoint3> nd = dir;
@@ -11048,7 +11109,7 @@ namespace
 				dir = std::move(nd);
 			}
 			std::vector<NiPoint3> fld(bulge.size());
-			const NiPoint3        away = Z * sign + F * awayF;
+			const NiPoint3        away = Zl * sign + Fl * awayF;
 			for (int v : reg) {
 				const float l = dir[v].Length();
 				const NiPoint3 n = l > 1e-6f ? dir[v] * (1.0f / l) : NiPoint3();
