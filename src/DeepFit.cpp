@@ -3,6 +3,7 @@
 #include <functional>
 #include <cctype>
 #include <mutex>
+#include <queue>
 #include <map>
 #include <array>
 #include <random>
@@ -3179,7 +3180,7 @@ namespace
 					reach = reach * reach * (3.0f - 2.0f * reach);
 					const bool here = rz > 0.0f && reach > 0.0f;
 					want[kFill0 + k] = here ? 100.0f * cfg.throatFill * reach : 0.0f;
-					raw[k] = here ? std::clamp((rz - cfg.throatRest) * cfg.throatShapeGain, 0.0f, cfg.throatShapeMax) : 0.0f;
+					raw[k] = here ? std::max((rz - cfg.throatRest) * cfg.throatShapeGain, 0.0f) : 0.0f;   // (1.2.16e: capped softly below)
 					reachK[k] = here ? reach : 0.0f;
 					// wider than it is tall: the bulge spreads sideways (not further out)
 					want[kWide0 + k] = here ? 100.0f * reach * std::clamp(cfg.throatWideExtra + (rx - std::max(rz, cfg.throatRest)) / std::max(cfg.throatWideUnits, 0.1f), 0.0f, 1.0f) : 0.0f;
@@ -3193,8 +3194,14 @@ namespace
 						std::sort(v, v + n);
 						const float mid = v[n / 2];
 						for (int k = 0; k < kBands; ++k)
-							if (raw[k] > 0.0f) raw[k] = std::clamp(mid + (raw[k] - mid) * cfg.throatDetail, 0.0f, cfg.throatShapeMax);
+							if (raw[k] > 0.0f) raw[k] = std::max(mid + (raw[k] - mid) * cfg.throatDetail, 0.0f);
 					}
+					// 1.2.16e: "Bulge, at most" as a soft limit - a big one (a horse's) used to hit it in every band and flatten into
+					// one even tube; now it eases toward the limit, so its head, flare and thicker parts still show and travel
+					// along his throat
+					const float cap = std::max(cfg.throatShapeMax, 0.1f);
+					for (int k = 0; k < kBands; ++k)
+						if (raw[k] > 0.0f) raw[k] = cap * std::tanh(raw[k] / cap);
 				}
 				// 0.4.4: a horse's flared head shows down his throat even when his mesh does not read as flared (a shaft
 				// built round his bones, a plain mesh): it swells just behind the tip
@@ -3255,7 +3262,7 @@ namespace
 						if (last > r.chestWant[0] || g_clock - r.chestWantAt > 0.25) {
 							if (g_clock - r.chestWantAt > 0.25)
 								for (float& c : r.chestWant) c = 0.0f;
-							r.chestWant[0] = std::max(r.chestWant[0], std::min(last, cfg.chestBulgeMax));
+							r.chestWant[0] = std::max(r.chestWant[0], std::min(last * 1.25f, cfg.chestBulgeMax + 1.0f));   // (a little more: the head's edge overlaps the body there - the body a touch fuller stays hidden under it, a touch less shows a gap, and the body follows a moment later)
 							r.chestWantAt = g_clock;
 						}
 					} else {
@@ -4465,10 +4472,10 @@ namespace
 		}
 		for (int k = 0; k < 8; ++k) {
 			const float want = live ? r.chestWant[k] : 0.0f;
-			r.chestCur[k] += (want - r.chestCur[k]) * std::clamp(delta * 6.0f, 0.0f, 1.0f);
+			r.chestCur[k] += (want - r.chestCur[k]) * std::clamp(delta * (k == 0 ? 14.0f : 6.0f), 0.0f, 1.0f);   // (the top section keeps up with the head's last band)
 			any = any || r.chestCur[k] > 0.01f || r.chestSent[k] > 0.0f;
 		}
-		if (!act || !any || !g_anatomica || g_clock - r.chestAt < 0.2)
+		if (!act || !any || !g_anatomica || g_clock - r.chestAt < 0.1)
 			return;
 		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
 		if (!vm || scriptFunc("NiOverride", "SetBodyMorph", 4) != 1)
@@ -10758,7 +10765,8 @@ namespace
 	// 1.2.16d: the lip shapes' own version - raised whenever how they are made changes, so files made by an older DeepFit
 	// are made again at the game's start (from the lip points kept beside each file), before MFEE reads them. Before
 	// this a changed shape only showed from the second game start after an update (made in the first, loaded in the next).
-	constexpr int kLipShapesVersion = 6;   // (6: the lips' own up / forward from the texture)
+	constexpr int kLipShapesVersion = 7;   // (7: each lip's shapes kept to that lip)
+	// (6:   // (6: the lips' own up / forward from the texture)
 	// (5:   // 1.2.16e (5: the lips' red found from the corners)
 	// (4:   // 1.2.16e: fullness follows the lips' red, press not lifting the lower lip's middle
 	const char*   kLipShapesDir = "Data\\meshes\\DeepFit\\Generated\\LipShapes";
@@ -11061,6 +11069,58 @@ namespace
 				}
 			}
 		}
+		// 1.2.16e: which lip each vertex belongs to - by the shortest way over the mesh to the upper or the lower lip point. The two
+		// lips only join at the corners, so this splits them cleanly even where they touch at rest (the shapes below are smoothed
+		// over neighbours in space, and the upper lip's reached the top of the lower lip: it jumped with the upper lip)
+		std::vector<float> onUpper(t.nv, 0.5f);
+		{
+			std::vector<int> local(t.nv, -1);
+			for (std::size_t i = 0; i < reg.size(); ++i) local[reg[i]] = static_cast<int>(i);
+			std::vector<std::vector<std::pair<int, float>>> adj(reg.size());
+			const std::size_t triAt = 64 + static_cast<std::size_t>(t.nv) * 12;
+			std::int32_t      ntri = 0;
+			std::memcpy(&ntri, t.geo.data() + 12, 4);
+			if (ntri > 0 && triAt + static_cast<std::size_t>(ntri) * 12 <= t.geo.size())
+				for (std::int32_t k = 0; k < ntri; ++k) {
+					std::int32_t q[3];
+					std::memcpy(q, t.geo.data() + triAt + static_cast<std::size_t>(k) * 12, 12);
+					for (int e = 0; e < 3; ++e) {
+						const int a = q[e], b = q[(e + 1) % 3];
+						if (a < 0 || b < 0 || a >= t.nv || b >= t.nv || local[a] < 0 || local[b] < 0)
+							continue;
+						const float l = (t.base[a] - t.base[b]).Length();
+						adj[local[a]].push_back({ local[b], l });
+						adj[local[b]].push_back({ local[a], l });
+					}
+				}
+			auto walk = [&](int seed) {
+				std::vector<float> d(reg.size(), 1e9f);
+				if (seed < 0 || seed >= t.nv || local[seed] < 0)
+					return d;
+				using QE = std::pair<float, int>;
+				std::priority_queue<QE, std::vector<QE>, std::greater<QE>> pq;
+				d[local[seed]] = 0.0f;
+				pq.push({ 0.0f, local[seed] });
+				while (!pq.empty()) {
+					const auto [dd, u] = pq.top();
+					pq.pop();
+					if (dd > d[u]) continue;
+					for (const auto& [w, l] : adj[u])
+						if (dd + l < d[w]) { d[w] = dd + l; pq.push({ d[w], w }); }
+				}
+				return d;
+			};
+			const std::vector<float> dU = walk(lm[0]), dL = walk(lm[1]);
+			for (std::size_t i = 0; i < reg.size(); ++i) {
+				if (dU[i] > 1e8f && dL[i] > 1e8f) continue;
+				// (a soft step: half and half where the two ways are within 0.3 units of each other - the corners)
+				onUpper[reg[i]] = std::clamp(0.5f + (dL[i] - dU[i]) / 0.6f, 0.0f, 1.0f);
+			}
+		}
+		auto keepSide = [&](std::vector<NiPoint3>& fld, bool upperLip) {
+			for (int v = 0; v < t.nv; ++v)
+				fld[v] = fld[v] * (upperLip ? onUpper[v] : 1.0f - onUpper[v]);
+		};
 		auto thicken = [&](float sign, float units, float h0, float hp, float rollK, float growK, float fwdK, float awayF) {
 			std::vector<float> roll(t.nv, 0.0f), grow(t.nv, 0.0f);
 			for (int v : reg) {
@@ -11143,6 +11203,7 @@ namespace
 				fld[v] = (Z * (-0.85f * sign * sideK) - F * 0.3f) * (w * mid * bk * bk);
 			}
 			smooth(fld);
+			keepSide(fld, sign > 0.0f);
 			for (std::size_t i = 0; i < press.size(); ++i)
 				press[i] += fld[i];
 		}
@@ -11165,6 +11226,11 @@ namespace
 				const float fall = (1.0f - rad / rc) * std::clamp(rad / (rc * 0.15f), 0.0f, 1.0f);
 				strain[v] += F * (-0.3f * ridge * fall);
 			}
+		keepSide(full, true);   // 1.2.16e: each lip's own shapes move only that lip
+		keepSide(thick, true);
+		keepSide(drag, true);
+		keepSide(lowFull, false);
+		keepSide(lowThick, false);
 		std::vector<char>  buf = t.geo;
 		const std::int32_t nm = 10;
 		std::memcpy(buf.data() + 36, &nm, 4);
