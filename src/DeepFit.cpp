@@ -200,10 +200,10 @@ namespace
 	constexpr int         kLipPress = kLowerFull + 1;     // 1.2.16c: DF_LipPress - his lips' inner edges pressed onto the shaft (1 unit at 100)
 	constexpr int         kUpperDrag = kLipPress + 1;     // 1.2.16c: DF_UpperLipDrag - his upper lip drawn forward along the shaft (1 unit at 100)
 	constexpr int         kCornerStrain = kUpperDrag + 1; // 1.2.16c: DF_CornerStrain - creases fanning out from his corners (0.3 units deep at 100)
-	constexpr int         kUpperThick = kCornerStrain + 1; // 1.2.16e: DF_UpperLipThick - his upper lip's red thickened in place (taller, hardly forward; 2.5 units at 100)
+	constexpr int         kUpperThick = kCornerStrain + 1; // 1.2.16e: DF_UpperLipThick - his upper lip's red thickened in place (taller, hardly forward; 4 units at 100 since 1.2.16z)
 	constexpr int         kLowerThick = kUpperThick + 1;   // 1.2.16e: DF_LowerLipThick - the same for his lower lip (1.5 units at 100)
 	constexpr int         kMorphs = kLowerThick + 1;
-	constexpr float       kUpperFullUnits = 2.5f;   // 1.2.16d: the upper lip can go thicker (tune it down)
+	constexpr float       kUpperFullUnits = 4.0f;   // 1.2.16d: the upper lip can go thicker (tune it down) (1.2.16z: 2.5 -> 4 - asked for a bigger upper lip; the same setting gives the same size)
 	constexpr float       kLowerFullUnits = 1.5f;
 	constexpr float       kTeethBackUnits = 2.0f;
 	constexpr float       kLowerTipUnits = 2.0f;
@@ -3221,6 +3221,7 @@ namespace
 				// apart from just under the seam, each swelling by how thick the shaft is there (a horse's flared head just
 				// behind the tip), rounded off over the last 3 units before the tip
 				r.chestTip = tip;
+				float chestReach[8] = {};   // 1.2.16z: how far the shaft is past each chest section (for the follow-on below)
 				if (g_anatomica && cfg.chestBulge > 0.0f && tip > 0.0f) {
 					const float seam = cfg.throatFrom + kBands * cfg.throatBand;
 					const bool  flare = g_clock - r.shapeAt < 5.0 && r.shape == 3 && cfg.shapeFlare > 0.0f;
@@ -3231,10 +3232,15 @@ namespace
 						float rz = 0.0f;
 						for (float o = -1.5f; o <= 1.51f; o += 0.5f)
 							rz = std::max(rz, halfH(std::max(s + o - ex, 0.25f)));
-						float u = rz > 0.0f ? cfg.throatFill * 0.6f + std::max(rz - cfg.throatRest, 0.0f) * cfg.throatShapeGain : 0.0f;
+						// 1.2.16z: built the way the head's bands add up (fill 0.9 + the swelling, softly capped, + its spread) - it
+						// read about a unit less than the last head band, so the chest dipped right under the neck seam
+						float sh = std::max(rz - cfg.throatRest, 0.0f) * cfg.throatShapeGain;
+						{ const float cap = std::max(cfg.throatShapeMax, 0.1f); sh = cap * std::tanh(sh / cap); }
+						float u = rz > 0.0f ? 0.9f * cfg.throatFill + sh * (1.0f + 0.8f * cfg.throatWideExtra / 3.0f) : 0.0f;
 						if (flare && rz > 0.0f)
 							u += cfg.shapeFlare * std::exp(-std::pow((tip - s - 0.9f) / 1.6f, 2.0f));
 						r.chestWant[k] = std::clamp(u * cfg.chestBulge, 0.0f, cfg.chestBulgeMax) * reach;
+						chestReach[k] = rz > 0.0f ? reach : 0.0f;
 					}
 					r.chestWantAt = g_clock;
 				}
@@ -3263,6 +3269,11 @@ namespace
 							if (g_clock - r.chestWantAt > 0.25)
 								for (float& c : r.chestWant) c = 0.0f;
 							r.chestWant[0] = std::max(r.chestWant[0], std::min(last * 1.25f, cfg.chestBulgeMax + 1.0f));   // (a little more: the head's edge overlaps the body there - the body a touch fuller stays hidden under it, a touch less shows a gap, and the body follows a moment later)
+							// 1.2.16z: down the chest it eases off from there (at most 15% a section while the shaft is in it) -
+							// no hollow straight under the seam
+							for (int k = 1; k < 8; ++k)
+								if (chestReach[k] > 0.0f)
+									r.chestWant[k] = std::max(r.chestWant[k], std::min(r.chestWant[k - 1] * 0.85f, cfg.chestBulgeMax) * chestReach[k]);
 							r.chestWantAt = g_clock;
 						}
 					} else {
@@ -10765,7 +10776,7 @@ namespace
 	// 1.2.16d: the lip shapes' own version - raised whenever how they are made changes, so files made by an older DeepFit
 	// are made again at the game's start (from the lip points kept beside each file), before MFEE reads them. Before
 	// this a changed shape only showed from the second game start after an update (made in the first, loaded in the next).
-	constexpr int kLipShapesVersion = 7;   // (7: each lip's shapes kept to that lip)
+	constexpr int kLipShapesVersion = 8;   // (7: each lip's shapes kept to that lip; 8: the upper lip's fullness made for 4 units)
 	// (6:   // (6: the lips' own up / forward from the texture)
 	// (5:   // 1.2.16e (5: the lips' red found from the corners)
 	// (4:   // 1.2.16e: fullness follows the lips' red, press not lifting the lower lip's middle

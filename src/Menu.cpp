@@ -824,7 +824,7 @@ namespace DeepFit::Menu
 			// 1.2.16c: the lips' own shape round the shaft - shapes made for each head on this PC from its own lips
 			Section("Lip shaping");
 			ImGuiMCP::TextDisabled("%s", T("Shapes made for each head on your PC from its own lips. DeepFit makes them the first time it sees a head with this version; the game loads them at its next start - so a head you have seen before shows them from the game start after that."));
-			ch |= Slider("Upper lip: fullness while stretched", &c.upperLipFull, 0.0f, 2.5f, "%.2f units");
+			ch |= Slider("Upper lip: fullness while stretched", &c.upperLipFull, 0.0f, 4.0f, "%.2f units");
 			Help("Stretched over a thick shaft the upper lip goes flat. This keeps its red full and rounded - it comes in as the shaft goes in. 0 = off.");
 			ch |= Slider("Lower lip: fullness while stretched", &c.lowerLipFull, 0.0f, 1.5f, "%.2f units");
 			Help("The same for the lower lip, so both can be balanced. 0 = off.");
