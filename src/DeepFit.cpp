@@ -3247,7 +3247,10 @@ namespace
 				// must stand out as far there or a step shows: the first chest section follows it. No chest bulge to meet it
 				// (no Anatomica, or it is off): the last band is kept low instead
 				{
-					const float last = want[kBand0 + kBands - 1] / 100.0f;
+					// (1.2.16e: what the High Poly Head's seam row stands out by: the last swelling band (3 units at 100, sent as a
+					// third), the last fill band (0.9 units at 100) and the swelling's spread across (0.8 units at 100, a third))
+					const float wideT = want[kWide0 + kBands - 1] / 100.0f * want[kBand0 + kBands - 1];
+					const float last = want[kBand0 + kBands - 1] / 100.0f + 0.9f * want[kFill0 + kBands - 1] / 100.0f + 0.8f * wideT / 300.0f;
 					if (g_anatomica && cfg.chestBulge > 0.0f) {
 						if (last > r.chestWant[0] || g_clock - r.chestWantAt > 0.25) {
 							if (g_clock - r.chestWantAt > 0.25)
@@ -3255,8 +3258,10 @@ namespace
 							r.chestWant[0] = std::max(r.chestWant[0], std::min(last, cfg.chestBulgeMax));
 							r.chestWantAt = g_clock;
 						}
-					} else
+					} else {
 						want[kBand0 + kBands - 1] *= 0.3f;
+						want[kFill0 + kBands - 1] *= 0.3f;
+					}
 				}
 				// 0.3.6: it keeps moving with every stroke, even when the throat is as full as it gets: a soft ripple tied to the
 				// tip (it slides along his throat as the shaft goes in and out), on top of the shape and past its cap
