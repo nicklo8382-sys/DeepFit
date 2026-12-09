@@ -36,7 +36,7 @@ static const std::unordered_set<std::string>& lookKeys()
 		// 1.2.16b: the 1.2.16b ones too - left out, a head's own (its file's) were never read: every head took the main
 		// set's, so a Khajiit's upper-lip floor (1.6) and a snout's wrap / zip were ignored and calibration went past them
 		"MawCornerTuck", "MawTopLift", "MawBottomDrop", "LipWrap", "LipZip", "UpperLipMin", "LowerLipTip", "UpperTeethBack", "LowerTeethDown",
-		"CheekSpread", "MawCornerSpread", "NoseFollow", "NoseMax", "UpperLipFull", "LowerLipFull", "LipFullByThick", "LipPress", "UpperLipDrag", "CornerStrain", "LipFullRolled" };   // 1.2.16c (1.2.16e: LipFullRolled)
+		"CheekSpread", "MawCornerSpread", "NoseFollow", "NoseMax", "UpperLipFull", "LowerLipFull", "LipFullByThick", "LipPress", "UpperLipDrag", "CornerStrain", "LipFullRolled", "UpperLipOnto" };   // 1.2.16c (1.2.16e: LipFullRolled)
 	return k;
 }
 bool Config::isLookKey(const std::string& k) { return lookKeys().contains(k); }
@@ -258,6 +258,9 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "LipFullByThick") fl(lipFullByThick);
 		else if (k == "LipPress") fl(lipPress);
 		else if (k == "UpperLipDrag") fl(upperLipDrag);
+		else if (k == "UpperLipOnto") { fl(upperLipOnto); upperLipOnto = std::clamp(upperLipOnto, 0.0f, 3.0f); }
+		else if (k == "LipsNoClip") bl(lipsNoClip);
+		else if (k == "HoldMouth") bl(holdMouth);
 		else if (k == "CornerStrain") fl(cornerStrain);
 		else if (k == "LipFullRolled") fl(lipFullRolled);
 		else if (k == "MawTopLift") fl(mawTopLift);
@@ -320,6 +323,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "FarUpdate") { fl(farUpdate); farUpdate = std::clamp(farUpdate, 0.0f, 20000.0f); }
 		else if (k == "ShapeFlare") fl(shapeFlare);
 		else if (k == "ChestBulge") fl(chestBulge);
+		else if (k == "ThroatChinEase") { fl(throatChinEase); throatChinEase = std::clamp(throatChinEase, 0.0f, 1.0f); }
 		else if (k == "ChestBulgeMax") fl(chestBulgeMax);
 		else if (k == "ShapeKnotOpen") fl(shapeKnotOpen);
 		else if (k == "ExtraDepth") fl(extraDepth);
@@ -406,10 +410,10 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "ThroatShapeGain", f2(throatShapeGain) }, { "ThroatShapeMax", f2(throatShapeMax) }, { "ThroatWideUnits", f2(throatWideUnits) },
 		{ "ThroatWideExtra", f2(throatWideExtra) }, { "ThroatDetail", f2(throatDetail) },
 		{ "ThroatMotion", f2(throatMotion) }, { "ThroatMotionLength", f2(throatMotionLen) },
-		{ "TeethOpen", b2(teethOpen) }, { "LipCloseMax", f2(lipCloseMax) }, { "UpperLipDown", f2(upperLipDown) }, { "UpperLipClose", f2(upperLipClose) }, { "LowerLipClose", f2(lowerLipClose) }, { "LipSmooth", f2(lipSmooth) }, { "MawCornerTuck", f2(mawCornerTuck) }, { "UpperLipFull", f2(upperLipFull) }, { "LowerLipFull", f2(lowerLipFull) }, { "LipFullByThick", f2(lipFullByThick) }, { "LipPress", f2(lipPress) }, { "UpperLipDrag", f2(upperLipDrag) }, { "CornerStrain", f2(cornerStrain) }, { "LipFullRolled", f2(lipFullRolled) }, { "NoseFollow", f2(noseFollow) }, { "NoseMax", f2(noseMax) }, { "MawCornerSpread", f2(mawCornerSpread) }, { "MawTopLift", f2(mawTopLift) }, { "MawBottomDrop", f2(mawBottomDrop) }, { "PullOutHold", f2(pullOutHold) }, { "CornerClose", f2(cornerClose) }, { "JawFitShaft", f2(jawFitShaft) }, { "JawToUnderside", b2(jawToUnderside) }, { "TonguePush", f2(tonguePush) }, { "TongueHeight", f2(tongueHeight) }, { "TongueMax", f2(tongueMax) }, { "TongueUp", f2(tongueUp) }, { "TongueLick", f2(tongueLick) }, { "TongueLickRate", f2(tongueLickRate) }, { "OpenEase", f2(openEase) }, { "CornerCloseMax", f2(cornerCloseMax) }, { "LowerLipInward", f2(lowerLipInward) }, { "JawFollow", f2(jawFollow) }, { "JawFollowMax", f2(jawFollowMax) }, { "SmoothSpeed", f2(smoothSpeed) }, { "UpperJawDown", f2(upperJawDown) }, { "SideSeal", f2(sideSeal) }, { "LipWrap", f2(lipWrap) }, { "LipZip", f2(lipZip) }, { "UpperLipMin", f2(upperLipMin) }, { "LowerLipTip", f2(lowerLipTip) }, { "UpperTeethBack", f2(upperTeethBack) }, { "LowerTeethDown", f2(lowerTeethDown) }, { "CornerPull", f2(cornerPull) }, { "LipWave", f2(lipWave) }, { "LipBounce", f2(lipBounce) }, { "SuckPulse", f2(suckPulse) }, { "SuckRate", f2(suckRate) },
+		{ "TeethOpen", b2(teethOpen) }, { "LipCloseMax", f2(lipCloseMax) }, { "UpperLipDown", f2(upperLipDown) }, { "UpperLipClose", f2(upperLipClose) }, { "LowerLipClose", f2(lowerLipClose) }, { "LipSmooth", f2(lipSmooth) }, { "MawCornerTuck", f2(mawCornerTuck) }, { "UpperLipFull", f2(upperLipFull) }, { "LowerLipFull", f2(lowerLipFull) }, { "LipFullByThick", f2(lipFullByThick) }, { "LipPress", f2(lipPress) }, { "UpperLipDrag", f2(upperLipDrag) }, { "UpperLipOnto", f2(upperLipOnto) }, { "CornerStrain", f2(cornerStrain) }, { "LipFullRolled", f2(lipFullRolled) }, { "NoseFollow", f2(noseFollow) }, { "NoseMax", f2(noseMax) }, { "MawCornerSpread", f2(mawCornerSpread) }, { "MawTopLift", f2(mawTopLift) }, { "MawBottomDrop", f2(mawBottomDrop) }, { "PullOutHold", f2(pullOutHold) }, { "CornerClose", f2(cornerClose) }, { "JawFitShaft", f2(jawFitShaft) }, { "JawToUnderside", b2(jawToUnderside) }, { "TonguePush", f2(tonguePush) }, { "TongueHeight", f2(tongueHeight) }, { "TongueMax", f2(tongueMax) }, { "TongueUp", f2(tongueUp) }, { "TongueLick", f2(tongueLick) }, { "TongueLickRate", f2(tongueLickRate) }, { "OpenEase", f2(openEase) }, { "CornerCloseMax", f2(cornerCloseMax) }, { "LowerLipInward", f2(lowerLipInward) }, { "JawFollow", f2(jawFollow) }, { "JawFollowMax", f2(jawFollowMax) }, { "SmoothSpeed", f2(smoothSpeed) }, { "UpperJawDown", f2(upperJawDown) }, { "SideSeal", f2(sideSeal) }, { "LipWrap", f2(lipWrap) }, { "LipZip", f2(lipZip) }, { "UpperLipMin", f2(upperLipMin) }, { "LowerLipTip", f2(lowerLipTip) }, { "UpperTeethBack", f2(upperTeethBack) }, { "LowerTeethDown", f2(lowerTeethDown) }, { "CornerPull", f2(cornerPull) }, { "LipWave", f2(lipWave) }, { "LipBounce", f2(lipBounce) }, { "SuckPulse", f2(suckPulse) }, { "SuckRate", f2(suckRate) },
 		{ "LowerLipUp", f2(lowerLipUp) }, { "LowerLipRound", f2(lowerLipRound) }, { "LipsAlongShaft", b2(lipsAlongShaft) },
 		{ "ReadAfterPPA", b2(readAfterPpa) }, { "FollowAim", b2(followAim) }, { "AimRadius", f2(aimRadius) }, { "AimMaxDeg", f2(aimMaxDeg) },
-		{ "DetectShapes", b2(detectShapes) }, { "LearnShaping", std::to_string(learnShaping) }, { "LearnFor", learnFor }, { "FarUpdate", f2(farUpdate) }, { "ShapeFlare", f2(shapeFlare) }, { "ChestBulge", f2(chestBulge) }, { "ChestBulgeMax", f2(chestBulgeMax) }, { "ShapeKnotOpen", f2(shapeKnotOpen) },
+		{ "DetectShapes", b2(detectShapes) }, { "LipsNoClip", b2(lipsNoClip) }, { "HoldMouth", b2(holdMouth) }, { "LearnShaping", std::to_string(learnShaping) }, { "LearnFor", learnFor }, { "FarUpdate", f2(farUpdate) }, { "ShapeFlare", f2(shapeFlare) }, { "ChestBulge", f2(chestBulge) }, { "ThroatChinEase", f2(throatChinEase) }, { "ChestBulgeMax", f2(chestBulgeMax) }, { "ShapeKnotOpen", f2(shapeKnotOpen) },
 		{ "ExtraPush", b2(extraPush) }, { "ExtraDepth", f2(extraDepth) }, { "ExtraChance", f2(extraChance) }, { "ExtraHold", f2(extraHold) }, { "ExtraSwell", f2(extraSwell) },
 		{ "SoundGulp", f2(soundGulp) }, { "SoundGag", f2(soundGag) }, { "SoundGasp", f2(soundGasp) },
 		{ "SoundOwnOnly", b2(soundOwnOnly) },

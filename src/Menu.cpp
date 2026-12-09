@@ -835,6 +835,8 @@ namespace DeepFit::Menu
 			ch |= Slider("Lips pressed onto the shaft", &c.lipPress, 0.0f, 1.0f, "%.2f units");
 			Help("The lips' inner edges drawn in onto the shaft where they touch it, so they grip it instead of standing off it with a gap. 0 = off.");
 			ch |= Slider("Upper lip drawn along on the pull-out", &c.upperLipDrag, 0.0f, 1.0f, "%.2f units");
+			ch |= Slider("Upper lip: forward and down onto the shaft", &c.upperLipOnto, 0.0f, 3.0f, "%.2f units");
+			Help("While the shaft is in, his upper lip is pushed out along the shaft and down onto it by this much, on top of the fitting - to aim it where you want it. Forced: too much and it goes into the shaft.");
 			Help("As the shaft pulls back, the upper lip is drawn forward along it (the lower lip already rolls out with \"Lips drag with the stroke\"); stronger the faster the stroke. 0 = off.");
 			ch |= Slider("Creases at the corners", &c.cornerStrain, 0.0f, 1.0f, "%.2f");
 			Help("Fine creases fan out from the corners as they are spread wide round a big one. 0 = off.");
@@ -1041,8 +1043,10 @@ namespace DeepFit::Menu
 				Help("A flared (horse) schlong's head swells this much more just behind the tip, even when his mesh does not read as flared.");
 				ch |= Slider("A knot all the way in opens the mouth", &c.shapeKnotOpen, 0.0f, 4.0f, "%.1f units");
 				Help("The schlong's shape (ridged, segmented, flared, knotted) comes from Anatomica when it is installed (the same shape its belly bulge uses), otherwise DeepFit finds it itself - see Info, \"Schlong shapes\".");
+				ch |= Slider("Thinner just under the chin", &c.throatChinEase, 0.0f, 1.0f, "%.2f");
+				Help("The bulge starts thin right under his chin and grows to its full size over the first few units down his throat, so his chin and the swelling below it don't fold into a notch as his jaw opens. 0 = full size right under the chin.");
 				ch |= Slider("Down his chest (Anatomica)", &c.chestBulge, 0.0f, 2.0f, "x%.2f");
-				Help("Past the neck seam the bulge carries on down his chest - a long one (a horse's) shows all the way down. Needs Anatomica and its body built in BodySlide (its \"Anatomica Oral Bulge\" sliders). This many times the throat's bulge; 0 = off.");
+				Help("Past the neck seam the bulge carries on down his chest - a long one (a horse's) shows all the way down. Needs Anatomica and its body built in BodySlide (its \"Anatomica Oral Bulge\" sliders). This many times the throat's bulge; 0 = off (the default: the body updates a moment after the head, so the neck seam can show a step).");
 				ch |= Slider("Down his chest, at most", &c.chestBulgeMax, 0.5f, 9.0f, "%.1f units");
 			}
 			Section("Extra push");
@@ -2405,7 +2409,11 @@ namespace DeepFit::Menu
 			if (DeepFit::AnatomicaFound()) {
 				ImGuiMCP::TextWrapped("%s", T("Anatomica is installed: it tells DeepFit each schlong's shape (its compatibility files, menu choices and More Nasty Critters), so DeepFit's own detection stays off and the two never disagree."));
 			} else {
-				ch |= Check("Find each schlong's shape", &c.detectShapes);
+				ch |= Check("Lips never lag into the shaft", &c.lipsNoClip);
+			Help("The lips open to clear the shaft straight away (a thick part arriving on a fast stroke went through them while they eased); they still ease when closing in.");
+			ch |= Check("Hold his mouth while it is full", &c.holdMouth);
+			Help("While the shaft is in, the scene's own mouth shapes (lip sync, a breath now and then) are held off his face - they moved his lips under DeepFit's fitting, and the lower lip went into the shaft.");
+			ch |= Check("Find each schlong's shape", &c.detectShapes);
 				Help("Without Anatomica, DeepFit finds the partner's schlong shape itself: a keyword on the schlong (DeepFit_Shape_Flared / _Knotted / _Ridged / _Segmented / _Tentacle / _Plain, or Anatomica's Anatomica_Shape_ ones), its name (horse, canine, knot, argonian, ...), then his race. What it found shows under \"What DeepFit found\".");
 			}
 

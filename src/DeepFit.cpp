@@ -326,6 +326,8 @@ namespace
 		double                lastGapAt = -1e9;
 		bool                  cornerPullTried = false;   // 1.2.16
 		bool                  lipShapesTried = false;    // 1.2.16
+		double                lipShapesNext = 0.0;       // 1.2.16z: tried again then (his face read while the game was rebuilding it)
+		int                   lipShapesTries = 0;
 		// 1.2.16: a thicker part passing his lips - its thickness there against the shaft's usual, the lips' spring, the ridges
 		float                 passK = 0.0f, passV = 0.0f, passPrevT = 0.0f, rippleK = 0.0f;
 		bool                  passBig = false;   // (a big part in his lips - for the pop when it leaves)
@@ -393,6 +395,7 @@ namespace
 		double                bellyAt = -1e9;
 		// 1.2.16e: Anatomica's body - the shaft's bulge carried on down his chest past the neck seam ("Anatomica Oral Bulge 1-8")
 		float                 chestWant[8]{}, chestCur[8]{}, chestSent[8]{};
+		bool                  chestCleared = false;   // 1.2.16z: a chest bulge left on his body by an earlier session cleared once
 		double                chestWantAt = -1e9, chestAt = -1e9, chestLogAt = -1e9;
 		float                 chestTip = 0.0f;
 		bool                  toldSpit = false, toldShow = false, toldSwallow = false, toldNose = false;
@@ -1596,10 +1599,18 @@ namespace
 			}
 			auto& part = sp->partitions[0];
 			auto  flags = part.vertexDesc.GetFlags();
-			if (!(flags & BSGraphics::Vertex::VF_SKINNED) || !(flags & BSGraphics::Vertex::VF_VERTEX))
+			// 1.2.16z: said why in the log (a tester's Schlongs of Skyrim shape on slot 52 was found and then nothing came of it)
+			if (!(flags & BSGraphics::Vertex::VF_SKINNED) || !(flags & BSGraphics::Vertex::VF_VERTEX)) {
+				if (Config::get().debugLog && !p.told)
+					logs::info("DeepFit: {} - its vertices carry no skinning (not readable as his schlong) - his bones are used", geom->name.c_str() ? geom->name.c_str() : "?");
 				return;
-			if (!part.buffData || !part.buffData->rawVertexData)
+			}
+			if (!part.buffData || !part.buffData->rawVertexData) {
+				if (!p.told)   // (said even without the debug log: it can crash the game)
+					logs::warn("DeepFit: {} - its skin has none of Skyrim SE's vertex data: most likely a mesh still in the old Skyrim LE format "
+					           "(a known crash risk in SE - convert it with Cathedral Assets Optimizer). His bones are used instead", geom->name.c_str() ? geom->name.c_str() : "?");
 				return;
+			}
 			const std::uint32_t vSize = part.vertexDesc.GetSize();
 			const std::uint32_t skinOff = part.vertexDesc.GetAttributeOffset(BSGraphics::Vertex::VA_SKINNING);
 			const std::uint8_t* data = part.buffData->rawVertexData;
@@ -3276,10 +3287,7 @@ namespace
 									r.chestWant[k] = std::max(r.chestWant[k], std::min(r.chestWant[k - 1] * 0.85f, cfg.chestBulgeMax) * chestReach[k]);
 							r.chestWantAt = g_clock;
 						}
-					} else {
-						want[kBand0 + kBands - 1] *= 0.3f;
-						want[kFill0 + kBands - 1] *= 0.3f;
-					}
+					}   // (1.2.16z: no chest bulge - the head's shapes are pinned at the seam now, so the last bands stay full)
 				}
 				// 0.3.6: it keeps moving with every stroke, even when the throat is as full as it gets: a soft ripple tied to the
 				// tip (it slides along his throat as the shaft goes in and out), on top of the shape and past its cap
@@ -3297,6 +3305,17 @@ namespace
 				for (int pass = 0; pass < 2; ++pass) {
 					for (int k = 1; k < kBands; ++k) want[kBand0 + k] = std::min(want[kBand0 + k], want[kBand0 + k - 1] + 45.0f);
 					for (int k = kBands - 2; k >= 0; --k) want[kBand0 + k] = std::min(want[kBand0 + k], want[kBand0 + k + 1] + 45.0f);
+				}
+				// 1.2.16z: thin just under his chin, full from the fourth band on - his jaw opening pulls the underside of his chin
+				// down and back while the band below swelled out to its full size: a notch between them
+				if (cfg.throatChinEase > 0.0f) {
+					static constexpr float kChin[3] = {0.3f, 0.6f, 0.85f};
+					for (int k = 0; k < 3 && k < kBands; ++k) {
+						const float f = 1.0f - cfg.throatChinEase * (1.0f - kChin[k]);
+						want[kBand0 + k] *= f;
+						want[kFill0 + k] *= f;
+						want[kWide0 + k] *= f;
+					}
 				}
 				for (int k = 0; k < kBands; ++k)   // 0.3.6: the swelling spread across the wider tube as well (its width x its height)
 					want[kWideT0 + k] = want[kWide0 + k] / 100.0f * want[kBand0 + k];
@@ -3793,6 +3812,9 @@ namespace
 		if (r.bones[8].valid)
 			target[8] = std::clamp(target[kUpperCenter] * cfg.noseFollow, 0.0f, cfg.noseMax);
 
+		// 1.2.16z: where the lips must be to clear the shaft, before any easing (see the smoothing below)
+		float clearT[kMaxSpecs];
+		std::copy(std::begin(target), std::end(target), std::begin(clearT));
 		// 0.5.2: "Pull-out hold" - the lips, corners and jaw bones close in at most this fast (4 units in that many seconds);
 		// they still open at once round a thicker part
 		if (cfg.pullOutHold > 0.0f)
@@ -3871,12 +3893,21 @@ namespace
 			if (!b.valid)
 				continue;
 			b.cur += (target[i] - b.cur) * ((r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner) ? kLip : k);
+			// 1.2.16z: never behind the shaft - a thick part arriving on a fast stroke (the base at full insertion) went
+			// through the lips while they eased open; they now open to clear it at once and only ease when closing in
+			if (cfg.lipsNoClip && r.full && (r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner) && clearT[i] > b.cur)
+				b.cur = clearT[i];
 			if (std::fabs(b.cur) < 1e-4f)
 				b.cur = 0.0f;
 			NiPoint3 d = norm(r.dir(i));
 			NiPoint3 offWorld = (X * d.x + Y * d.y + Z * d.z) * b.cur;
 			if (r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner)   // 0.4.0: the lips drag with the stroke
 				offWorld = offWorld + Y * (r.drag * (r.specs[i].kind == Kind::Corner ? 0.4f : 1.0f));
+			// 1.2.16z: "Upper lip: forward and down onto the shaft" - forced on top of the fitting (eased in with the depth)
+			if (cfg.upperLipOnto > 0.0f && r.specs[i].kind == Kind::Lip && r.dir(i).z > 0.0f && r.full) {
+				const float on = cfg.upperLipOnto * std::clamp(r.depthK * 2.0f, 0.0f, 1.0f) * (i == kUpperCenter ? 1.0f : 0.6f);
+				offWorld = offWorld + Y * on - Z * (0.6f * on);
+			}
 			if (waveOff[i] != 0.0f)   // 1.2.16: the ripple - out along the mouth and a little out from the shaft (rolled)
 				offWorld = offWorld + Y * waveOff[i] + (X * d.x + Y * d.y + Z * d.z) * (0.35f * waveOff[i]);
 			const NiTransform& P = b.parent->world;
@@ -4137,6 +4168,7 @@ namespace
 	{
 		float want[8] = {};
 		float teeth = -1.0f;   // 1.2.7: the teeth-open modifier (12) held at this (-1: left to the game / OStim)
+		bool  holdMouth = false;   // 1.2.16z: the phonemes (lip sync, the scene's breathing) held off his face
 	};
 	struct FaceState
 	{
@@ -4147,6 +4179,9 @@ namespace
 		float teeth = 0.0f;   // 1.2.7
 		bool  teethOn = false;
 		double teethAt = -1e9;   // (when it was last asked for - not fitted for a second: given back)
+		double holdAt = -1e9;    // 1.2.16z: holdMouth last asked for
+		float  held = 0.0f;      // 1.2.16z: how far the phonemes are held off (eased in and out)
+		double toldAt = -1e9;   // 1.2.16z: last debug line about his face
 	};
 	std::mutex                              g_faceLock;
 	std::unordered_map<FormID, FaceState>   g_face;
@@ -4160,7 +4195,7 @@ namespace
 		std::lock_guard lk(g_faceLock);
 		auto it = g_face.find(id);
 		if (it == g_face.end()) {
-			if (!any && fw.teeth < 0.0f)
+			if (!any && fw.teeth < 0.0f && !fw.holdMouth)
 				return;
 			it = g_face.emplace(id, FaceState{}).first;
 			g_faceN = static_cast<int>(g_face.size());
@@ -4168,6 +4203,8 @@ namespace
 		std::copy(std::begin(fw.want), std::end(fw.want), it->second.want);
 		it->second.wanted = any;
 		it->second.teethOn = fw.teeth >= 0.0f;   // 1.2.7
+		if (fw.holdMouth)
+			it->second.holdAt = g_clock;
 		if (fw.teeth >= 0.0f) {
 			it->second.teeth = fw.teeth;
 			it->second.teethAt = g_clock;
@@ -4234,7 +4271,32 @@ namespace
 		}
 		if (f.teethOn && fg->modifierKeyFrame.count > 12)   // 1.2.7: the teeth-open modifier, held while he is fitted in a scene
 			fg->modifierKeyFrame.SetValue(12, f.teeth);
-		f.on = f.wanted || f.ph >= 0 || f.teethOn;
+		// 1.2.16z: while his mouth is full, the phonemes (lip sync, the scene's breathing) eased off his face - they move his lips
+		// under DeepFit's fitting (the lower lip went into the shaft on a breath)
+		f.held = std::clamp(f.held + (g_clock - f.holdAt < 0.25 ? 0.15f : -0.05f), 0.0f, 1.0f);
+		// 1.2.16z: what else moves his mouth while it is full (debug log, at most once a second): the phonemes (lip sync, a
+		// breath in an expression) and the expression itself - to find the "breath" that put his lower lip into the shaft
+		if (Config::get().debugLog && g_clock - f.holdAt < 0.25 && g_clock - f.toldAt > 1.0) {
+			std::string seen;
+			if (fg->phenomeKeyFrame.values)
+				for (std::uint32_t i = 0; i < fg->phenomeKeyFrame.count; ++i)
+					if (static_cast<int>(i) != f.ph && fg->phenomeKeyFrame.values[i] > 0.1f)
+						seen += std::format(" phoneme {} = {:.2f};", i, fg->phenomeKeyFrame.values[i]);
+			if (fg->expressionKeyFrame.values)
+				for (std::uint32_t i = 0; i < fg->expressionKeyFrame.count; ++i)
+					if (fg->expressionKeyFrame.values[i] > 0.1f)
+						seen += std::format(" expression {} = {:.2f};", i, fg->expressionKeyFrame.values[i]);
+			if (!seen.empty()) {
+				logs::info("DeepFit: {:08X}'s face while his mouth is full -{} (phonemes {})", a->GetFormID(), seen,
+					Config::get().holdMouth ? "held off" : "left on - Hold his mouth is off");
+				f.toldAt = g_clock;
+			}
+		}
+		if (f.held > 0.0f && fg->phenomeKeyFrame.values)
+			for (std::uint32_t i = 0; i < fg->phenomeKeyFrame.count; ++i)
+				if (static_cast<int>(i) != f.ph)
+					fg->phenomeKeyFrame.SetValue(i, fg->phenomeKeyFrame.values[i] * (1.0f - f.held));
+		f.on = f.wanted || f.ph >= 0 || f.teethOn || f.held > 0.0f;
 		if (!f.on) {   // given back: forget him
 			g_face.erase(it);
 			g_faceN = static_cast<int>(g_face.size());
@@ -4480,6 +4542,13 @@ namespace
 			r.chestLogAt = g_clock;
 			logs::info("DeepFit: chest - tip {:.1f} deep (neck seam at {:.1f}) | {:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f} units", r.chestTip,
 				cfg.throatFrom + kBands * cfg.throatBand, r.chestCur[0], r.chestCur[1], r.chestCur[2], r.chestCur[3], r.chestCur[4], r.chestCur[5], r.chestCur[6], r.chestCur[7]);
+		}
+		// 1.2.16z: the chest bulge is off by default now - one saved on his body by an earlier version (the morphs are kept with
+		// the save) is cleared once, the first time he is fitted
+		if (!r.chestCleared && act && g_anatomica && cfg.chestBulge <= 0.0f) {
+			r.chestCleared = true;
+			for (float& c : r.chestSent) c = 1.0f;   // (sent as 0 below, once)
+			any = true;
 		}
 		for (int k = 0; k < 8; ++k) {
 			const float want = live ? r.chestWant[k] : 0.0f;
@@ -4888,6 +4957,7 @@ namespace
 				fw.want[4] = fw.want[5] = std::clamp(cfg.faceGag * gag * 0.8f, 0.0f, 1.0f);           // brows in
 				fw.want[6] = fw.want[7] = std::clamp(r.faceBrowsCur * (1.0f - gag), 0.0f, 1.0f);   // brows up
 			}
+			fw.holdMouth = cfg.holdMouth && r.full;   // 1.2.16z
 			setFaceWant(act->GetFormID(), fw);
 		}
 		r.sendTimer -= delta;
@@ -10686,7 +10756,7 @@ namespace
 	// the way. Handed to MFEE like the guard shapes; driven by how far his corners are meant to close in.
 	void makeCornerPull(Receiver& r, Actor* act)
 	{
-		if (!act || r.cornerPullTried || r.beardHead.tri.empty() || !r.beardHead.geo || cfgOf(r).cornerPull <= 0.0f)
+		if (!act || r.cornerPullTried || r.beardHead.tri.empty() || !r.beardHead.geo || cfgOf(r).cornerPull <= 0.0f || g_clock < r.lipShapesNext)
 			return;
 		bool snout = false;
 		for (int i = 0; i < r.nspecs(); ++i)
@@ -10699,7 +10769,9 @@ namespace
 		int lm[4];
 		if (!boneLandmarks(r, lm)) {
 			if (Config::get().debugLog)
-				logs::info("DeepFit: corner pull - his lip bones were not found on his face ({}) - not made", tri);
+				logs::info("DeepFit: corner pull - his lip bones were not found on his face ({}) - not made{}", tri, r.lipShapesTries < 10 ? " yet (tried again in a few seconds)" : "");
+			if (r.lipShapesTries < 10)   // 1.2.16z: his face read while the game rebuilt it (no skin on the bones yet) - not given up
+				r.cornerPullTried = false;
 			return;
 		}
 		if (!done.insert(tri).second)
@@ -10815,7 +10887,7 @@ namespace
 
 	void makeLipShapes(Receiver& r, Actor* act)
 	{
-		if (!act || r.lipShapesTried || r.beardHead.tri.empty() || !r.beardHead.geo)
+		if (!act || r.lipShapesTried || r.beardHead.tri.empty() || !r.beardHead.geo || g_clock < r.lipShapesNext)
 			return;
 		r.lipShapesTried = true;
 		static std::unordered_set<std::string> done;
@@ -10823,7 +10895,13 @@ namespace
 		int lm[4];
 		if (!boneLandmarks(r, lm)) {
 			if (Config::get().debugLog)
-				logs::info("DeepFit: lip shapes - his lip bones were not found on his face ({}) - not made", tri);
+				logs::info("DeepFit: lip shapes - his lip bones were not found on his face ({}) - not made{}", tri, r.lipShapesTries < 10 ? " yet (tried again in a few seconds)" : "");
+			// 1.2.16z: his face read while the game rebuilt it (the scene undressing him: "0 vertices on DeepFit's bones") - tried
+			// once and given up, he went the whole session without the lip shapes. Tried again every 3 s, up to ten times
+			if (++r.lipShapesTries <= 10) {
+				r.lipShapesTried = false;
+				r.lipShapesNext = g_clock + 3.0;
+			}
 			return;
 		}
 		if (!done.insert(tri).second)
