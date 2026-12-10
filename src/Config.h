@@ -220,6 +220,10 @@ struct Config
 	float upperLipOntoDown = -1.0f; // 1.2.16z: ... and down onto it (units; -1 = 0.6 x the forward push)
 	bool  lipsNoClip = true;       // 1.2.16z: the lips open to clear the shaft at once (the easing only when they close in)
 	bool  holdMouth = true;        // 1.2.16z: while his mouth is full, the scene's mouth shapes (lip sync, breathing) are held off his face
+	bool  mfeeDirect = true;       // 1.2.16z: the mouth's shapes handed straight to MFEE (not queued through Papyrus)
+	bool  sceneKinds = true;       // 1.2.16z: OStim's scene says what kind of oral it is (deepthroating / blowjob / licking) - the strengths below
+	float deepThroatK = 1.25f;     // ... deepthroating: the throat bulge this many times
+	float lickOpenK = 0.6f;        // ... licking / rubbing on his face: the mouth opens this many times as far
 	float lipFullRolled = 0.0f;    // 1.2.16e: lip fullness thickened in place (0) or full and rolled out (1), or a mix
 	float cornerStrain = 0.0f;     // 1.2.16c: creases at his corners as they are spread wide (0-1)
 	float upperLipFull = 0.0f;     // 1.2.16c: his upper lip's red kept full and rounded while it is stretched over the shaft (units)

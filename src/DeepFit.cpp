@@ -375,6 +375,7 @@ namespace
 		float                 expK = 0.6f;           // 1 new to it .. 0.15 practised (Anatomica)
 		float                 puff = 0.0f, puffWant = 0.0f;   // cheeks full (units out)
 		float                 jawExtra = 0.0f;       // the jaw held open after (spitting, showing it, lips parted) - morph units
+		float                 jawSeen = 0.0f;        // 1.2.16z: how far his jaw shape really is open (MFEE eases it in over its blend time, after Papyrus passes it on)
 		float                 gulpScale = 1.0f;      // a big load: a bigger, slower swallow
 		// 0.6.9k: told to other mods (DeepFitSN_* mod events - SkyrimNet's triggers)
 		double                gagToldAt = -1e9, gagMissAt = -1e9, deepToldAt = -1e9, lastFullAt = -1e9;
@@ -395,7 +396,10 @@ namespace
 		double                bellyAt = -1e9;
 		// 1.2.16e: Anatomica's body - the shaft's bulge carried on down his chest past the neck seam ("Anatomica Oral Bulge 1-8")
 		float                 chestWant[8]{}, chestCur[8]{}, chestSent[8]{};
-		bool                  chestCleared = false;   // 1.2.16z: a chest bulge left on his body by an earlier session cleared once
+		bool                  chestCleared = false;
+		int                   sceneKind = 0;          // 1.2.16z: OStim's scene: 0 not known, 1 licking / on his face, 2 blowjob, 3 deepthroating
+		int                   sceneGen = -1;          // 1.2.16z: the scene change it was last asked for (-1: not yet in this scene)
+		double                sceneAskAt = -1e9;   // 1.2.16z: a chest bulge left on his body by an earlier session cleared once
 		double                chestWantAt = -1e9, chestAt = -1e9, chestLogAt = -1e9;
 		float                 chestTip = 0.0f;
 		bool                  toldSpit = false, toldShow = false, toldSwallow = false, toldNose = false;
@@ -724,6 +728,9 @@ namespace
 	double                               g_loadScreenAt = -1e9;    // 1.1.1: the last frame a loading screen was up (doors, fast travel, saves)
 	double                               g_clock = 0.0;   // 0.4.0: seconds since the game started (for gulps / gags)
 	int scriptFunc(const char* cls, const char* name, std::uint32_t nargs, int argKind = 0);   // 1.1.1: see below
+	using MfeeSetFn = void(RE::StaticFunctionTag*, RE::Actor*, RE::BSFixedString, std::int32_t, std::int32_t);   // 1.2.16z
+	const std::function<MfeeSetFn>* mfeeDirect();                                                               // 1.2.16z: see below
+	void mfeeSet(RE::BSScript::Internal::VirtualMachine* vm, RE::Actor* act, const char* name, std::int32_t v, std::int32_t lerp);   // 1.2.16z
 	DeepFit::Preview                     g_preview;        // 0.4.0: the menu's test page
 	std::unordered_map<FormID, Partner>  g_partners;
 
@@ -2368,6 +2375,7 @@ namespace
 		int                pointUp = 0, pointLo = 0;
 		std::vector<float> vUpP, vLoP;   // 1.2.16b: readings from the lip point alone - used only when the lip itself gave too few   // 1.2.16b: readings taken from the lip point alone (the lip itself not over the shaft)
 		double             loggedAt = -1e9;   // 1.2.16b: a beast's maw - its teeth stand at his lips: they sit this far off the shaft
+		int                nFast = 0, nFastIn = 0;   // 1.2.16z: readings on a fast stroke, and how many had a lip inside the shaft
 	};
 	int mawKind(TESNPC* base);   // (below)
 	std::mutex g_calLock;
@@ -2420,6 +2428,8 @@ namespace
 		th.nJaw = static_cast<int>(g_cal.vJaw.size());
 		th.jawGap = th.nJaw >= kCalMin ? median(g_cal.vJaw) : 0.0f;
 		th.teethClear = g_cal.teethClear;
+		th.nFast = g_cal.nFast;
+		th.nFastIn = g_cal.nFastIn;
 		Heads::ApplySceneCalibration(static_cast<std::size_t>(prof), gUp, gLo, gC, sT, step, th, rep);
 		lk.lock();
 		g_cal.status = std::format("{} ({} readings over the scene, {:.1f} s with the shaft in his mouth) - ", who, n, n * 0.1) + rep;
@@ -2605,6 +2615,7 @@ namespace
 			g_cal.pointUp = g_cal.pointLo = 0;
 			g_cal.vUpP.clear(); g_cal.vLoP.clear();
 			g_cal.loggedAt = -1e9;
+			g_cal.nFast = g_cal.nFastIn = 0;
 		}
 		if (act->GetFormID() != g_cal.who)
 			return;
@@ -2641,6 +2652,12 @@ namespace
 		float bandUp, bandLo, bandL, bandR;
 		bandGaps(r, v, g_cal.band, hs, C, X, Y, Z, up, lo, cA, cB, bandUp, bandLo, bandL, bandR);
 		// (a reading over 4 units off is a lip point that is not on the shaft at that moment - not kept)
+		// 1.2.16z: on a fast stroke (over 8 units a second), was either lip inside the shaft - the lips not keeping up
+		if (std::fabs(r.vel) > 8.0f && (bandUp < 4.0f || bandLo < 4.0f)) {
+			++g_cal.nFast;
+			if ((bandUp < 4.0f && bandUp < -0.4f) || (bandLo < 4.0f && bandLo < -0.4f))
+				++g_cal.nFastIn;
+		}
 		if (bandUp < 4.0f) g_cal.vUp.push_back(bandUp);
 		else if (top > -1e8f && std::fabs(up.z - top) < 4.0f) { g_cal.vUpP.push_back(up.z - top); ++g_cal.pointUp; }   // (1.2.16b: none of the lip over the shaft at this moment - its point, as before)
 		if (bandLo < 4.0f) g_cal.vLo.push_back(bandLo);
@@ -3320,6 +3337,19 @@ namespace
 				for (int k = 0; k < kBands; ++k)   // 0.3.6: the swelling spread across the wider tube as well (its width x its height)
 					want[kWideT0 + k] = want[kWide0 + k] / 100.0f * want[kBand0 + k];
 			}
+			// 1.2.16z: what kind of oral OStim's scene is: deepthroating swells his throat more, licking (or rubbing on his face)
+			// opens his mouth less - the same partner and depth read either way
+			if (Config::get().sceneKinds) {
+				const auto& gc = Config::get();
+				if (r.sceneKind == 3 && gc.deepThroatK != 1.0f)
+					for (int k = 0; k < kBands; ++k) {
+						want[kBand0 + k] *= gc.deepThroatK;
+						want[kWideT0 + k] *= gc.deepThroatK;
+					}
+				if (r.sceneKind == 1 && gc.lickOpenK != 1.0f)
+					for (int m : { 0, 1, 2, kMouthWide })
+						want[m] *= gc.lickOpenK;
+			}
 			// 0.4.0: the partner's race strength (the throat's fill to the line is kept as it is)
 			if (r.raceK != 1.0f)
 				for (int m = 0; m < kMorphs; ++m)
@@ -3814,6 +3844,23 @@ namespace
 
 		// 1.2.16z: where the lips must be to clear the shaft, before any easing (see the smoothing below)
 		float clearT[kMaxSpecs];
+		// 1.2.16z: his jaw opens through a face shape that MFEE eases in (its blend time, after Papyrus has passed the call on -
+		// 0.15-0.25 s all told), while his lip bones move at once. As a thicker part arrived the bones were placed for a jaw
+		// that was not open yet: the lower lip went into the shaft until the jaw caught up (the clip on each stroke in). The
+		// lower lip makes up the jaw's shortfall itself until it arrives
+		{
+			const auto& cj = cfgOf(r);
+			const float tau = std::max(static_cast<float>(cj.morphLerpMs) / 1000.0f * 0.6f + (mfeeDirect() ? 0.01f : 0.08f), 0.02f);
+			r.jawSeen += (r.morph[0] - r.jawSeen) * (1.0f - std::exp(-delta / tau));
+			const float shortU = std::max(r.morph[0] - r.jawSeen, 0.0f) / 100.0f * std::max(cj.jawUnits, 0.1f);
+			if (shortU > 0.02f && r.full)
+				for (int i = 0; i < r.nspecs(); ++i) {
+					const auto kd = r.specs[i].kind;
+					if (!r.bones[i].valid || r.dir(i).z >= 0.0f || kd != Kind::Lip)
+						continue;
+					target[i] += shortU * (i == kBottomCenter ? 1.0f : 0.8f);
+				}
+		}
 		std::copy(std::begin(target), std::end(target), std::begin(clearT));
 		// 0.5.2: "Pull-out hold" - the lips, corners and jaw bones close in at most this fast (4 units in that many seconds);
 		// they still open at once round a thicker part
@@ -3990,6 +4037,7 @@ namespace
 	std::atomic<int> g_mouthOverride{ -1 };
 
 	void startFinish(Receiver& r, float loads);   // 0.6.9h (below)
+	std::atomic<int> g_sceneGen{ 0 };   // 1.2.16z: raised on every OStim scene change (askSceneKind)
 	class ModEvents : public BSTEventSink<SKSE::ModCallbackEvent>
 	{
 	public:
@@ -4024,6 +4072,9 @@ namespace
 						r.shapeFromAnatomica = true;
 					}
 				}
+			} else if (name == "ostim_thread_scenechanged" || name == "ostim_scenechanged") {
+				// 1.2.16z: a scene changed - each fitted man in a scene asks what kind of oral it is now (once, not every few seconds)
+				g_sceneGen.fetch_add(1, std::memory_order_relaxed);
 			} else if (name == "ostim_actor_orgasm" || name == "ostim_orgasm" || name == "DeepFit_Finish") {
 				// 0.6.9h: a finish. OStim's: sender = the man who comes - a finish in the mouth of whoever has his shaft in it
 				// (or had it a moment ago). DeepFit_Finish (another mod): sender = the one it is in, numArg = loads
@@ -4970,7 +5021,7 @@ namespace
 		r.sendTimer -= delta;
 		if (r.sendTimer > 0.0f)
 			return;
-		r.sendTimer = 0.05f;
+		r.sendTimer = mfeeDirect() ? 0.0f : 0.05f;   // (1.2.16z: called directly - every frame; through Papyrus - 20 a second, as before)
 		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
 		if (!vm)
 			return;
@@ -4999,10 +5050,7 @@ namespace
 			if (r.sent[m] >= 0 && std::abs(v - r.sent[m]) < 2 && !(v == 0 && r.sent[m] != 0))
 				continue;
 			r.sent[m] = v;
-			BSTSmartPointer<BSScript::IStackCallbackFunctor> cb;
-			auto* args = MakeFunctionArguments(static_cast<Actor*>(act.get()), BSFixedString(kMorphNames[m]), static_cast<std::int32_t>(v),
-				static_cast<std::int32_t>(cfg.morphLerpMs));
-			vm->DispatchStaticCall("MuFacialExpressionExtended", "SetExpressionByNameEx", args, cb);
+			mfeeSet(vm, act.get(), kMorphNames[m], v, static_cast<std::int32_t>(cfg.morphLerpMs));
 			if (!r.toldMouth && cfg.debugLog) {
 				r.toldMouth = true;
 				logs::info("DeepFit: driving the mouth morphs through MFEE ({}...)", kMorphNames[m]);
@@ -5021,10 +5069,7 @@ namespace
 					if (last >= 0 && std::abs(v - last) < 2 && !(v == 0 && last != 0))
 						continue;
 					last = v;
-					BSTSmartPointer<BSScript::IStackCallbackFunctor> cb;
-					auto* args = MakeFunctionArguments(static_cast<Actor*>(act.get()), BSFixedString(beardBoneName(sp, in == 1).c_str()), static_cast<std::int32_t>(v),
-						static_cast<std::int32_t>(cfg.morphLerpMs));
-					vm->DispatchStaticCall("MuFacialExpressionExtended", "SetExpressionByNameEx", args, cb);
+					mfeeSet(vm, act.get(), beardBoneName(sp, in == 1).c_str(), v, static_cast<std::int32_t>(cfg.morphLerpMs));
 				}
 			}
 		// 1.1: a rigged head (no mouth bones of its own): each of DeepFit's bones' move off its rest place (head-bone space),
@@ -5051,10 +5096,7 @@ namespace
 					last = v;
 					char name[16];
 					std::snprintf(name, sizeof(name), "DFRig%02d%c%c", static_cast<int>(k), "XYZ"[a], in ? 'N' : 'P');
-					BSTSmartPointer<BSScript::IStackCallbackFunctor> cb;
-					auto* args = MakeFunctionArguments(static_cast<Actor*>(act.get()), BSFixedString(name), static_cast<std::int32_t>(v),
-						static_cast<std::int32_t>(cfg.morphLerpMs));
-					vm->DispatchStaticCall("MuFacialExpressionExtended", "SetExpressionByNameEx", args, cb);
+					mfeeSet(vm, act.get(), name, v, static_cast<std::int32_t>(cfg.morphLerpMs));
 				}
 		}
 		// 1.2.12: (debug) the rig morphs as held, every 2 seconds while any is on - which bone moves the face how far
@@ -5201,7 +5243,10 @@ namespace
 			// 1.2.16c: + drawn in further as his lip corners spread wide (MawCornerSpread at their full spread) - a wide mouth
 			// (low Corners spread units) carried the maw's corners out past his lips, through his cheeks
 			const float spread01 = std::clamp(r.morph[2] / 100.0f, 0.0f, 1.0f);
-			const float tuck = r.mawKindC == 0 ? 0.0f : cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 25.0f, 0.0f, 1.0f) + cfgOf(r).mawCornerSpread * spread01 * spread01;   // (1.2.16b: all of it by a quarter open - his corners close in on the shaft however wide his jaw is)
+			// 1.2.16z: + as far as "Corners drawn in round the shaft" draws his face's corners in (DF_CornerPull: 1 unit at 100) -
+			// the maw's corners stayed where they were and its lining stuck out past his lips as flaps
+			const float tuck = r.mawKindC == 0 ? 0.0f : cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 25.0f, 0.0f, 1.0f) + cfgOf(r).mawCornerSpread * spread01 * spread01 +
+			                                             std::clamp(r.morph[kCornerPull] / 100.0f, 0.0f, 1.0f);   // (1.2.16b: all of it by a quarter open - his corners close in on the shaft however wide his jaw is)
 			const DrivenBone* cornerB[2] = { nullptr, nullptr };
 			for (int i = 0; i < r.nspecs(); ++i)
 				if (r.bones[i].valid && r.bones[i].node) {
@@ -6025,6 +6070,134 @@ namespace
 		}));
 		vm->DispatchStaticCall("TNG_PapyrusUtil", "GetActorSize", MakeFunctionArguments(static_cast<Actor*>(a)), cb);
 	}
+	// 1.2.16z: MFEE's SetExpressionByNameEx called straight from C++ - not queued through Papyrus (the game's script machine
+	// is often busy: each mouth shape arrived a frame or several late, and with MFEE's own blend the jaw opened 0.15-0.25 s
+	// after the lip bones had moved for it - the lower lip clipped into the shaft on each stroke in). MFEE has no C++
+	// interface of its own, so its registered Papyrus function is called directly: found in the script machine as the
+	// game registered it, checked to be MFEE's native function with the four arguments DeepFit sends (Actor, String, Int,
+	// Int), and called through the callback it was registered with. Anything not as expected: back to Papyrus, as before
+	static_assert(sizeof(RE::BSScript::NF_util::NativeFunctionBase) == 0x50);
+	const std::function<MfeeSetFn>* mfeeDirect()
+	{
+		static int                                         state = 0;   // 0 not looked, 1 ok, -1 not usable
+		static BSTSmartPointer<BSScript::IFunction>        keep;
+		static const std::function<MfeeSetFn>*             stub = nullptr;
+		if (!Config::get().mfeeDirect)
+			return nullptr;
+		if (state != 0)
+			return state == 1 ? stub : nullptr;
+		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm)
+			return nullptr;
+		state = -1;
+		BSTSmartPointer<BSScript::ObjectTypeInfo> info;
+		if (!(vm->GetScriptObjectTypeNoLoad1(BSFixedString("MuFacialExpressionExtended"), info) && info) &&
+			!(vm->GetScriptObjectType1(BSFixedString("MuFacialExpressionExtended"), info) && info)) {
+			logs::info("DeepFit: MFEE's script not found - its shapes go through Papyrus");
+			return nullptr;
+		}
+		auto* f = info->GetGlobalFuncIter();
+		for (std::uint32_t i = 0; f && i < info->GetNumGlobalFuncs(); ++i) {
+			auto* fn = f[i].func.get();
+			if (!fn || !fn->GetName().c_str() || _stricmp(fn->GetName().c_str(), "SetExpressionByNameEx") != 0)
+				continue;
+			bool ok = fn->GetIsNative() && fn->GetParamCount() == 4;
+			if (ok) {
+				BSFixedString pn;
+				BSScript::TypeInfo pt[4];
+				for (std::uint32_t k = 0; k < 4; ++k) fn->GetParam(k, pn, pt[k]);
+				ok = pt[0].IsObject() && pt[1].IsString() && pt[2].IsInt() && pt[3].IsInt() && fn->GetReturnType().IsNoneObject();
+			}
+			auto* nb = static_cast<BSScript::NF_util::NativeFunctionBase*>(fn);
+			if (ok && nb->HasStub()) {
+				keep.reset(fn);
+				stub = reinterpret_cast<const std::function<MfeeSetFn>*>(reinterpret_cast<const std::byte*>(fn) + sizeof(BSScript::NF_util::NativeFunctionBase));
+				ok = static_cast<bool>(*stub);
+			} else
+				ok = false;
+			state = ok ? 1 : -1;
+			logs::info("DeepFit: MFEE's SetExpressionByNameEx {}", ok ? "called directly (not through Papyrus) - the mouth's shapes arrive the same frame" : "not as expected - its shapes go through Papyrus");
+			break;
+		}
+		return state == 1 ? stub : nullptr;
+	}
+	void mfeeSet(BSScript::Internal::VirtualMachine* vm, Actor* act, const char* name, std::int32_t v, std::int32_t lerp)
+	{
+		if (auto* d = mfeeDirect()) {
+			(*d)(nullptr, act, BSFixedString(name), v, lerp);
+			return;
+		}
+		BSTSmartPointer<BSScript::IStackCallbackFunctor> cb;
+		auto* args = MakeFunctionArguments(static_cast<Actor*>(act), BSFixedString(name), static_cast<std::int32_t>(v), static_cast<std::int32_t>(lerp));
+		vm->DispatchStaticCall("MuFacialExpressionExtended", "SetExpressionByNameEx", args, cb);
+	}
+
+	// 1.2.16z: what kind of oral his OStim scene is - OActor.GetThreadID, then OThread.GetScene, then OMetadata.GetActionTypes
+	// (Papyrus, answered later): "deepthroating", "blowjob", or licking / rubbing on his face. Asked every 2 s while he is in a
+	// scene; a SexLab scene (or no OStim) stays "not known" and nothing changes
+	std::mutex                         g_kindLock;
+	std::unordered_map<FormID, int>    g_kindOf;
+	void askSceneKind(Receiver& r, Actor* act)
+	{
+		{
+			std::lock_guard lk(g_kindLock);
+			if (auto it = g_kindOf.find(act->GetFormID()); it != g_kindOf.end())
+				r.sceneKind = it->second;
+		}
+		// 1.2.16z: asked when he enters a scene and after each OStim scene change (its mod event) - not every few seconds. A
+		// moment after the change, so OStim has the new scene in place
+		const int gen = g_sceneGen.load(std::memory_order_relaxed);
+		if (!Config::get().sceneKinds || gen == r.sceneGen)
+			return;
+		if (r.sceneGen >= 0) {   // (a scene change: a moment's wait, so OStim has the new scene in place)
+			if (r.sceneAskAt < 0.0) { r.sceneAskAt = g_clock; return; }
+			if (g_clock - r.sceneAskAt < 0.3) return;
+		}
+		r.sceneGen = gen;
+		r.sceneAskAt = -1e9;
+		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
+		if (!vm || scriptFunc("OActor", "GetThreadID", 1, 1) != 1 || scriptFunc("OThread", "GetScene", 1, 2) != 1 || scriptFunc("OMetadata", "GetActionTypes", 1) != 1)
+			return;
+		const FormID id = act->GetFormID();
+		BSTSmartPointer<BSScript::IStackCallbackFunctor> cb(new PapyrusResult([id](const BSScript::Variable& v) {
+			const int tid = v.IsInt() ? v.GetSInt() : -1;
+			auto* vm2 = BSScript::Internal::VirtualMachine::GetSingleton();
+			if (tid < 0 || !vm2) {
+				std::lock_guard lk(g_kindLock);
+				g_kindOf[id] = 0;
+				return;
+			}
+			BSTSmartPointer<BSScript::IStackCallbackFunctor> cb2(new PapyrusResult([id](const BSScript::Variable& v2) {
+				const std::string scene = v2.IsString() ? std::string(v2.GetString()) : std::string();
+				auto* vm3 = BSScript::Internal::VirtualMachine::GetSingleton();
+				if (scene.empty() || !vm3)
+					return;
+				BSTSmartPointer<BSScript::IStackCallbackFunctor> cb3(new PapyrusResult([id, scene](const BSScript::Variable& v3) {
+					int kind = 0;
+					if (v3.IsArray())
+						if (auto arr = v3.GetArray())
+							for (auto& e : *arr) {
+								if (!e.IsString())
+									continue;
+								std::string t(e.GetString());
+								for (auto& ch : t) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+								if (t == "deepthroating") kind = std::max(kind, 3);
+								else if (t == "blowjob") kind = std::max(kind, 2);
+								else if (t == "penilelicking" || t == "testicularlicking" || t == "rubbingpenisagainstface") kind = std::max(kind, 1);
+							}
+					std::lock_guard lk(g_kindLock);
+					auto& was = g_kindOf[id];
+					if (was != kind && Config::get().debugLog)
+						logs::info("DeepFit: {:08X}'s scene {} - {}", id, scene, kind == 3 ? "deepthroating" : kind == 2 ? "blowjob" : kind == 1 ? "licking / on his face" : "no oral action of his");
+					was = kind;
+				}));
+				vm3->DispatchStaticCall("OMetadata", "GetActionTypes", MakeFunctionArguments(BSFixedString(scene.c_str())), cb3);
+			}));
+			vm2->DispatchStaticCall("OThread", "GetScene", MakeFunctionArguments(static_cast<std::int32_t>(tid)), cb2);
+		}));
+		vm->DispatchStaticCall("OActor", "GetThreadID", MakeFunctionArguments(static_cast<Actor*>(act)), cb);
+	}
+
 	void askTng()
 	{
 		auto* vm = BSScript::Internal::VirtualMachine::GetSingleton();
@@ -6812,6 +6985,7 @@ namespace
 
 	void makeCornerPull(Receiver& r, Actor* act);   // 1.2.16 (below, with the .tri reading)
 	void makeLipShapes(Receiver& r, Actor* act);    // 1.2.16 (below)
+	void askSceneKind(Receiver& r, Actor* act);     // 1.2.16z (below)
 
 	// the beard's own extension .tri: its expression .tri's vertices / triangles / UVs and DeepFit's morphs
 	// 0.6.4: MFEE reads its extension files once, at the game's start - a beard's file made later is handed to it now
@@ -12039,6 +12213,12 @@ void DeepFit::OnFrame(float delta)
 		if (r->inScene) {
 			makeCornerPull(*r, recv);   // 1.2.16
 			makeLipShapes(*r, recv);    // 1.2.16
+			askSceneKind(*r, recv);     // 1.2.16z
+		} else if (r->sceneGen >= 0 || r->sceneKind != 0) {
+			r->sceneKind = 0;
+			r->sceneGen = -1;
+			std::lock_guard lk(g_kindLock);   // (the last scene's kind not read back next time)
+			g_kindOf.erase(recv->GetFormID());
 		}
 		rigMouth(*r, recv, delta);   // 0.5.4
 		beardsFor(*r, recv, delta);   // 0.5.0

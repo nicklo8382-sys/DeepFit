@@ -2256,6 +2256,17 @@ namespace DeepFit::Menu
 				Help("While the shaft is in, the scene's own mouth shapes (lip sync, a breath now and then) are held off his face, and the expressions that open the mouth (surprise, fear, shouting) are kept low - they moved his lips under DeepFit's fitting, and the lower lip went into the shaft. His eyes and brows still follow the scene's other expressions.");
 				ImGuiMCP::Spacing();
 			}
+			if (ImGuiMCP::CollapsingHeader(T("Kind of scene (OStim)"))) {   // 1.2.16z
+				ch |= Check("Follow the scene's kind", &c.sceneKinds);
+				Help("OStim says what each scene is: deepthroating, a blowjob, or licking / rubbing on his face. DeepFit changes a little with it (below). SexLab scenes, and OStim scenes without one of these, are fitted as usual.");
+				if (c.sceneKinds) {
+					ch |= Slider("Deepthroating: throat bulge", &c.deepThroatK, 0.0f, 3.0f, "x%.2f");
+					Help("In a deepthroating scene his throat swells this many times as much (1 = as in any other scene).");
+					ch |= Slider("Licking: mouth opens", &c.lickOpenK, 0.0f, 2.0f, "x%.2f");
+					Help("In a licking scene (or the schlong rubbed on his face) his mouth opens this many times as far for the same shaft at his lips - it is beside his mouth, not in it.");
+				}
+				ImGuiMCP::Spacing();
+			}
 			if (ImGuiMCP::CollapsingHeader(T("What DeepFit found"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
 				{
 					std::string race;
@@ -2448,6 +2459,8 @@ namespace DeepFit::Menu
 					}
 				}
 				Help("How long MFEE blends each change of his mouth's shapes. Higher = smoother but a little behind.");
+				ch |= Check("Send the mouth's shapes straight to MFEE", &c.mfeeDirect);
+				Help("Hands each shape to MFEE the moment DeepFit works it out, instead of queuing it through Papyrus (the game's script machine, often busy - the jaw opened a moment after the lips had moved for it, and the lower lip clipped into the shaft). Off: through Papyrus, as before. Needs a restart to change back once it has been used.");
 
 				ImGuiMCP::Spacing();
 			}
