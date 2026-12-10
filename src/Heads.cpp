@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <mutex>
 #include <map>
+#include <array>
 #include <set>
 #include <atomic>
 #include <fstream>
@@ -2091,6 +2092,61 @@ namespace Heads
 		}
 	}
 
+	// 1.2.16z: calibration in parts (see Heads.h) - which settings each part may change
+	namespace {
+		using FM = float Config::*;
+		const std::vector<FM>& stageFields(int st)
+		{
+			static const std::vector<FM> jaw{ &Config::jawUnits, &Config::jawFollow, &Config::jawFollowMax, &Config::lowerLipUp };
+			static const std::vector<FM> lips{ &Config::upperLipDown, &Config::upperLipClose, &Config::upperLipMax, &Config::lowerLipClose, &Config::lowerLipMax,
+				&Config::smoothSpeed, &Config::upperJawDown, &Config::lipWrap, &Config::lipZip };
+			static const std::vector<FM> corners{ &Config::cornerClose, &Config::cornerCloseMax, &Config::cornerPull };
+			static const std::vector<FM> throat{ &Config::throatFrom, &Config::throatShapeGain, &Config::throatShapeMax };
+			static const std::vector<FM> shaping{ &Config::upperLipOntoDown };
+			static const std::vector<FM> none;
+			switch (st) {
+			case kStJaw: return jaw;
+			case kStLips: return lips;
+			case kStCorners: return corners;
+			case kStThroat: return throat;
+			case kStShaping: return shaping;
+			default: return none;
+			}
+		}
+		struct StageMem { int state = 0; float err = -1.0f; bool have = false; Config before; std::string last; };
+		std::map<std::string, std::array<StageMem, 5>> g_stageMem;   // by head file - this session
+		int stageIdx(int st) { return st == kStJaw ? 0 : st == kStLips ? 1 : st == kStCorners ? 2 : st == kStThroat ? 3 : 4; }
+	}
+	const char* CalStageName(int st)
+	{
+		switch (st) {
+		case kStJaw: return "Jaw";
+		case kStLips: return "Lip movement";
+		case kStCorners: return "Corners";
+		case kStThroat: return "Throat";
+		case kStShaping: return "Lip shaping";
+		default: return "?";
+		}
+	}
+	StageStatus CalStageStatus(std::size_t i, int st)
+	{
+		StageStatus out;
+		if (i >= g_heads.size())
+			return out;
+		auto it = g_stageMem.find(g_heads[i].file);
+		if (it == g_stageMem.end())
+			return out;
+		const auto& m = it->second[stageIdx(st)];
+		out.state = m.state;
+		out.last = m.last;
+		return out;
+	}
+	void ResetCalStages(std::size_t i)
+	{
+		if (i < g_heads.size())
+			g_stageMem.erase(g_heads[i].file);
+	}
+
 	bool ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, float maxStep, const ThroatReading& th, std::string& report)
 	{
 		if (i >= g_heads.size())
@@ -2134,6 +2190,9 @@ namespace Heads
 		const bool upIn = gapUp < -kFar && gapUp > -6.0f;
 		if (upIn && !wrapped) {
 			const float need = tgtU - gapUp;
+			// 1.2.16z: with "Upper lip: pushed down onto the shaft" on, that push goes first (it is what pressed it in)
+			if (const float downNow = c.upperLipOntoDown >= 0.0f ? c.upperLipOntoDown : 0.6f * c.upperLipOnto; downNow > 0.0f && c.upperJawDown <= 0.0f)
+				c.upperLipOntoDown = std::max(0.0f, downNow - std::min(need, 2.0f * st));
 			c.upperLipDown = std::clamp(c.upperLipDown - std::min(need * 0.7f, st), -2.0f, 3.0f);
 			c.upperLipMax = std::clamp(c.upperLipMax + std::min(need, st), 0.5f, 4.0f);
 		}
@@ -2275,6 +2334,62 @@ namespace Heads
 			c.lipWrap = std::max(0.0f, c.lipWrap - 0.1f);
 		if (c.lipZip > 0.0f && okC && gapCorner < -0.3f)
 			c.lipZip = std::max(0.0f, c.lipZip - 0.1f);
+		// 1.2.16z: calibration in parts - only the parts asked for keep their changes; each checks its own last change first
+		std::string stageNote;
+		{
+			const float far6 = 6.0f;
+			auto absE = [](float g, float t) { return std::fabs(g - t); };
+			float errOf[5] = { -1, -1, -1, -1, -1 };
+			if (std::fabs(gapLo) < far6) errOf[0] = absE(gapLo, tgtL);
+			{
+				float sum = 0.0f; int n = 0;
+				if (std::fabs(gapUp) < far6) { sum += absE(gapUp, tgtU); ++n; }
+				if (std::fabs(gapLo) < far6) { sum += absE(gapLo, tgtL); ++n; }
+				if (n) errOf[1] = sum / n;
+			}
+			if (okC) errOf[2] = absE(gapCorner, tgt);
+			if (th.on && (th.nPre >= 30 || th.nPoke >= 30)) errOf[3] = (th.nPre >= 30 ? std::max(th.pre, 0.0f) : 0.0f) + (th.nPoke >= 30 ? std::max(th.poke, 0.0f) : 0.0f);
+			if (std::fabs(gapUp) < far6) errOf[4] = absE(gapUp, tgtU);
+			auto& mem = g_stageMem[h.file];
+			for (int st : { kStJaw, kStLips, kStCorners, kStThroat, kStShaping }) {
+				const auto& fs = stageFields(st);
+				auto&       m = mem[stageIdx(st)];
+				if (!(th.stages & st)) {   // not asked for: as it was
+					for (auto f : fs) c.*f = before.*f;
+					continue;
+				}
+				const float e = errOf[stageIdx(st)];
+				if (st == kStThroat && !th.on) {   // (the throat was not watched this time)
+					for (auto f : fs) c.*f = before.*f;
+					continue;
+				}
+				if (e < 0.0f) {   // nothing to go on (a throat with no deep strokes, a lip never over the shaft)
+					for (auto f : fs) c.*f = before.*f;
+					m.state = 4;
+					m.last = "no readings this scene";
+					stageNote += std::format(" {}: no readings - unchanged.", CalStageName(st));
+					continue;
+				}
+				// its own last change made it worse (further off than before it): put back, nothing new this time
+				if (m.have && m.err >= 0.0f && e > m.err + 0.15f) {
+					for (auto f : fs) c.*f = m.before.*f;
+					m.state = 3;
+					m.last = std::format("last change made it worse ({:.2f} -> {:.2f} off) - put back", m.err, e);
+					m.have = false;
+					stageNote += std::format(" {}: its last change made it worse ({:.2f} -> {:.2f} off) - put back.", CalStageName(st), m.err, e);
+					continue;
+				}
+				bool changed = false;
+				for (auto f : fs) changed |= std::fabs(c.*f - before.*f) > 0.005f;
+				m.have = changed;
+				m.before = before;
+				m.err = e;
+				m.state = changed ? 1 : 2;
+				m.last = changed ? std::format("changed ({:.2f} off) - run it again in another scene", e) : std::format("settled ({:.2f} off)", e);
+				if (!changed)
+					stageNote += std::format(" {}: settled.", CalStageName(st));
+			}
+		}
 		const std::string sane = sanity(h);
 		c.save();
 		std::string ch;
@@ -2318,7 +2433,7 @@ namespace Heads
 			jawNote += " His corners sit beside the shaft (a beast's mouth) - they were not closed in harder.";
 		if (c.upperLipMin > -2.0f)
 			jawNote += std::format(" Upper lip pulled down kept at {:.2f} or more (this head's floor).", c.upperLipMin);
-		report += jawNote + thNote + sane;
+		report += jawNote + thNote + stageNote + sane;
 		logs::info("DeepFit: in-scene calibration - {}", report);
 		return true;
 	}

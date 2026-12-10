@@ -1157,6 +1157,58 @@ namespace DeepFit::Menu
 			} else if (running)
 				ImGuiMCP::TextDisabled("%s", T("Watching the scene - see step 4."));
 
+			// 1.2.16z: fine-tuning in parts, in the order they depend on each other - one big button for all of them in turn
+			ImGuiMCP::SeparatorText(T("Fine-tune in parts"));
+			Help("Each part watches a scene and changes only its own settings. The order matters: where the lips sit depends on how far the jaw opened, and the lips' shaping is only judged once they move right. Each part checks its own last change: if the next scene shows it made the lips worse, it puts it back by itself. Undo (step 5) puts back everything the last run changed.");
+			if (tp >= 0) {
+				if (const std::string ord = DeepFit::CalibrationOrderText(); !ord.empty())
+					ImGuiMCP::TextColored(stepCol, "%s", ord.c_str());
+				if (!running) {
+					if (confirmed(7, "Calibrate all, in order", "Go through the five parts one after another - a scene for each, a part again until it settles? (Undo puts back each run)"))
+						DeepFit::StartSceneCalibration(true, Heads::kStAll, true);
+					Help("Jaw, then lip movement, corners, throat and the lips' shaping - each watched over a scene and run again (up to 4 scenes) until it settles, then the next. Start it, then play oral scenes with him; the status line says which part it is on. Parts already settled are skipped.");
+				}
+				struct PartRow { int st; const char* why; };
+				static const PartRow parts[] = {
+					{ Heads::kStJaw, "How far his jaw opens for a shaft and drops with his lower lip, and how far the lower lip is pushed back up. Everything else sits on this." },
+					{ Heads::kStLips, "How his upper and lower lips move onto the shaft: pulled down, closing in, how far they may go, and how fast they follow it." },
+					{ Heads::kStCorners, "How hard the corners close onto the shaft's sides, how far, and \"Corners drawn in round the shaft\" (an O, not a pointed oval)." },
+					{ Heads::kStThroat, "Where his throat starts swelling and how much (needs deep strokes in the scene)." },
+					{ Heads::kStShaping, "Last: the lips' own shaping - \"Upper lip: pushed down onto the shaft\" - judged once the rest is right." },
+				};
+				static const char* kState[] = { "not run yet", "changed - run again", "settled", "last change put back", "no readings last time" };
+				static const ImGuiMCP::ImVec4 kCol[] = { { 0.6f, 0.6f, 0.6f, 1.0f }, { 1.0f, 0.8f, 0.3f, 1.0f }, { 0.5f, 0.9f, 0.5f, 1.0f }, { 1.0f, 0.55f, 0.4f, 1.0f }, { 0.6f, 0.6f, 0.6f, 1.0f } };
+				int pi = 0;
+				for (const auto& pr : parts) {
+					ImGuiMCP::PushID(9100 + pi);
+					const auto ss = Heads::CalStageStatus(static_cast<std::size_t>(tp), pr.st);
+					ImGuiMCP::BulletText("%d. %s", ++pi, T(Heads::CalStageName(pr.st)));
+					ImGuiMCP::SameLine();
+					ImGuiMCP::TextColored(kCol[std::clamp(ss.state, 0, 4)], "- %s", T(kState[std::clamp(ss.state, 0, 4)]));
+					Help(pr.why);
+					if (!running) {
+						ImGuiMCP::SameLine();
+						if (ImGuiMCP::SmallButton(T("Watch a scene for this part")))
+							DeepFit::StartSceneCalibration(pr.st == Heads::kStThroat, pr.st, false);
+					}
+					if (!ss.last.empty())
+						ImGuiMCP::TextDisabled("     %s", ss.last.c_str());
+					ImGuiMCP::PopID();
+				}
+				if (!running && ImGuiMCP::SmallButton(T("Start the parts over")))
+					Heads::ResetCalStages(static_cast<std::size_t>(tp));
+				Help("Forget which parts have settled for this head (this session) - its settings are not changed.");
+				if (running) {
+					if (ImGuiMCP::Button(T("Finish this part now")))
+						DeepFit::FinishSceneCalibration();
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::Button(T("Stop###stopparts")))
+						DeepFit::CancelSceneCalibration();
+				}
+				if (const std::string st = DeepFit::SceneCalibrationStatus(); !st.empty() && running)
+					ImGuiMCP::TextWrapped("%s", st.c_str());
+			}
+
 			ImGuiMCP::SeparatorText(T("Step by step"));
 			step("1. Pick who");
 			ImGuiMCP::TextWrapped("%s", T("Open the console, click him, close it. No one picked: you."));

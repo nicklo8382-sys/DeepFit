@@ -30,7 +30,8 @@ namespace Heads
 		float jawGap = 0.0f;
 		int   nJaw = 0;
 		float teethClear = 0.0f;   // 1.2.16b: a beast's teeth stand at his lips - his upper lip and jaw kept this much further off the shaft
-		int   nFast = 0, nFastIn = 0;   // 1.2.16z: readings taken on a fast stroke, and how many of them had a lip inside the shaft (the lips lagging)
+		int   nFast = 0, nFastIn = 0;
+		int   stages = 0x1F;            // 1.2.16z: which parts this run may change (CalStage bits) - the rest is left as it is   // 1.2.16z: readings taken on a fast stroke, and how many of them had a lip inside the shaft (the lips lagging)
 	};
 }
 struct RigBone
@@ -216,6 +217,14 @@ namespace Heads
 	// 1.2.15: the in-scene calibration's result for head i: the average gaps (units; + = off the shaft, - = into it) of the
 	// upper / lower inner lip and the corners, the shaft's height at the lips
 	bool                      ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, float maxStep, const ThroatReading& throat, std::string& report);   // 1.2.16 maxStep: how far each setting may move (0.5 - 1)
+	// 1.2.16z: calibration in parts - the jaw first, then how the lips move, the corners, the throat, and the lips' shaping last
+	// (each part's readings depend on the parts before it). Each part remembers how far off its lips were before its last change:
+	// if the next run of that part finds them further off, it puts its own last change back
+	enum CalStage : int { kStJaw = 1, kStLips = 2, kStCorners = 4, kStThroat = 8, kStShaping = 16, kStAll = 31 };
+	struct StageStatus { int state = 0; std::string last; };   // state: 0 not run, 1 changed - needs another scene, 2 settled, 3 last change put back, 4 no readings
+	StageStatus               CalStageStatus(std::size_t i, int stage);
+	const char*               CalStageName(int stage);
+	void                      ResetCalStages(std::size_t i);
 	bool                      CanUndoCalibration();
 	void                      UndoCalibration(std::string& report);       // (a head profile's settings were saved)
 }

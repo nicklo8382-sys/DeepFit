@@ -379,6 +379,7 @@ namespace
 		float                 expK = 0.6f;           // 1 new to it .. 0.15 practised (Anatomica)
 		float                 puff = 0.0f, puffWant = 0.0f;   // cheeks full (units out)
 		float                 jawExtra = 0.0f;       // the jaw held open after (spitting, showing it, lips parted) - morph units
+		float                 surfT[kMaxSpecs]{};    // 1.2.16z: where each lip bone would sit right on the shaft's surface this frame (-1e9: no shaft under it)
 		float                 jawSeen = 0.0f;        // 1.2.16z: how far his jaw shape really is open (MFEE eases it in over its blend time, after Papyrus passes it on)
 		float                 gulpScale = 1.0f;      // a big load: a bigger, slower swallow
 		// 0.6.9k: told to other mods (DeepFitSN_* mod events - SkyrimNet's triggers)
@@ -2380,10 +2381,12 @@ namespace
 		std::vector<float> vUpP, vLoP;   // 1.2.16b: readings from the lip point alone - used only when the lip itself gave too few   // 1.2.16b: readings taken from the lip point alone (the lip itself not over the shaft)
 		double             loggedAt = -1e9;   // 1.2.16b: a beast's maw - its teeth stand at his lips: they sit this far off the shaft
 		int                nFast = 0, nFastIn = 0;   // 1.2.16z: readings on a fast stroke, and how many had a lip inside the shaft
+		int                stages = 31;              // 1.2.16z: which parts this run may change (Heads::CalStage bits)
 	};
 	int mawKind(TESNPC* base);   // (below)
 	std::mutex g_calLock;
 	SceneCal   g_cal;
+	int        g_calOrder = -1, g_calOrderRuns = 0;   // 1.2.16z: "Calibrate all, in order": which part (0-4; -1 not running), scenes spent on it
 	constexpr int kCalMin = 30;   // (readings every 0.1 s with the shaft in his mouth: at least three seconds of it)
 	float median(std::vector<float> v)
 	{
@@ -2434,9 +2437,33 @@ namespace
 		th.teethClear = g_cal.teethClear;
 		th.nFast = g_cal.nFast;
 		th.nFastIn = g_cal.nFastIn;
+		th.stages = g_cal.stages;
 		Heads::ApplySceneCalibration(static_cast<std::size_t>(prof), gUp, gLo, gC, sT, step, th, rep);
 		lk.lock();
 		g_cal.status = std::format("{} ({} readings over the scene, {:.1f} s with the shaft in his mouth) - ", who, n, n * 0.1) + rep;
+		// 1.2.16z: "Calibrate all, in order" - this part settled (or nothing to go on): on to the next; then watch the next scene
+		if (g_calOrder >= 0) {
+			static constexpr int kOrder[5] = { Heads::kStJaw, Heads::kStLips, Heads::kStCorners, Heads::kStThroat, Heads::kStShaping };
+			const auto ss = Heads::CalStageStatus(static_cast<std::size_t>(prof), kOrder[g_calOrder]);
+			if (ss.state == 2 || ss.state == 4 || ++g_calOrderRuns >= 4) {   // (at most 4 scenes on one part)
+				++g_calOrder;
+				g_calOrderRuns = 0;
+			}
+			if (g_calOrder >= 5) {
+				g_calOrder = -1;
+				g_cal.status += " All five parts done - check him in the next scene.";
+			} else {
+				const FormID tgt = g_cal.target;
+				const std::string st = g_cal.status;
+				g_cal = SceneCal{};
+				g_cal.stages = kOrder[g_calOrder];
+				g_cal.throat = g_cal.stages == Heads::kStThroat;
+				g_cal.state = 1;
+				g_cal.askedAt = g_clock;
+				g_cal.target = tgt;
+				g_cal.status = st + std::format(" Next: {} - start another scene (or keep this one going).", Heads::CalStageName(kOrder[g_calOrder]));
+			}
+		}
 	}
 	// every frame for each fitted man: the watched one's scene is over, or "Finish now" - finish
 	void calibIdle(Receiver& r, Actor* act, bool sceneOn)
@@ -3537,6 +3564,7 @@ namespace
 					// (0.4.2: closing in round a slim shaft only when it is in his mouth - a shaft just under his chin pulled
 					// his upper lip 5 units in)
 					target[i] = sMax > -1e8f ? std::clamp(sMax + cfg.lipMargin + cfg.stretch - sRest - comp[i], (DeepFit::MegaMouthNow() || !inMouth) ? 0.0f : -(spec.kind == Kind::Corner && cfg.cornerCloseMax >= 0.0f ? cfg.cornerCloseMax : cfg.lipCloseMax), mx) : 0.0f;
+					r.surfT[i] = sMax > -1e8f ? sMax - sRest - comp[i] : -1e9f;   // 1.2.16z
 					// 0.3.3: the lip-round morph peaks the middle of the upper lip up towards the nose - pull it back down
 					// 0.4.5: the upper lip down onto a shaft that sits lower than it (the thin front of the shaft rides low in his
 					// mouth on a shallow stroke) - harder, as its bones are only half weighted
@@ -3564,6 +3592,7 @@ namespace
 					}
 				} else {
 					target[i] = sMax > -1e8f ? std::clamp(sMax + cfg.lipMargin + cfg.stretch - sRest, 0.0f, mx) : 0.0f;
+					r.surfT[i] = sMax > -1e8f ? sMax - sRest : -1e9f;   // 1.2.16z
 					if (inMouth)
 						target[i] = std::min(std::max(target[i], spec.kind == Kind::Corner ? cfg.minCorner : cfg.minOpen), mx);
 				}
@@ -3861,7 +3890,7 @@ namespace
 			const float tau = std::max(static_cast<float>(cj.morphLerpMs) / 1000.0f * 0.6f + (mfeeDirect() ? 0.01f : 0.08f), 0.02f);
 			r.jawSeen += (r.morph[0] - r.jawSeen) * (1.0f - std::exp(-delta / tau));
 			const float shortU = std::max(r.morph[0] - r.jawSeen, 0.0f) / 100.0f * std::max(cj.jawUnits, 0.1f);
-			if (shortU > 0.02f && r.full)
+			if (shortU > 0.02f && r.full && g_clock - r.inAt > 0.75)
 				for (int i = 0; i < r.nspecs(); ++i) {
 					const auto kd = r.specs[i].kind;
 					if (!r.bones[i].valid || r.dir(i).z >= 0.0f || kd != Kind::Lip)
@@ -3950,7 +3979,10 @@ namespace
 			b.cur += (target[i] - b.cur) * ((r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner) ? kLip : k);
 			// 1.2.16z: never behind the shaft - a thick part arriving on a fast stroke (the base at full insertion) went
 			// through the lips while they eased open; they now open to clear it at once and only ease when closing in
-			if (cfg.lipsNoClip && r.full && (r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner) && clearT[i] > b.cur)
+			// (1.2.16z: not in the first moment of a go - as the scene starts the shaft swings in through his chin before PPA has
+			// it aimed at his mouth, and snapping clear of that dropped his lower lip as far as it goes: a gaping face at the start
+			// of every scene)
+			if (cfg.lipsNoClip && r.full && g_clock - r.inAt > 0.75 && (r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner) && clearT[i] > b.cur)
 				b.cur = clearT[i];
 			if (std::fabs(b.cur) < 1e-4f)
 				b.cur = 0.0f;
@@ -3961,8 +3993,12 @@ namespace
 			// 1.2.16z: "Upper lip: forward and down onto the shaft" - forced on top of the fitting (eased in with the depth)
 			if ((cfg.upperLipOnto > 0.0f || cfg.upperLipOntoDown > 0.0f) && r.specs[i].kind == Kind::Lip && r.dir(i).z > 0.0f && r.full) {
 				const float kOn = std::clamp(r.depthK * 2.0f, 0.0f, 1.0f) * (i == kUpperCenter ? 1.0f : 0.6f);
-				const float down = cfg.upperLipOntoDown >= 0.0f ? cfg.upperLipOntoDown : 0.6f * cfg.upperLipOnto;
-				offWorld = offWorld + Y * (cfg.upperLipOnto * kOn) - Z * (down * kOn);
+				float down = (cfg.upperLipOntoDown >= 0.0f ? cfg.upperLipOntoDown : 0.6f * cfg.upperLipOnto) * kOn;
+				// (1.2.16z: down ONTO the shaft, never into it - no further than its surface under that lip. Forced the whole way,
+				// at the base of the shaft - its thickest part - it pushed the upper lip a couple of units into it)
+				if (r.surfT[i] > -1e8f)
+					down = std::min(down, std::max(b.cur - r.surfT[i], 0.0f));
+				offWorld = offWorld + Y * (cfg.upperLipOnto * kOn) - Z * down;
 			}
 			if (waveOff[i] != 0.0f)   // 1.2.16: the ripple - out along the mouth and a little out from the shaft (rolled)
 				offWorld = offWorld + Y * waveOff[i] + (X * d.x + Y * d.y + Z * d.z) * (0.35f * waveOff[i]);
@@ -11628,11 +11664,24 @@ int DeepFit::CalibrationTargetProfile()
 	return Heads::Find(a->GetRace() && a->GetRace()->GetFormEditorID() ? a->GetRace()->GetFormEditorID() : "", hp->GetModel() ? hp->GetModel() : "", fem);
 }
 
-void DeepFit::StartSceneCalibration(bool throat)
+void DeepFit::StartSceneCalibration(bool throat, int stages, bool inOrder)
 {
 	std::lock_guard lk(g_calLock);
 	g_cal = SceneCal{};
-	g_cal.throat = throat;
+	g_calOrder = -1;
+	g_calOrderRuns = 0;
+	if (inOrder) {   // 1.2.16z: the parts one after another, from the first that is not settled yet
+		static constexpr int kOrder[5] = { Heads::kStJaw, Heads::kStLips, Heads::kStCorners, Heads::kStThroat, Heads::kStShaping };
+		const int prof = DeepFit::CalibrationTargetProfile();
+		g_calOrder = 0;
+		if (prof >= 0)
+			while (g_calOrder < 4 && Heads::CalStageStatus(static_cast<std::size_t>(prof), kOrder[g_calOrder]).state == 2)
+				++g_calOrder;
+		stages = kOrder[g_calOrder];
+		throat = stages == Heads::kStThroat;
+	}
+	g_cal.stages = stages;
+	g_cal.throat = throat || stages == Heads::kStThroat;   // (the throat part needs its readings)
 	g_cal.state = 1;
 	g_cal.askedAt = g_clock;
 	g_cal.target = calTarget();
@@ -11651,9 +11700,19 @@ void DeepFit::FinishSceneCalibration()
 	}
 }
 
+std::string DeepFit::CalibrationOrderText()
+{
+	std::lock_guard lk(g_calLock);
+	if (g_calOrder < 0)
+		return {};
+	static constexpr int kOrder[5] = { Heads::kStJaw, Heads::kStLips, Heads::kStCorners, Heads::kStThroat, Heads::kStShaping };
+	return std::format("Calibrating in order: part {} of 5 - {}", g_calOrder + 1, Heads::CalStageName(kOrder[g_calOrder]));
+}
+
 void DeepFit::CancelSceneCalibration()
 {
 	std::lock_guard lk(g_calLock);
+	g_calOrder = -1;
 	if (g_cal.state == 1 || g_cal.state == 2) {
 		g_cal.state = 3;
 		g_cal.status = "Stopped.";
