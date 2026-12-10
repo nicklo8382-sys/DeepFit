@@ -52,7 +52,7 @@ struct Config
 	float lipUnits = 8.0f;         // how far PPA_LipStretch at 100 rounds the lips out
 	float widenUnits = 5.0f;       // how far PPA_LipWiden at 100 spreads each corner
 	float morphMax = 300.0f;       // the most any of them is set to (MFEE's own Max caps it too)
-	int   morphLerpMs = 120;       // MFEE blend time for each change
+	int   morphLerpMs = 30;        // MFEE blend time for each change (1.2.16z: 120 -> 30 - the shapes go straight to MFEE now, so less blend is needed to keep the jaw with the lips)
 	bool  throatMorphs = false;    // PPA_TH1-3 by how deep the tip is (0.3.5: off by default, DF_Throat1-5 instead)
 	float throatMorphMax = 120.0f; // 0.3.4: the throat morphs' own most (they share one smooth ridge; MorphMax still caps it)
 	float throatFrom = 5.0f;       // 0.3.4: tip this deep (units past the lips) = the throat starts to swell
@@ -218,6 +218,7 @@ struct Config
 	float upperLipDrag = 0.0f;     // 1.2.16c: his upper lip drawn forward along the shaft as it pulls back (units)
 	float upperLipOnto = 0.0f;     // 1.2.16z: his upper lip pushed forward along the shaft while it is in (units; forced)
 	float upperLipOntoDown = -1.0f; // 1.2.16z: ... and down onto it (units; -1 = 0.6 x the forward push)
+	float upperLipSkin = 0.0f;     // 1.2.16z: how far his upper lip's skin hangs below its bones - the lip kept that much further up (units; calibration sets it)
 	bool  lipsNoClip = true;       // 1.2.16z: the lips open to clear the shaft at once (the easing only when they close in)
 	bool  holdMouth = true;        // 1.2.16z: while his mouth is full, the scene's mouth shapes (lip sync, breathing) are held off his face
 	bool  mfeeDirect = true;       // 1.2.16z: the mouth's shapes handed straight to MFEE (not queued through Papyrus)

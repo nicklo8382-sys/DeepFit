@@ -2098,7 +2098,7 @@ namespace Heads
 		const std::vector<FM>& stageFields(int st)
 		{
 			static const std::vector<FM> jaw{ &Config::jawUnits, &Config::jawFollow, &Config::jawFollowMax, &Config::lowerLipUp };
-			static const std::vector<FM> lips{ &Config::upperLipDown, &Config::upperLipClose, &Config::upperLipMax, &Config::lowerLipClose, &Config::lowerLipMax,
+			static const std::vector<FM> lips{ &Config::upperLipDown, &Config::upperLipClose, &Config::upperLipMax, &Config::upperLipSkin, &Config::lowerLipClose, &Config::lowerLipMax,
 				&Config::smoothSpeed, &Config::upperJawDown, &Config::lipWrap, &Config::lipZip };
 			static const std::vector<FM> corners{ &Config::cornerClose, &Config::cornerCloseMax, &Config::cornerPull };
 			static const std::vector<FM> throat{ &Config::throatFrom, &Config::throatShapeGain, &Config::throatShapeMax };
@@ -2115,7 +2115,7 @@ namespace Heads
 		}
 		struct StageMem { int state = 0; float err = -1.0f; bool have = false; Config before; std::string last; int disp = 0; };
 		std::map<std::string, std::array<StageMem, 5>> g_stageMem;   // by head file - this session
-		int stageIdx(int st) { return st == kStJaw ? 0 : st == kStLips ? 1 : st == kStCorners ? 2 : st == kStThroat ? 3 : 4; }
+		int stageIdx(int st) { return st == kStJaw ? 0 : st == kStShaping ? 1 : st == kStLips ? 2 : st == kStCorners ? 3 : 4; }   // (1.2.16z: in the order they run - shaping second)
 	}
 	const char* CalStageName(int st)
 	{
@@ -2150,6 +2150,7 @@ namespace Heads
 
 	bool ApplySceneCalibration(std::size_t i, float gapUp, float gapLo, float gapCorner, float shaftTall, float maxStep, const ThroatReading& th, std::string& report)
 	{
+		const float rawUp = gapUp;
 		if (i >= g_heads.size())
 			return false;
 		if (g_heads[i].locked) {   // 1.2.16
@@ -2161,6 +2162,24 @@ namespace Heads
 		remember(h.file);
 		Config&      c = h.cfg;
 		const Config before = c;
+		// 1.2.16z: his upper lip's skin read pressed into the shaft while its lip point (its bones) reads clear of it: the skin
+		// hangs below the bones (High Poly Head's man: -1.1 into the shaft with its point +0.2 off, run after run - lifting
+		// the lip by its settings moved the point, not the gap between them). "Upper lip: skin below its bones" takes that gap
+		// (a step at a time) and the upper lip's other settings are left alone this run
+		std::string upNote;
+		if ((th.stages & kStLips) && th.nUpPoint >= 30 && std::fabs(gapUp) < 6.0f && c.lipWrap <= 0.0f) {
+			const float tgt0 = c.lipMargin + std::max(c.stretch, 0.0f);
+			const float hang = th.upPoint - gapUp;   // (how far the skin sits below the point)
+			if (gapUp < tgt0 - 0.12f && hang > 0.3f) {
+				const float st0 = std::clamp(maxStep, 0.5f, 1.0f);
+				const float add = std::min({ tgt0 - gapUp, hang, st0 });
+				c.upperLipSkin = std::clamp(c.upperLipSkin + add, 0.0f, 2.0f);
+				// (the bones then have to move that much further - "furthest it moves" not left short of it)
+				c.upperLipMax = std::clamp(std::max(c.upperLipMax, std::min(before.upperLipMax + add, 4.0f)), 0.5f, 4.0f);
+				upNote = std::format(" His upper lip's skin read {:+.2f} off the shaft while its point read {:+.2f} - the skin hangs below its bones.", gapUp, th.upPoint);
+				gapUp = 99.0f;   // (its other settings left as they are this run)
+			}
+		}
 		const float  tgt = c.lipMargin + std::max(c.stretch, 0.0f);   // where DeepFit means each lip to sit off the shaft
 		// 1.2.16: a lip found far off the shaft (over 1.5 units) is not trusted - its lip point is likely not where the lips meet
 		// the shaft on this head (a snout's corners sit far behind the shaft) - and each step is kept small (press again)
@@ -2347,16 +2366,17 @@ namespace Heads
 			const float far6 = 6.0f;
 			auto absE = [](float g, float t) { return std::fabs(g - t); };
 			float errOf[5] = { -1, -1, -1, -1, -1 };
+			// (indexed by stageIdx: jaw, shaping, lips, corners, throat)
 			if (std::fabs(gapLo) < far6) errOf[0] = absE(gapLo, tgtL);
 			{
 				float sum = 0.0f; int n = 0;
 				if (std::fabs(gapUp) < far6) { sum += absE(gapUp, tgtU); ++n; }
 				if (std::fabs(gapLo) < far6) { sum += absE(gapLo, tgtL); ++n; }
-				if (n) errOf[1] = sum / n;
+				if (n) errOf[2] = sum / n;
 			}
-			if (okC) errOf[2] = absE(gapCorner, tgt);
-			if (th.on && (th.nPre >= 30 || th.nPoke >= 30)) errOf[3] = (th.nPre >= 30 ? std::max(th.pre, 0.0f) : 0.0f) + (th.nPoke >= 30 ? std::max(th.poke, 0.0f) : 0.0f);
-			if (std::fabs(gapUp) < far6) errOf[4] = absE(gapUp, tgtU);
+			if (okC) errOf[3] = absE(gapCorner, tgt);
+			if (th.on && (th.nPre >= 30 || th.nPoke >= 30)) errOf[4] = (th.nPre >= 30 ? std::max(th.pre, 0.0f) : 0.0f) + (th.nPoke >= 30 ? std::max(th.poke, 0.0f) : 0.0f);
+			if (std::fabs(gapUp) < far6) errOf[1] = absE(gapUp, tgtU);
 			auto& mem = g_stageMem[h.file];
 			// where each part stands, for the Calibrate page: a full run sets them all; a part run by itself has just run, the
 			// parts before it not run by themselves were skipped, and the parts after it that had run need running again
@@ -2364,7 +2384,7 @@ namespace Heads
 				for (auto& m : mem) m.disp = 1;
 			else {
 				int k = -1;
-				for (int st : { kStJaw, kStLips, kStCorners, kStThroat, kStShaping }) if (th.stages == st) k = stageIdx(st);
+				for (int st : { kStJaw, kStShaping, kStLips, kStCorners, kStThroat }) if (th.stages == st) k = stageIdx(st);
 				if (k >= 0)
 					for (int j = 0; j < 5; ++j) {
 						if (j == k) mem[j].disp = 2;
@@ -2421,6 +2441,8 @@ namespace Heads
 			note("Corners drawn in round the shaft", before.cornerPull, c.cornerPull);
 		if (c.smoothSpeed != before.smoothSpeed)
 			note("How fast the lips follow", before.smoothSpeed, c.smoothSpeed);
+		if (c.upperLipSkin != before.upperLipSkin)   // 1.2.16z
+			note("Upper lip: skin below its bones", before.upperLipSkin, c.upperLipSkin);
 		if (c.upperLipOntoDown != before.upperLipOntoDown)   // 1.2.16z
 			note("Upper lip: pushed down onto the shaft", before.upperLipOntoDown >= 0.0f ? before.upperLipOntoDown : 0.6f * before.upperLipOnto, c.upperLipOntoDown);
 		note("Upper lip closes", before.upperLipClose, c.upperLipClose);
@@ -2441,13 +2463,14 @@ namespace Heads
 		note("Lips wrap round the shaft", before.lipWrap, c.lipWrap);
 		note("Lips zip shut behind it", before.lipZip, c.lipZip);
 		std::string skipped;
-		if (!okU && !upIn && !snoutUp) skipped += " upper lip";
+		if (!okU && !upIn && !snoutUp && upNote.empty()) skipped += " upper lip";
 		if (!okL && !jawIn) skipped += " lower lip";
 		if (gapCorner != 0.0f && !okC) skipped += " corners";
-		report = std::format("{}: upper lip {:+.2f}, lower lip {:+.2f}, corners {} off the shaft (aim {:.2f}). {}{}", h.name, gapUp, gapLo,
+		report = std::format("{}: upper lip {:+.2f}, lower lip {:+.2f}, corners {} off the shaft (aim {:.2f}). {}{}", h.name, rawUp, gapLo,
 			gapCorner != 0.0f ? std::format("{:+.2f}", gapCorner) : std::string("not measured"), tgt,
 			ch.empty() ? std::string("Nothing changed.") : "Changed: " + ch + ". Run it again in another scene to refine.",
 			skipped.empty() ? std::string() : " Left alone (found over 1.5 units off the shaft - its lip points may not fit this head, e.g. a snout):" + skipped + ".");
+		report += upNote;
 		if (th.teethClear > 0.0f)
 			jawNote += std::format(" His teeth stand at his lips - his jaw aimed {:.2f} further off the shaft.", th.teethClear);
 		if (cornersBeside)

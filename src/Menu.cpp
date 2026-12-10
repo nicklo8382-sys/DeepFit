@@ -746,6 +746,8 @@ namespace DeepFit::Menu
 			Section("Upper lip");
 			ch |= Slider("Upper lip: furthest it moves", &c.upperLipMax, 0.0f, 3.0f, "%.1f units");
 			Help("The most the upper lip bones may move, up off the shaft or down onto it. Raise it if the shaft goes through the upper lip; lower it if the lip lifts too far.");
+			ch |= Slider("Upper lip: skin below its bones", &c.upperLipSkin, 0.0f, 2.0f, "%.2f units");
+			Help("How far this head's upper lip skin hangs below the points DeepFit moves - the lip is kept that much further up off the shaft so the skin itself clears it. Calibration measures it (the lip pressed into the shaft while its bones read clear of it). Raise it if the shaft goes through the upper lip.");
 			ch |= Slider("Upper lip: pulled down", &c.upperLipDown, -2.0f, 3.0f, "%.2f units");
 			Help("While the mouth is full the upper lip is pulled down this far (its middle fully, the sides a little less) - the lip-round shape peaks it up towards the nose. Below 0 it is lifted instead (a cat's muzzle rising off the shaft).");
 			ch |= Slider("Upper lip: closes onto the shaft", &c.upperLipClose, 1.0f, 3.0f, "x%.2f");
@@ -1246,15 +1248,15 @@ namespace DeepFit::Menu
 				if (!running) {
 					if (confirmed(7, "Calibrate all, in order", "Go through the five parts one after another - a scene for each, a part again until it settles? (Undo puts back each run)"))
 						DeepFit::StartSceneCalibration(true, Heads::kStAll, true);
-					Help("Jaw, then lip movement, corners, throat and the lips' shaping - each watched over a scene and run again (up to 4 scenes) until it settles, then the next. Start it, then play oral scenes with him; the part being watched shows Finish now / Stop.");
+					Help("Jaw, then the lips' shaping, lip movement, corners and throat - each watched over a scene and run again (up to 4 scenes) until it settles, then the next. Start it, then play oral scenes with him; the part being watched shows Finish now / Stop.");
 				}
 				struct PartRow { int st; const char* why; };
 				static const PartRow parts[] = {
 					{ Heads::kStJaw, "How far his jaw opens for a shaft and drops with his lower lip, and how far the lower lip is pushed back up. Everything else sits on this." },
+					{ Heads::kStShaping, "The lips' own shaping - \"Upper lip: pushed down onto the shaft\" - first, so lip movement is set round the lips as they will look." },
 					{ Heads::kStLips, "How his upper and lower lips move onto the shaft: pulled down, closing in, how far they may go, and how fast they follow it." },
 					{ Heads::kStCorners, "How hard the corners close onto the shaft's sides, how far, and \"Corners drawn in round the shaft\" (an O, not a pointed oval)." },
 					{ Heads::kStThroat, "Where his throat starts swelling and how much (needs deep strokes in the scene)." },
-					{ Heads::kStShaping, "Last: the lips' own shaping - \"Upper lip: pushed down onto the shaft\" - judged once the rest is right." },
 				};
 				// (where each part stands: not run / set by the full run (yellow) / just ran (green) / step skipped (yellow) /
 				// requires running again (red - a part before it was run again since))

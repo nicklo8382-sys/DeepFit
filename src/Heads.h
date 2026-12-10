@@ -31,6 +31,8 @@ namespace Heads
 		int   nJaw = 0;
 		float teethClear = 0.0f;   // 1.2.16b: a beast's teeth stand at his lips - his upper lip and jaw kept this much further off the shaft
 		int   nFast = 0, nFastIn = 0;
+		float upPoint = 0.0f;   // 1.2.16z: the upper lip read by its lip point (its bone) - beside the lip itself
+		int   nUpPoint = 0;
 		bool  muzzle = false;   // 1.2.16z: a muzzle / snout / jaw bone was found on him
 		int   stages = 0x1F;            // 1.2.16z: which parts this run may change (CalStage bits) - the rest is left as it is   // 1.2.16z: readings taken on a fast stroke, and how many of them had a lip inside the shaft (the lips lagging)
 	};
