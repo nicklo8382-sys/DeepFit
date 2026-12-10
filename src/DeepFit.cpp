@@ -2382,6 +2382,7 @@ namespace
 		double             loggedAt = -1e9;   // 1.2.16b: a beast's maw - its teeth stand at his lips: they sit this far off the shaft
 		int                nFast = 0, nFastIn = 0;   // 1.2.16z: readings on a fast stroke, and how many had a lip inside the shaft
 		int                stages = 31;              // 1.2.16z: which parts this run may change (Heads::CalStage bits)
+		bool               muzzle = false;           // 1.2.16z: a muzzle / snout / jaw bone found on him (see calibStep)
 	};
 	int mawKind(TESNPC* base);   // (below)
 	std::mutex g_calLock;
@@ -2438,6 +2439,7 @@ namespace
 		th.nFast = g_cal.nFast;
 		th.nFastIn = g_cal.nFastIn;
 		th.stages = g_cal.stages;
+		th.muzzle = g_cal.muzzle;
 		Heads::ApplySceneCalibration(static_cast<std::size_t>(prof), gUp, gLo, gC, sT, step, th, rep);
 		lk.lock();
 		g_cal.status = std::format("{} ({} readings over the scene, {:.1f} s with the shaft in his mouth) - ", who, n, n * 0.1) + rep;
@@ -2452,7 +2454,9 @@ namespace
 			if (g_calOrder >= 5) {
 				g_calOrder = -1;
 				g_cal.status += " All five parts done - check him in the next scene.";
+				logs::info("DeepFit: in-scene calibration - in order: all five parts done");
 			} else {
+				logs::info("DeepFit: in-scene calibration - in order: {} ({} of 5, scene {} on it)", Heads::CalStageName(kOrder[g_calOrder]), g_calOrder + 1, g_calOrderRuns + 1);
 				const FormID tgt = g_cal.target;
 				const std::string st = g_cal.status;
 				g_cal = SceneCal{};
@@ -2639,6 +2643,34 @@ namespace
 			{
 				const int mk = mawKind(act->GetActorBase());   // 0 Argonian, 3 / 4 Khajiit
 				g_cal.teethClear = (mk == 0 || mk == 3 || mk == 4) ? 0.5f : 0.0f;
+				// 1.2.16z: does he have a muzzle or snout? - his own Muzzle bones, a muzzle / snout / jaw bone under his head
+				// in his skeleton, or a beast's maw. A person's face (none of them) has the calibration's floors on his upper
+				// lip and corners; a muzzle is left free (its lips may need lifting off its teeth)
+				std::string why;
+				for (int i = 0; i < r.nspecs() && why.empty(); ++i)
+					if (r.bones[i].valid && r.specs[i].name.rfind("Muzzle", 0) == 0)
+						why = "his \"" + r.specs[i].name + "\" bone";
+				if (why.empty() && r.head) {
+					std::vector<NiAVObject*> stack{ r.head.get() };
+					while (!stack.empty() && why.empty() && stack.size() < 4096) {
+						NiAVObject* o = stack.back();
+						stack.pop_back();
+						if (!o) continue;
+						std::string nm = o->name.c_str() ? o->name.c_str() : "";
+						std::string lo = nm;
+						for (auto& ch : lo) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+						if (lo.find("muzzle") != std::string::npos || lo.find("snout") != std::string::npos || lo.find("jaw") != std::string::npos)
+							why = "the \"" + nm + "\" bone in his skeleton";
+						if (auto* nd = o->AsNode())
+							for (auto& ch : nd->GetChildren())
+								if (ch) stack.push_back(ch.get());
+					}
+				}
+				if (why.empty() && g_cal.teethClear > 0.0f)
+					why = "a beast's maw";
+				g_cal.muzzle = !why.empty();
+				logs::info("DeepFit: in-scene calibration - {}", g_cal.muzzle ? "he has a muzzle (" + why + "): his upper lip and corners are free to go as low as they need"
+				                                                              : std::string("no muzzle or jaw bone found: a person's face - his upper lip is not lifted below 0 and his corners not opened below 1"));
 			}
 			g_cal.startedAt = g_cal.lastAt = g_clock;
 			g_cal.vUp.clear(); g_cal.vLo.clear(); g_cal.vC.clear(); g_cal.vT.clear(); g_cal.vJaw.clear();
@@ -3096,7 +3128,14 @@ namespace
 					// no thickness at all); their red kept full and rounded - by how thick the shaft is at his lips and/or how far
 					// his jaw is open ("Fullness follows thickness"), coming in as it goes in
 					{
-						const float ins = std::clamp(depth / 3.0f, 0.0f, 1.0f);
+						// 1.2.16z: while the scene calibration watches him, his lips are left their own shape (no fullness, roll,
+						// press, drag or creases): with them on, the full rolled-out lip read 1.2 into the shaft every run and
+						// the calibration lifted his whole lip off it to make up for it (Upper lip down -0.5)
+						const bool calBare = g_cal.state == 2 && [&] {
+							const auto a = r.actor.get();
+							return a && a->GetFormID() == g_cal.who;
+						}();
+						const float ins = calBare ? 0.0f : std::clamp(depth / 3.0f, 0.0f, 1.0f);
 						const float thickK = std::clamp((std::max(height, width) - 2.0f) / 4.0f, 0.0f, 1.0f);   // (2 units across: none, 6: all)
 						const float jawK = std::clamp(want[0] / 40.0f, 0.0f, 1.0f);
 						const float byT = std::clamp(cfg.lipFullByThick, 0.0f, 1.0f);
@@ -3110,7 +3149,7 @@ namespace
 						want[kUpperThick] = upFull * (1.0f - rolled);
 						want[kLowerThick] = loFull * (1.0f - rolled);
 						// pressed onto it: their inner edges drawn in onto the shaft (no gap between lip and shaft)
-						want[kLipPress] = 100.0f * std::clamp(cfg.lipPress, 0.0f, 1.0f) * std::clamp(depth / 2.0f, 0.0f, 1.0f);
+						want[kLipPress] = calBare ? 0.0f : 100.0f * std::clamp(cfg.lipPress, 0.0f, 1.0f) * std::clamp(depth / 2.0f, 0.0f, 1.0f);
 						// the upper lip drawn forward along the shaft as it pulls back (the lower lip already rolls out with it)
 						want[kUpperDrag] = 100.0f * std::clamp(cfg.upperLipDrag, 0.0f, 1.0f) * ins *
 						                   std::clamp(-r.vel / std::max(cfg.lipDragSpeed, 1.0f), 0.0f, 1.0f);
@@ -11679,6 +11718,7 @@ void DeepFit::StartSceneCalibration(bool throat, int stages, bool inOrder)
 				++g_calOrder;
 		stages = kOrder[g_calOrder];
 		throat = stages == Heads::kStThroat;
+		logs::info("DeepFit: in-scene calibration - in order: starting with {} ({} of 5)", Heads::CalStageName(stages), g_calOrder + 1);
 	}
 	g_cal.stages = stages;
 	g_cal.throat = throat || stages == Heads::kStThroat;   // (the throat part needs its readings)
@@ -11698,6 +11738,12 @@ void DeepFit::FinishSceneCalibration()
 		g_cal.state = 3;
 		g_cal.status = "Stopped - he never had the shaft in his mouth.";
 	}
+}
+
+int DeepFit::SceneCalibrationStages()
+{
+	std::lock_guard lk(g_calLock);
+	return (g_cal.state == 1 || g_cal.state == 2) ? g_cal.stages : 0;
 }
 
 std::string DeepFit::CalibrationOrderText()

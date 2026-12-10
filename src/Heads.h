@@ -31,6 +31,7 @@ namespace Heads
 		int   nJaw = 0;
 		float teethClear = 0.0f;   // 1.2.16b: a beast's teeth stand at his lips - his upper lip and jaw kept this much further off the shaft
 		int   nFast = 0, nFastIn = 0;
+		bool  muzzle = false;   // 1.2.16z: a muzzle / snout / jaw bone was found on him
 		int   stages = 0x1F;            // 1.2.16z: which parts this run may change (CalStage bits) - the rest is left as it is   // 1.2.16z: readings taken on a fast stroke, and how many of them had a lip inside the shaft (the lips lagging)
 	};
 }
@@ -221,7 +222,7 @@ namespace Heads
 	// (each part's readings depend on the parts before it). Each part remembers how far off its lips were before its last change:
 	// if the next run of that part finds them further off, it puts its own last change back
 	enum CalStage : int { kStJaw = 1, kStLips = 2, kStCorners = 4, kStThroat = 8, kStShaping = 16, kStAll = 31 };
-	struct StageStatus { int state = 0; std::string last; };   // state: 0 not run, 1 changed - needs another scene, 2 settled, 3 last change put back, 4 no readings
+	struct StageStatus { int state = 0; std::string last; int disp = 0; };   // state: 0 not run, 1 changed - needs another scene, 2 settled, 3 last change put back, 4 no readings. disp: 0 not run, 1 set by the full run, 2 just ran, 3 step skipped, 4 requires running again
 	StageStatus               CalStageStatus(std::size_t i, int stage);
 	const char*               CalStageName(int stage);
 	void                      ResetCalStages(std::size_t i);

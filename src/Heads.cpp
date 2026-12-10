@@ -2113,7 +2113,7 @@ namespace Heads
 			default: return none;
 			}
 		}
-		struct StageMem { int state = 0; float err = -1.0f; bool have = false; Config before; std::string last; };
+		struct StageMem { int state = 0; float err = -1.0f; bool have = false; Config before; std::string last; int disp = 0; };
 		std::map<std::string, std::array<StageMem, 5>> g_stageMem;   // by head file - this session
 		int stageIdx(int st) { return st == kStJaw ? 0 : st == kStLips ? 1 : st == kStCorners ? 2 : st == kStThroat ? 3 : 4; }
 	}
@@ -2139,6 +2139,7 @@ namespace Heads
 		const auto& m = it->second[stageIdx(st)];
 		out.state = m.state;
 		out.last = m.last;
+		out.disp = m.disp;
 		return out;
 	}
 	void ResetCalStages(std::size_t i)
@@ -2224,6 +2225,10 @@ namespace Heads
 			c.upperLipDown = std::min(c.upperLipDown, kSnoutLipDown);
 			c.upperLipClose = std::min(c.upperLipClose, kSnoutLipClose);
 		}
+		// 1.2.16z: a head without a muzzle (no muzzle / snout / jaw bone found on him) - calibration never lifts his upper lip up off his teeth (below 0); read pressed into
+		// the shaft run after run it went to -0.53 and his upper lip stood up above the shaft. (Set lower by hand, it is left.)
+		if (!th.muzzle && c.upperJawDown <= 0.0f && c.upperLipDown < 0.0f && c.upperLipDown < before.upperLipDown)
+			c.upperLipDown = std::min(before.upperLipDown, 0.0f);
 		// 1.2.16b: this head's floor ("UpperLipMin": a Khajiit's upper lip pulled down less than 1.6 left his teeth bare above
 		// the shaft) - never set below it
 		if (c.upperLipDown < c.upperLipMin)
@@ -2303,7 +2308,9 @@ namespace Heads
 				// through his cheeks)
 				c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * eC), 1.0f, 4.0f);
 				if (c.cornerCloseMax > 0.0f)
-					c.cornerCloseMax = std::clamp(c.cornerCloseMax + std::max(eC, -st), 0.3f, 5.0f);
+					// (1.2.16z: never below 1 by calibration - read inside the shaft run after run (a full rolled-out lip
+					// counted as his corners), it went 1.45 -> 0.87 -> 0.30 and his corners hardly closed at all)
+					c.cornerCloseMax = std::clamp(c.cornerCloseMax + std::max(eC, -st), th.muzzle ? 0.3f : std::min(1.0f, before.cornerCloseMax), 5.0f);
 			}
 		}
 		// 1.2.16z: the lips lagging behind the shaft - on fast strokes a lip read inside it more than 15% of the time: they follow
@@ -2351,6 +2358,20 @@ namespace Heads
 			if (th.on && (th.nPre >= 30 || th.nPoke >= 30)) errOf[3] = (th.nPre >= 30 ? std::max(th.pre, 0.0f) : 0.0f) + (th.nPoke >= 30 ? std::max(th.poke, 0.0f) : 0.0f);
 			if (std::fabs(gapUp) < far6) errOf[4] = absE(gapUp, tgtU);
 			auto& mem = g_stageMem[h.file];
+			// where each part stands, for the Calibrate page: a full run sets them all; a part run by itself has just run, the
+			// parts before it not run by themselves were skipped, and the parts after it that had run need running again
+			if (th.stages == kStAll)
+				for (auto& m : mem) m.disp = 1;
+			else {
+				int k = -1;
+				for (int st : { kStJaw, kStLips, kStCorners, kStThroat, kStShaping }) if (th.stages == st) k = stageIdx(st);
+				if (k >= 0)
+					for (int j = 0; j < 5; ++j) {
+						if (j == k) mem[j].disp = 2;
+						else if (j < k && mem[j].disp != 2 && mem[j].disp != 4) mem[j].disp = 3;
+						else if (j > k && (mem[j].disp == 2 || mem[j].disp == 3)) mem[j].disp = 4;
+					}
+			}
 			for (int st : { kStJaw, kStLips, kStCorners, kStThroat, kStShaping }) {
 				const auto& fs = stageFields(st);
 				auto&       m = mem[stageIdx(st)];
@@ -2433,6 +2454,13 @@ namespace Heads
 			jawNote += " His corners sit beside the shaft (a beast's mouth) - they were not closed in harder.";
 		if (c.upperLipMin > -2.0f)
 			jawNote += std::format(" Upper lip pulled down kept at {:.2f} or more (this head's floor).", c.upperLipMin);
+		if (th.stages != kStAll) {   // 1.2.16z: which parts this run was for
+			std::string parts;
+			for (int st : { kStJaw, kStLips, kStCorners, kStThroat, kStShaping })
+				if (th.stages & st) parts += std::string(parts.empty() ? "" : ", ") + CalStageName(st);
+			report = "[" + parts + " only] " + report;
+		} else
+			report = "[all parts at once] " + report;
 		report += jawNote + thNote + stageNote + sane;
 		logs::info("DeepFit: in-scene calibration - {}", report);
 		return true;

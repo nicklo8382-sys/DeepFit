@@ -132,7 +132,8 @@ namespace DeepFit
 	std::string ShapingNowText();   // 1.2.16: the kind of shaft DeepFit reads in his mouth (the console pick, else you) and the row in use   // 1.2.16: the actor picked in the console (0: none) and his name
 	int         CalibrationTargetProfile();  // his head profile (-1: none)
 	void        StartSceneCalibration(bool throat = false, int stages = 31, bool inOrder = false);   // 1.2.16 throat: the throat's settings too; 1.2.16z stages: which parts (Heads::CalStage bits); inOrder: the parts one after another, a scene each
-	std::string CalibrationOrderText();   // 1.2.16z: where "Calibrate all, in order" is ("" when not running)
+	std::string CalibrationOrderText();
+	int         SceneCalibrationStages();   // 1.2.16z: the parts being watched now (0: none)   // 1.2.16z: where "Calibrate all, in order" is ("" when not running)
 	void        FinishSceneCalibration();   // 1.2.16: use what has been seen so far
 	void        CancelSceneCalibration();
 	bool        SceneCalibrationRunning();
