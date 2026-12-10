@@ -1047,9 +1047,6 @@ namespace DeepFit::Menu
 				Help("The schlong's shape (ridged, segmented, flared, knotted) comes from Anatomica when it is installed (the same shape its belly bulge uses), otherwise DeepFit finds it itself - see Info, \"Schlong shapes\".");
 				ch |= Slider("Thinner just under the chin", &c.throatChinEase, 0.0f, 1.0f, "%.2f");
 				Help("The bulge starts thin right under his chin and grows to its full size over the first few units down his throat, so his chin and the swelling below it don't fold into a notch as his jaw opens. 0 = full size right under the chin.");
-				ch |= Slider("Down his chest (Anatomica)", &c.chestBulge, 0.0f, 2.0f, "x%.2f");
-				Help("Past the neck seam the bulge carries on down his chest - a long one (a horse's) shows all the way down. Needs Anatomica and its body built in BodySlide (its \"Anatomica Oral Bulge\" sliders). This many times the throat's bulge; 0 = off (the default: the body updates a moment after the head, so the neck seam can show a step).");
-				ch |= Slider("Down his chest, at most", &c.chestBulgeMax, 0.5f, 9.0f, "%.1f units");
 			}
 			Section("Extra push");
 			ch |= Check("Now and then it goes deeper", &c.extraPush);

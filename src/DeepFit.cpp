@@ -230,6 +230,10 @@ namespace
 	// value DeepFit works out for them (in units x 100) is sent as a third, so a big bulge no longer hits MFEE's limit of
 	// 100 (all shapes looked the same, flattened at 1 unit)
 	constexpr float kThroatScale = 3.0f;
+	// 1.2.16z: the chest bulge (Anatomica's body sliders past the neck seam) is retired - the body is rebuilt a moment after
+	// the head, so the two never met at the seam. Off for good (its menu sliders are gone; a ChestBulge left in an ini is
+	// ignored); a bulge an older version left on a man's body is still cleared once, the first time he is fitted
+	constexpr bool kChestBulgeOn = false;
 	// 1.2.16d: MFEE's own Max (its MuFacialExpressionExtended.ini) - no morph goes past it. The throat's swelling families are 3
 	// units at 100, so with MFEE's default 100 a bulge stops at 3 units; raise MFEE's Max (300 = 9 units) for a bigger one.
 	float mfeeMax()
@@ -3250,7 +3254,7 @@ namespace
 				// behind the tip), rounded off over the last 3 units before the tip
 				r.chestTip = tip;
 				float chestReach[8] = {};   // 1.2.16z: how far the shaft is past each chest section (for the follow-on below)
-				if (g_anatomica && cfg.chestBulge > 0.0f && tip > 0.0f) {
+				if (kChestBulgeOn && g_anatomica && cfg.chestBulge > 0.0f && tip > 0.0f) {
 					const float seam = cfg.throatFrom + kBands * cfg.throatBand;
 					const bool  flare = g_clock - r.shapeAt < 5.0 && r.shape == 3 && cfg.shapeFlare > 0.0f;
 					for (int k = 0; k < 8; ++k) {
@@ -3292,7 +3296,7 @@ namespace
 					// third), the last fill band (0.9 units at 100) and the swelling's spread across (0.8 units at 100, a third))
 					const float wideT = want[kWide0 + kBands - 1] / 100.0f * want[kBand0 + kBands - 1];
 					const float last = want[kBand0 + kBands - 1] / 100.0f + 0.9f * want[kFill0 + kBands - 1] / 100.0f + 0.8f * wideT / 300.0f;
-					if (g_anatomica && cfg.chestBulge > 0.0f) {
+					if (kChestBulgeOn && g_anatomica && cfg.chestBulge > 0.0f) {
 						if (last > r.chestWant[0] || g_clock - r.chestWantAt > 0.25) {
 							if (g_clock - r.chestWantAt > 0.25)
 								for (float& c : r.chestWant) c = 0.0f;
@@ -3552,8 +3556,12 @@ namespace
 					else if (spec.kind == Kind::Lip && r.dir(i).z > 0.0f && inMouth && cfg.upperLipDown > 0.0f)
 						target[i] = std::min(target[i] - cfg.upperLipDown * (i == kUpperCenter ? 1.0f : 0.6f), mx);
 					// 0.4.1: and the lower lip up (the jaw morph drops it further than the shaft needs)
-					if (spec.kind == Kind::Lip && r.dir(i).z < 0.0f && inMouth && cfg.lowerLipUp > 0.0f)
-						target[i] -= cfg.lowerLipUp * (i == kBottomCenter ? 1.0f : 0.85f);   // (1.2.16: was 0.6 at the sides - the middle alone pushed up folded the lip)
+					// (1.2.16z: only as far as his jaw has really opened yet - it makes up for the jaw dropping the lip too far, and
+					// pushed up in full while the jaw shape was still on its way, it pushed the lower lip into the shaft)
+					if (spec.kind == Kind::Lip && r.dir(i).z < 0.0f && inMouth && cfg.lowerLipUp > 0.0f) {
+						const float seenK = r.morph[0] > 1.0f ? std::clamp(r.jawSeen / r.morph[0], 0.0f, 1.0f) : 1.0f;
+						target[i] -= cfg.lowerLipUp * (i == kBottomCenter ? 1.0f : 0.85f) * seenK;   // (1.2.16: was 0.6 at the sides - the middle alone pushed up folded the lip)
+					}
 				} else {
 					target[i] = sMax > -1e8f ? std::clamp(sMax + cfg.lipMargin + cfg.stretch - sRest, 0.0f, mx) : 0.0f;
 					if (inMouth)
@@ -4603,7 +4611,7 @@ namespace
 		}
 		// 1.2.16z: the chest bulge is off by default now - one saved on his body by an earlier version (the morphs are kept with
 		// the save) is cleared once, the first time he is fitted
-		if (!r.chestCleared && act && g_anatomica && cfg.chestBulge <= 0.0f) {
+		if (!r.chestCleared && act && g_anatomica && (!kChestBulgeOn || cfg.chestBulge <= 0.0f)) {
 			r.chestCleared = true;
 			for (float& c : r.chestSent) c = 1.0f;   // (sent as 0 below, once)
 			any = true;
