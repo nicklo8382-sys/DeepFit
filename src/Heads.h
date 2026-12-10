@@ -30,6 +30,7 @@ namespace Heads
 		float jawGap = 0.0f;
 		int   nJaw = 0;
 		float teethClear = 0.0f;   // 1.2.16b: a beast's teeth stand at his lips - his upper lip and jaw kept this much further off the shaft
+		int   nFast = 0, nFastIn = 0;   // 1.2.16z: readings taken on a fast stroke, and how many of them had a lip inside the shaft (the lips lagging)
 	};
 }
 struct RigBone

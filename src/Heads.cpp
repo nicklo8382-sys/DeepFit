@@ -2147,6 +2147,16 @@ namespace Heads
 			c.upperLipDown = std::clamp(c.upperLipDown + 0.7f * eU, -2.0f, 3.0f);
 			if (eU > 0.0f) c.upperLipClose = std::clamp(c.upperLipClose * (1.0f + 0.5f * eU), 1.0f, 3.0f);
 		}
+		// 1.2.16z: "Upper lip: pushed down onto the shaft" - the upper lip still standing off the shaft once its bones are pulled
+		// down about as far as they go: the forced push down takes the rest (half the gap a run); pressed into the shaft with
+		// the push on: the push eases off first, before the lip's own settings
+		if (!wrapped && c.upperJawDown <= 0.0f) {
+			const float downNow = c.upperLipOntoDown >= 0.0f ? c.upperLipOntoDown : 0.6f * c.upperLipOnto;
+			if (eU > tol && c.upperLipDown >= 2.5f)
+				c.upperLipOntoDown = std::clamp(downNow + std::min(0.5f * eU, 0.5f * st), 0.0f, 3.0f);
+			else if (eU < -tol && downNow > 0.0f)
+				c.upperLipOntoDown = std::clamp(downNow + std::max(0.5f * eU, -0.5f * st), 0.0f, 3.0f);
+		}
 		// 1.2.16b: a beast's maw - its teeth and gum stand right behind his upper lip: pushed up further than this it rose
 		// past them and his gum showed through his lip (a Khajiit's)
 		if (th.teethClear > 0.0f && c.upperLipMax > 1.3f)
@@ -2211,6 +2221,10 @@ namespace Heads
 				// flap). Left as they are)
 				cornersBeside = true;
 			} else if (eC > 0.0f) {   // the corners stand off the shaft's sides: closed in harder (a rigged head's carry more of their bone)
+				// 1.2.16z: closing as hard as they go (x3 or more) and still off its sides: "Corners drawn in round the shaft"
+				// draws his face's corners in the rest (a person's mouth: an O round the shaft, not a pointed oval)
+				if (c.cornerClose >= 3.0f && th.teethClear <= 0.0f)
+					c.cornerPull = std::clamp(c.cornerPull + std::min(0.5f * eC, 0.5f * st), 0.0f, 2.0f);
 				c.cornerClose = std::clamp(c.cornerClose * (1.0f + 0.4f * eC), 1.0f, 4.0f);
 				// (1.2.16b: and may close in further - "Corners close in at most" was what held a Khajiit's corners out)
 				if (c.cornerCloseMax > 0.0f)
@@ -2222,6 +2236,8 @@ namespace Heads
 					if (c.cornerCloseMax > 0.0f) c.cornerCloseMax = std::min(c.cornerCloseMax, 2.0f);
 				}
 				// (1.2.16b: a rigged head's corner strength is left as part 1 set it - raised here it went to 2, past the shaft)
+			} else if (c.cornerPull > 0.0f && th.teethClear <= 0.0f) {   // 1.2.16z: pressed in with them drawn in: that eases off first
+				c.cornerPull = std::clamp(c.cornerPull + std::max(0.5f * eC, -0.5f * st), 0.0f, 2.0f);
 			} else {   // inside its sides: they close in less hard (and less far)
 				// (1.2.16b: not "Corners spread units" any more - that is the head's own shape, measured in step 2: lowered
 				// here (2.27 -> 1.7 on High Poly Head's man) the corners spread so far the inside of the mouth came out
@@ -2231,6 +2247,10 @@ namespace Heads
 					c.cornerCloseMax = std::clamp(c.cornerCloseMax + std::max(eC, -st), 0.3f, 5.0f);
 			}
 		}
+		// 1.2.16z: the lips lagging behind the shaft - on fast strokes a lip read inside it more than 15% of the time: they follow
+		// faster ("Smooth speed" up a quarter, at most 60)
+		if (th.nFast >= 20 && th.nFastIn * 100 > th.nFast * 15)
+			c.smoothSpeed = std::clamp(c.smoothSpeed * 1.25f, 5.0f, 60.0f);
 		// 1.2.16: the throat (when ticked). Poking out just before the swelling starts: it starts sooner (Throat starts at,
 		// down). Poking out along the swelling: it swells more per unit of shaft (and may swell further). The skin standing
 		// well clear of the shaft (over a unit): it swells less. A step at a time, like the lips.
@@ -2261,6 +2281,12 @@ namespace Heads
 		auto note = [&](const char* n, float a, float b) { if (std::fabs(a - b) > 0.005f) ch += std::format("{}{} {:.2f} -> {:.2f}", ch.empty() ? "" : ", ", n, a, b); };
 		note("Jaw units", before.jawUnits, c.jawUnits);
 		note("Upper lip pulled down", before.upperLipDown, c.upperLipDown);
+		if (c.cornerPull != before.cornerPull)   // 1.2.16z
+			note("Corners drawn in round the shaft", before.cornerPull, c.cornerPull);
+		if (c.smoothSpeed != before.smoothSpeed)
+			note("How fast the lips follow", before.smoothSpeed, c.smoothSpeed);
+		if (c.upperLipOntoDown != before.upperLipOntoDown)   // 1.2.16z
+			note("Upper lip: pushed down onto the shaft", before.upperLipOntoDown >= 0.0f ? before.upperLipOntoDown : 0.6f * before.upperLipOnto, c.upperLipOntoDown);
 		note("Upper lip closes", before.upperLipClose, c.upperLipClose);
 		note("Upper lip: furthest it moves", before.upperLipMax, c.upperLipMax);
 		note("Upper jaw tilts down", before.upperJawDown, c.upperJawDown);
