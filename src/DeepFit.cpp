@@ -3904,9 +3904,10 @@ namespace
 			if (r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner)   // 0.4.0: the lips drag with the stroke
 				offWorld = offWorld + Y * (r.drag * (r.specs[i].kind == Kind::Corner ? 0.4f : 1.0f));
 			// 1.2.16z: "Upper lip: forward and down onto the shaft" - forced on top of the fitting (eased in with the depth)
-			if (cfg.upperLipOnto > 0.0f && r.specs[i].kind == Kind::Lip && r.dir(i).z > 0.0f && r.full) {
-				const float on = cfg.upperLipOnto * std::clamp(r.depthK * 2.0f, 0.0f, 1.0f) * (i == kUpperCenter ? 1.0f : 0.6f);
-				offWorld = offWorld + Y * on - Z * (0.6f * on);
+			if ((cfg.upperLipOnto > 0.0f || cfg.upperLipOntoDown > 0.0f) && r.specs[i].kind == Kind::Lip && r.dir(i).z > 0.0f && r.full) {
+				const float kOn = std::clamp(r.depthK * 2.0f, 0.0f, 1.0f) * (i == kUpperCenter ? 1.0f : 0.6f);
+				const float down = cfg.upperLipOntoDown >= 0.0f ? cfg.upperLipOntoDown : 0.6f * cfg.upperLipOnto;
+				offWorld = offWorld + Y * (cfg.upperLipOnto * kOn) - Z * (down * kOn);
 			}
 			if (waveOff[i] != 0.0f)   // 1.2.16: the ripple - out along the mouth and a little out from the shaft (rolled)
 				offWorld = offWorld + Y * waveOff[i] + (X * d.x + Y * d.y + Z * d.z) * (0.35f * waveOff[i]);
@@ -4296,6 +4297,12 @@ namespace
 			for (std::uint32_t i = 0; i < fg->phenomeKeyFrame.count; ++i)
 				if (static_cast<int>(i) != f.ph)
 					fg->phenomeKeyFrame.SetValue(i, fg->phenomeKeyFrame.values[i] * (1.0f - f.held));
+		// 1.2.16z: and the expressions that open the mouth (fear, surprise, the shout - OStim switches his mood every few seconds,
+		// and Surprise at 0.6 opened his lips off the shaft) kept to a quarter; the others (happy, sad...) left as they are
+		if (f.held > 0.0f && fg->expressionKeyFrame.values)
+			for (std::uint32_t i : { 1u, 4u, 9u, 12u, 16u })
+				if (i < fg->expressionKeyFrame.count)
+					fg->expressionKeyFrame.SetValue(i, fg->expressionKeyFrame.values[i] * (1.0f - 0.75f * f.held));
 		f.on = f.wanted || f.ph >= 0 || f.teethOn || f.held > 0.0f;
 		if (!f.on) {   // given back: forget him
 			g_face.erase(it);
@@ -10758,11 +10765,8 @@ namespace
 	{
 		if (!act || r.cornerPullTried || r.beardHead.tri.empty() || !r.beardHead.geo || cfgOf(r).cornerPull <= 0.0f || g_clock < r.lipShapesNext)
 			return;
-		bool snout = false;
-		for (int i = 0; i < r.nspecs(); ++i)
-			snout = snout || r.specs[i].name.rfind("Muzzle", 0) == 0;
-		if (!snout)
-			return;
+		// 1.2.16z: every head now, not only snouts - on a human mouth it draws the corners in along the lips towards their
+		// front, so the mouth closes round the shaft in an O instead of a pointed oval (the slider is 0 unless set)
 		r.cornerPullTried = true;
 		static std::unordered_set<std::string> done;
 		const std::string tri = lowerPath(r.beardHead.tri);

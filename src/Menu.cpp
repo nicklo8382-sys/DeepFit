@@ -835,11 +835,15 @@ namespace DeepFit::Menu
 			ch |= Slider("Lips pressed onto the shaft", &c.lipPress, 0.0f, 1.0f, "%.2f units");
 			Help("The lips' inner edges drawn in onto the shaft where they touch it, so they grip it instead of standing off it with a gap. 0 = off.");
 			ch |= Slider("Upper lip drawn along on the pull-out", &c.upperLipDrag, 0.0f, 1.0f, "%.2f units");
-			ch |= Slider("Upper lip: forward and down onto the shaft", &c.upperLipOnto, 0.0f, 3.0f, "%.2f units");
-			Help("While the shaft is in, his upper lip is pushed out along the shaft and down onto it by this much, on top of the fitting - to aim it where you want it. Forced: too much and it goes into the shaft.");
+			ch |= Slider("Upper lip: pushed forward along the shaft", &c.upperLipOnto, 0.0f, 3.0f, "%.2f units");
+			Help("While the shaft is in, his upper lip is pushed out along the shaft by this much, on top of the fitting (its middle the most, the sides 60%). Forced - aim it with the slider below.");
+			ch |= Slider("Upper lip: pushed down onto the shaft", &c.upperLipOntoDown, -1.0f, 3.0f, c.upperLipOntoDown < 0.0f ? "with the forward push" : "%.2f units");
+			Help("... and down onto it by this much. Leftmost = 0.6 x the forward push. Too much and it goes into the shaft (\"Lips never lag into the shaft\" on the Info page does not hold this one back).");
 			Help("As the shaft pulls back, the upper lip is drawn forward along it (the lower lip already rolls out with \"Lips drag with the stroke\"); stronger the faster the stroke. 0 = off.");
 			ch |= Slider("Creases at the corners", &c.cornerStrain, 0.0f, 1.0f, "%.2f");
 			Help("Fine creases fan out from the corners as they are spread wide round a big one. 0 = off.");
+			ch |= Slider("Corners drawn in round the shaft", &c.cornerPull, 0.0f, 2.0f, "%.2f");   // 1.2.16
+			Help("Draws the skin round each corner of his mouth forward and in towards the front of his lips (a shape DeepFit makes for his face on this PC the first time he is in a scene). On a snout it brings the far-back corners onto the shaft; on a human mouth it rounds the mouth into an O round the shaft instead of a pointed oval. 0 = off. Works on any head, rigged ones (COR...) too.");
 
 			// 1.2.16b: a snout's own settings, together - shown only for a head with Muzzle bones (Argonian, Khajiit); a
 			// person's head has none of the shapes or bones they move
@@ -848,8 +852,6 @@ namespace DeepFit::Menu
 				ImGuiMCP::TextDisabled("%s", T("Only snouts (heads with Muzzle bones and their own shapes) - other heads ignore these."));
 			ch |= Slider("Upper jaw tilts down", &c.upperJawDown, 0.0f, 1.0f, "%.2f");
 			Help("A beast's whole upper snout tilts down onto the shaft as the jaw opens (1 = 10 degrees, about 1.8 units at the tip of an Argonian's). Only heads with DeepFit's DF_UpperJawDown shape (the Argonian High Poly Head) - others ignore it.");
-			ch |= Slider("Corners pulled forward", &c.cornerPull, 0.0f, 2.0f, "%.2f");   // 1.2.16
-			Help("A snout's lip corners sit far back along the jaw, where its own shapes barely reach. DeepFit makes his face a shape of its own (DF_CornerPull, made on this PC the first time he is in a scene, from his own face) that draws the skin round each corner forward towards the front of his lips - as far as his corners are meant to close in, times this. 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - it finds which heads are snouts by them, but the shape itself is a shape. [Shape: works on any head, rigged-only heads (COR...) too.]");
 			ch |= Slider("Lips wrap round the shaft", &c.lipWrap, 0.0f, 1.0f, "%.2f");   // 1.2.16b
 			Help("The front of a snout's lips closes round the shaft in a ring the shaft's own size (plus \"Lip margin\") - thin or thick, it never closes past it. Comes in as the shaft goes in. Needs the head's own wrap shapes: the Argonian High Poly Heads have them; other heads ignore it. Keep \"Lips round forward\" low with it (that lifts the upper lip).");
 			ch |= Slider("Lips zip shut behind it", &c.lipZip, 0.0f, 1.0f, "%.2f");   // 1.2.16b
@@ -2194,246 +2196,265 @@ namespace DeepFit::Menu
 
 		}
 
+		// 1.2.16z: in drop-downs by what each is for (it had grown into one long list)
 		void __stdcall DrawInfo()
 		{
 			auto& c = Config::get();
 			bool  ch = false;
-			ImGuiMCP::TextWrapped("%s", T("DeepFit moves the mouth of every actor whose head has DeepFit's mouth bones to fit the shaft in it. Changes apply at once and are saved to DeepFit.ini."));
-			ch |= Check("Enabled", &c.enabled);
-			bool women = !c.malesOnly;
-			if (Check("Women's heads too", &women)) {
-				c.malesOnly = !women;
-				ch = true;
-			}
-			Help("Also fits women whose head is built for DeepFit (its mouth bones, weights and throat morphs) - High Poly Head's women with DeepFit's head - with their own settings: their head's drop-down at the bottom of each page. Off: only men's mouths.");
-			ch |= Check("Only in OStim / SexLab scenes", &c.sceneOnly);
-			Help("On: DeepFit only works on actors in an OStim or SexLab scene (and for a few seconds after, while the mouth closes) - nobody else is looked at, which keeps it light. Off: any mouth with a partner close by is fitted (other scene mods, the test page aside).");
-			ch |= Check("Guess unknown skeletons", &c.guessRigs);
-			Help("A partner whose skeleton DeepFit does not know: his schlong bones are found from their names (Penis, Dick, Cock, Genital, Shaft, Knot, or the short \"XD 2\" style many rigs use).");
-			ch |= Check("Read his schlong where PPA aims it", &c.readAfterPpa);
-			Help("PPA bends his schlong into the mouth after the animation, later in the frame than DeepFit runs. On: DeepFit reads it as the last frame ended (where PPA put it, as you see it). Off: as the animation has it (before PPA's aim) - a scene where it is clearly in his mouth but the mouth does not open needs this on.");
-			ch |= Check("Anything at his lips counts", &c.anyMeshAtLips);
-			Help("Last resort for a partner where nothing is found at all: any part of his mesh that reaches the lips opens the mouth and fills the throat. Heavier, and his body near the face can be read too - leave it off unless you need it.");
-			ch |= Slider("Shaft thickness when read from his bones", &c.boneShaftThick, 0.0f, 12.0f, c.boneShaftThick > 0.1f ? "%.1f units" : "as read");   // 1.2.16c
-			Help("When a partner's schlong mesh reads wrong (the log says \"the mesh reads wrong here, the bones are used\"), DeepFit builds the shaft round his bones at the thickness it measured. Set this to use your own thickness instead - for a big schlong addon whose mesh is not read. Partners whose mesh reads fine are not changed. 0 = as read.");
-			{   // 0.6.9q: the menu's language
-				static std::vector<std::string> langs;
-				static bool                     looked = false;
-				const std::string               cur = c.language.empty() ? std::string(T("Automatic (the game's)")) : (c.language == "English" ? std::string("English") : c.language);
-				ImGuiMCP::SetNextItemWidth(220.0f);
-				if (ImGuiMCP::BeginCombo(T("Language"), cur.c_str())) {
-					if (!looked) {
-						looked = true;
-						langs.clear();
-						std::error_code ec;
-						for (auto it = std::filesystem::directory_iterator("Data/SKSE/Plugins/DeepFit/Translations", ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
-							if (it->is_regular_file(ec) && it->path().extension() == ".ini")
-								langs.push_back(it->path().stem().string());
-						std::sort(langs.begin(), langs.end());
-					}
-					auto pick = [&](const std::string& l) {
-						c.language = l;
-						c.save();
-						g_trLoaded = false;   // read again with the new one, straight away
-					};
-					if (ImGuiMCP::Selectable(T("Automatic (the game's)"), c.language.empty()))
-						pick("");
-					if (ImGuiMCP::Selectable("English", c.language == "English"))
-						pick("English");
-					for (auto& l : langs)
-						if (ImGuiMCP::Selectable(l.c_str(), c.language == l))
-							pick(l);
-					ImGuiMCP::EndCombo();
-				} else
-					looked = false;
-				Help("The menu's language. Automatic: the game's own language (sLanguage in Skyrim.ini). English: always English. Or any translation in Data\\SKSE\\Plugins\\DeepFit\\Translations (Chinese.ini shows as Chinese) - add your own file there and it is listed. Changes at once.");
-			}
-			Section("What DeepFit found");
-			{
-				std::string race;
-				float       ago = 0.0f;
-				const std::string st = DeepFit::StatusText(&race, &ago);
-				if (st.empty())
-					ImGuiMCP::TextWrapped("%s", T("Nothing yet - it shows here once a shaft is in a fitted mouth."));
-				else {
-					ImGuiMCP::TextWrapped("%s", st.c_str());
-					if (ago > 1.0f)
-						ImGuiMCP::TextDisabled(T("(%.0f s ago)"), ago);
-				}
-				Help("How the last partner was read: a skeleton DeepFit knows, bones it guessed from their names (listed), or anything at his lips; and whether the shaft came from his mesh or was built round his bones. If a guessed one looks wrong, this is why.");
-				if (!race.empty()) {
-					float k = c.raceStrengthFor(race);
-					char  lbl[160];
-					std::snprintf(lbl, sizeof(lbl), "%s %s", T("Strength for"), race.c_str());
-					if (ImGuiMCP::SliderFloat(lbl, &k, 0.2f, 2.0f, "x%.2f")) {
-						c.setRaceStrength(race, k);
-						ch = true;
-					}
-					Help("Scales how wide the mouth opens and how much the throat bulges for every partner of this race (1 = as the sliders below say). Saved per race in DeepFit.ini (RaceStrength).");
-				}
-				if (!c.raceStrength.empty()) {
-					ImGuiMCP::TextDisabled("%s %s", T("Races set:"), c.raceStrength.c_str());
-					ImGuiMCP::SameLine();
-					if (ImGuiMCP::Button(T("Clear races"))) {
-						c.clearRaces();
-						ch = true;
-					}
-				}
-			}
-
-			Section("Heads");
-			{
-				const std::string mine = DeepFit::PlayerHeadText();
-				if (!mine.empty())
-					ImGuiMCP::TextWrapped("%s", mine.c_str());
-				auto& heads = Heads::All();
-				if (heads.empty())
-					ImGuiMCP::TextDisabled("%s", T("No head profiles - every head uses DeepFit's own bones and the settings above."));
-				// 1.2.5: in folders like the settings pages - DeepFit's own heads by kind, then the custom heads by type and mod
-				// (a load order can have dozens of found copies), each sorted by name
-				auto line = [](const HeadProfile& h) {
-					std::string who;
-					for (auto& r : h.races) who += (who.empty() ? "" : ", ") + r;
-					for (auto& m : h.meshes) who += (who.empty() ? "" : ", ") + m;
-					ImGuiMCP::BulletText("%s - %s (%zu %s)", h.name.c_str(), who.empty() ? "-" : who.c_str(), h.bones.size(), T("bones set"));
-				};
-				auto byName = [&](std::vector<std::size_t>& v) {
-					std::sort(v.begin(), v.end(), [&](std::size_t a, std::size_t b) { return heads[a].name < heads[b].name; });
-				};
-				int fi = 0;
-				for (const auto& group : Heads::Groups()) {
-					std::vector<std::size_t> in;
-					for (std::size_t i = 0; i < heads.size(); ++i)
-						if (!heads[i].hidden && heads[i].group == group)
-							in.push_back(i);
-					if (in.empty())
-						continue;
-					const std::string gl = std::string(T(group.c_str())) + " (" + std::to_string(in.size()) + ")###hlist" + std::to_string(fi++);
-					if (!ImGuiMCP::TreeNode(gl.c_str()))
-						continue;
-					if (group != Heads::kGroupCustom && group != Heads::kGroupCopies) {
-						byName(in);
-						for (auto i : in) line(heads[i]);
-					} else {
-						std::map<std::string, std::map<std::string, std::vector<std::size_t>>> tree;
-						for (auto i : in)
-							tree[heads[i].type.empty() ? std::string("Other") : heads[i].type][heads[i].source.empty() ? std::string("Added by hand") : heads[i].source].push_back(i);
-						for (auto& [type, bySrc] : tree) {
-							std::size_t n = 0;
-							for (auto& [src, v] : bySrc) n += v.size();
-							const std::string tl = std::string(T(type.c_str())) + " (" + std::to_string(n) + ")###hlt" + std::to_string(fi++);
-							if (!ImGuiMCP::TreeNode(tl.c_str()))
-								continue;
-							for (auto& [src, v] : bySrc) {
-								const std::string sl = src + " (" + std::to_string(v.size()) + ")###hls" + std::to_string(fi++);
-								if (!ImGuiMCP::TreeNode(sl.c_str()))
-									continue;
-								byName(v);
-								for (auto i : v) line(heads[i]);
-								ImGuiMCP::TreePop();
-							}
-							ImGuiMCP::TreePop();
-						}
-					}
-					ImGuiMCP::TreePop();
-				}
-				if (ImGuiMCP::Button(T("Reload head files")))
-					DeepFit::RequestHeadReload();
-				ImGuiMCP::SameLine();
-				if (ImGuiMCP::Button(T("Refresh my head")))
-					DeepFit::RequestPlayerRefresh();
-				Help("After changing race or head (RaceMenu): DeepFit lets go of your old head and finds your new one's bones, head profile and teeth again at once - no scene needed.");
-				{   // 1.2.16c: the files DeepFit made while playing (beards, guards, lip / corner shapes) - asked twice
-					static bool        ask = false;
-					static std::string done;
-					if (!ask) {
-						if (ImGuiMCP::Button(T("Remove the files DeepFit made")))
-							ask = true;
-					} else {
-						ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.6f, 0.3f, 1.0f }, "%s", T("Remove them?"));
-						ImGuiMCP::SameLine();
-						if (ImGuiMCP::SmallButton(T("Yes, remove"))) {
-							done = std::to_string(DeepFit::RemoveMadeFiles()) + " " + T("removed - restart the game; DeepFit makes them again as faces are seen.");
-							ask = false;
-						}
-						ImGuiMCP::SameLine();
-						if (ImGuiMCP::SmallButton(T("Cancel")))
-							ask = false;
-					}
-					if (!done.empty())
-						ImGuiMCP::TextWrapped("%s", done.c_str());
-					Help("The files DeepFit writes while you play (in MO2: your overwrite folder) - beards' expression files, face-part guards, the lip and corner shapes made for each head, and the lists naming them. Use it before uninstalling DeepFit, or as a reset if beards or face parts behave oddly. They are made again as characters are seen in scenes. Added head copies and their settings are kept. Missing files are also tidied out of the lists by themselves at each game start.");
-				}
-				Help("Each head DeepFit fits can have a profile: a file in Data\\SKSE\\Plugins\\DeepFit\\Heads. It names the races (or head meshes) it is for, the head's bones and which way each pushes, and keeps that head's own settings (the drop-downs at the bottom of each page). To add a head, copy one of the files, change it and press Reload - nothing needs compiling. Heads without a profile use the settings above.");
-			}
-
-			Section("Presets");
-			{   // 0.6.9q: for any head - the men's (human) or a head profile (the women's heads among them)
-				static int pick = -1;
-				auto&      heads = Heads::All();
-				if (pick >= static_cast<int>(heads.size()) || (pick >= 0 && heads[pick].hidden))
-					pick = -1;
-				auto label = [&](int i) {
-					if (i < 0)
-						return std::string(T("No-profile fallback (men)"));
-					const auto& h = heads[i];
-					return h.name + (h.sex == 1 ? std::string(T(" (women)")) : h.sex == -1 ? std::string(T(" (men and women)")) : std::string());
-				};
-				const std::string curLabel = label(pick);
-				ImGuiMCP::SetNextItemWidth(260.0f);
-				if (ImGuiMCP::BeginCombo(T("Head"), curLabel.c_str())) {
-					for (int i = -1; i < static_cast<int>(heads.size()); ++i) {
-						if (i >= 0 && heads[i].hidden)
-							continue;
-						const std::string l = label(i) + "##ph" + std::to_string(i);
-						if (ImGuiMCP::Selectable(l.c_str(), pick == i))
-							pick = i;
-					}
-					ImGuiMCP::EndCombo();
-				}
-				Help("Which head the presets below are for: the men's (human) heads, or one of the head profiles - the women's heads and the beast races. Default is that head's own defaults (as shipped); Subtle and Extreme the same steps softer and stronger.");
-				if (pick < 0) {
-					if (PresetsFor(c, false))
-						ch = true;
-				} else {
-					auto& h = heads[pick];
-					ImGuiMCP::PushID(2000 + pick);
-					if (PresetsFor(h.cfg, h.sex == 1))
-						h.cfg.save();
-					ImGuiMCP::PopID();
-				}
-			}
-			// (0.6.6: the general women's presets are not shown - see Page)
-
-			Section("Schlong shapes");
-			if (DeepFit::AnatomicaFound()) {
-				ImGuiMCP::TextWrapped("%s", T("Anatomica is installed: it tells DeepFit each schlong's shape (its compatibility files, menu choices and More Nasty Critters), so DeepFit's own detection stays off and the two never disagree."));
-			} else {
-				ch |= Check("Lips never lag into the shaft", &c.lipsNoClip);
-			Help("The lips open to clear the shaft straight away (a thick part arriving on a fast stroke went through them while they eased); they still ease when closing in.");
-			ch |= Check("Hold his mouth while it is full", &c.holdMouth);
-			Help("While the shaft is in, the scene's own mouth shapes (lip sync, a breath now and then) are held off his face - they moved his lips under DeepFit's fitting, and the lower lip went into the shaft.");
-			ch |= Check("Find each schlong's shape", &c.detectShapes);
-				Help("Without Anatomica, DeepFit finds the partner's schlong shape itself: a keyword on the schlong (DeepFit_Shape_Flared / _Knotted / _Ridged / _Segmented / _Tentacle / _Plain, or Anatomica's Anatomica_Shape_ ones), its name (horse, canine, knot, argonian, ...), then his race. What it found shows under \"What DeepFit found\".");
-			}
-
-			Section("Performance");   // 1.2.16
-			ch |= Slider("Fit every frame within", &c.farUpdate, 0.0f, 8000.0f, "%.0f units");
-			Help("Men further than this from the camera (not you) are fitted ten times a second instead of every frame - their mouths are too small on screen to tell. 0 = everyone every frame. 2000 is about 28 metres.");
-			ch |= Slider("Partners counted within", &c.maxPartnerDistance, 50.0f, 1000.0f, "%.0f units");   // 1.2.16 (MaxPartnerDistance)
-			Help("How far a partner's pelvis may be from his head and still count (his schlong is read). Bigger only for very large partners.");
-			{   // 1.2.16 (MorphLerpMs - a whole number)
-				float ms = static_cast<float>(c.morphLerpMs);
-				if (Slider("Face shape blend time", &ms, 0.0f, 200.0f, "%.0f ms")) {
-					c.morphLerpMs = static_cast<int>(std::lround(ms));
+			ImGuiMCP::TextWrapped("%s", T("Settings for every head. Each head's own settings are on the other pages, in its drop-down. Changes apply at once and are saved to DeepFit.ini."));
+			ImGuiMCP::Spacing();
+			if (ImGuiMCP::CollapsingHeader(T("General"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
+				ch |= Check("Enabled", &c.enabled);
+				bool women = !c.malesOnly;
+				if (Check("Women's heads too", &women)) {
+					c.malesOnly = !women;
 					ch = true;
 				}
+				Help("Also fits women whose head is built for DeepFit (its mouth bones, weights and throat morphs) - High Poly Head's women with DeepFit's head - with their own settings: their head's drop-down at the bottom of each page. Off: only men's mouths.");
+				ch |= Check("Only in OStim / SexLab scenes", &c.sceneOnly);
+				Help("On: DeepFit only works on actors in an OStim or SexLab scene (and for a few seconds after, while the mouth closes) - nobody else is looked at, which keeps it light. Off: any mouth with a partner close by is fitted (other scene mods, the test page aside).");
+				{   // 0.6.9q: the menu's language
+					static std::vector<std::string> langs;
+					static bool                     looked = false;
+					const std::string               cur = c.language.empty() ? std::string(T("Automatic (the game's)")) : (c.language == "English" ? std::string("English") : c.language);
+					ImGuiMCP::SetNextItemWidth(220.0f);
+					if (ImGuiMCP::BeginCombo(T("Language"), cur.c_str())) {
+						if (!looked) {
+							looked = true;
+							langs.clear();
+							std::error_code ec;
+							for (auto it = std::filesystem::directory_iterator("Data/SKSE/Plugins/DeepFit/Translations", ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+								if (it->is_regular_file(ec) && it->path().extension() == ".ini")
+									langs.push_back(it->path().stem().string());
+							std::sort(langs.begin(), langs.end());
+						}
+						auto pick = [&](const std::string& l) {
+							c.language = l;
+							c.save();
+							g_trLoaded = false;   // read again with the new one, straight away
+						};
+						if (ImGuiMCP::Selectable(T("Automatic (the game's)"), c.language.empty()))
+							pick("");
+						if (ImGuiMCP::Selectable("English", c.language == "English"))
+							pick("English");
+						for (auto& l : langs)
+							if (ImGuiMCP::Selectable(l.c_str(), c.language == l))
+								pick(l);
+						ImGuiMCP::EndCombo();
+					} else
+						looked = false;
+					Help("The menu's language. Automatic: the game's own language (sLanguage in Skyrim.ini). English: always English. Or any translation in Data\\SKSE\\Plugins\\DeepFit\\Translations (Chinese.ini shows as Chinese) - add your own file there and it is listed. Changes at once.");
+				}
+				ch |= Check("Debug log", &c.debugLog);
+				Help("Writes what DeepFit does to DeepFit.log (SKSE logs folder) - for finding problems.");
+				ImGuiMCP::Spacing();
 			}
-			Help("How long MFEE blends each change of his mouth's shapes. Higher = smoother but a little behind.");
+			if (ImGuiMCP::CollapsingHeader(T("While his mouth is full"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
+				ch |= Check("Lips never lag into the shaft", &c.lipsNoClip);
+				Help("The lips open to clear the shaft straight away (a thick part arriving on a fast stroke went through them while they eased); they still ease when closing in.");
+				ch |= Check("Hold his mouth while it is full", &c.holdMouth);
+				Help("While the shaft is in, the scene's own mouth shapes (lip sync, a breath now and then) are held off his face, and the expressions that open the mouth (surprise, fear, shouting) are kept low - they moved his lips under DeepFit's fitting, and the lower lip went into the shaft. His eyes and brows still follow the scene's other expressions.");
+				ImGuiMCP::Spacing();
+			}
+			if (ImGuiMCP::CollapsingHeader(T("What DeepFit found"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
+				{
+					std::string race;
+					float       ago = 0.0f;
+					const std::string st = DeepFit::StatusText(&race, &ago);
+					if (st.empty())
+						ImGuiMCP::TextWrapped("%s", T("Nothing yet - it shows here once a shaft is in a fitted mouth."));
+					else {
+						ImGuiMCP::TextWrapped("%s", st.c_str());
+						if (ago > 1.0f)
+							ImGuiMCP::TextDisabled(T("(%.0f s ago)"), ago);
+					}
+					Help("How the last partner was read: a skeleton DeepFit knows, bones it guessed from their names (listed), or anything at his lips; and whether the shaft came from his mesh or was built round his bones. If a guessed one looks wrong, this is why.");
+					if (!race.empty()) {
+						float k = c.raceStrengthFor(race);
+						char  lbl[160];
+						std::snprintf(lbl, sizeof(lbl), "%s %s", T("Strength for"), race.c_str());
+						if (ImGuiMCP::SliderFloat(lbl, &k, 0.2f, 2.0f, "x%.2f")) {
+							c.setRaceStrength(race, k);
+							ch = true;
+						}
+						Help("Scales how wide the mouth opens and how much the throat bulges for every partner of this race (1 = as the sliders below say). Saved per race in DeepFit.ini (RaceStrength).");
+					}
+					if (!c.raceStrength.empty()) {
+						ImGuiMCP::TextDisabled("%s %s", T("Races set:"), c.raceStrength.c_str());
+						ImGuiMCP::SameLine();
+						if (ImGuiMCP::Button(T("Clear races"))) {
+							c.clearRaces();
+							ch = true;
+						}
+					}
+				}
 
-			Section("Other mods");
-			ImGuiMCP::TextWrapped("%s", T("Other mods can switch Mega mouth with a mod event: SendModEvent(\"DeepFit_MegaMouth\", \"\", 1.0) on, 0.0 off, -1.0 back to the setting here. \"DeepFit_Mouth\" the same for DeepFit opening the mouth at all."));
-			ch |= Check("Debug log", &c.debugLog);
+				ImGuiMCP::Spacing();
+			}
+			if (ImGuiMCP::CollapsingHeader(T("Reading his schlong"))) {
+				ch |= Check("Guess unknown skeletons", &c.guessRigs);
+				Help("A partner whose skeleton DeepFit does not know: his schlong bones are found from their names (Penis, Dick, Cock, Genital, Shaft, Knot, or the short \"XD 2\" style many rigs use).");
+				ch |= Check("Read his schlong where PPA aims it", &c.readAfterPpa);
+				Help("PPA bends his schlong into the mouth after the animation, later in the frame than DeepFit runs. On: DeepFit reads it as the last frame ended (where PPA put it, as you see it). Off: as the animation has it (before PPA's aim) - a scene where it is clearly in his mouth but the mouth does not open needs this on.");
+				ch |= Check("Anything at his lips counts", &c.anyMeshAtLips);
+				Help("Last resort for a partner where nothing is found at all: any part of his mesh that reaches the lips opens the mouth and fills the throat. Heavier, and his body near the face can be read too - leave it off unless you need it.");
+				ch |= Slider("Shaft thickness when read from his bones", &c.boneShaftThick, 0.0f, 12.0f, c.boneShaftThick > 0.1f ? "%.1f units" : "as read");   // 1.2.16c
+				Help("When a partner's schlong mesh reads wrong (the log says \"the mesh reads wrong here, the bones are used\"), DeepFit builds the shaft round his bones at the thickness it measured. Set this to use your own thickness instead - for a big schlong addon whose mesh is not read. Partners whose mesh reads fine are not changed. 0 = as read.");
+				if (DeepFit::AnatomicaFound()) {
+					ImGuiMCP::TextWrapped("%s", T("Anatomica is installed: it tells DeepFit each schlong's shape (its compatibility files, menu choices and More Nasty Critters), so DeepFit's own detection stays off and the two never disagree."));
+				} else {
+					ch |= Check("Find each schlong's shape", &c.detectShapes);
+					Help("Without Anatomica, DeepFit finds the partner's schlong shape itself: a keyword on the schlong (DeepFit_Shape_Flared / _Knotted / _Ridged / _Segmented / _Tentacle / _Plain, or Anatomica's Anatomica_Shape_ ones), its name (horse, canine, knot, argonian, ...), then his race. What it found shows under \"What DeepFit found\".");
+				}
+
+				ImGuiMCP::Spacing();
+			}
+			if (ImGuiMCP::CollapsingHeader(T("Heads"))) {
+				{
+					const std::string mine = DeepFit::PlayerHeadText();
+					if (!mine.empty())
+						ImGuiMCP::TextWrapped("%s", mine.c_str());
+					auto& heads = Heads::All();
+					if (heads.empty())
+						ImGuiMCP::TextDisabled("%s", T("No head profiles - every head uses DeepFit's own bones and the settings above."));
+					// 1.2.5: in folders like the settings pages - DeepFit's own heads by kind, then the custom heads by type and mod
+					// (a load order can have dozens of found copies), each sorted by name
+					auto line = [](const HeadProfile& h) {
+						std::string who;
+						for (auto& r : h.races) who += (who.empty() ? "" : ", ") + r;
+						for (auto& m : h.meshes) who += (who.empty() ? "" : ", ") + m;
+						ImGuiMCP::BulletText("%s - %s (%zu %s)", h.name.c_str(), who.empty() ? "-" : who.c_str(), h.bones.size(), T("bones set"));
+					};
+					auto byName = [&](std::vector<std::size_t>& v) {
+						std::sort(v.begin(), v.end(), [&](std::size_t a, std::size_t b) { return heads[a].name < heads[b].name; });
+					};
+					int fi = 0;
+					for (const auto& group : Heads::Groups()) {
+						std::vector<std::size_t> in;
+						for (std::size_t i = 0; i < heads.size(); ++i)
+							if (!heads[i].hidden && heads[i].group == group)
+								in.push_back(i);
+						if (in.empty())
+							continue;
+						const std::string gl = std::string(T(group.c_str())) + " (" + std::to_string(in.size()) + ")###hlist" + std::to_string(fi++);
+						if (!ImGuiMCP::TreeNode(gl.c_str()))
+							continue;
+						if (group != Heads::kGroupCustom && group != Heads::kGroupCopies) {
+							byName(in);
+							for (auto i : in) line(heads[i]);
+						} else {
+							std::map<std::string, std::map<std::string, std::vector<std::size_t>>> tree;
+							for (auto i : in)
+								tree[heads[i].type.empty() ? std::string("Other") : heads[i].type][heads[i].source.empty() ? std::string("Added by hand") : heads[i].source].push_back(i);
+							for (auto& [type, bySrc] : tree) {
+								std::size_t n = 0;
+								for (auto& [src, v] : bySrc) n += v.size();
+								const std::string tl = std::string(T(type.c_str())) + " (" + std::to_string(n) + ")###hlt" + std::to_string(fi++);
+								if (!ImGuiMCP::TreeNode(tl.c_str()))
+									continue;
+								for (auto& [src, v] : bySrc) {
+									const std::string sl = src + " (" + std::to_string(v.size()) + ")###hls" + std::to_string(fi++);
+									if (!ImGuiMCP::TreeNode(sl.c_str()))
+										continue;
+									byName(v);
+									for (auto i : v) line(heads[i]);
+									ImGuiMCP::TreePop();
+								}
+								ImGuiMCP::TreePop();
+							}
+						}
+						ImGuiMCP::TreePop();
+					}
+					if (ImGuiMCP::Button(T("Reload head files")))
+						DeepFit::RequestHeadReload();
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::Button(T("Refresh my head")))
+						DeepFit::RequestPlayerRefresh();
+					Help("After changing race or head (RaceMenu): DeepFit lets go of your old head and finds your new one's bones, head profile and teeth again at once - no scene needed.");
+					{   // 1.2.16c: the files DeepFit made while playing (beards, guards, lip / corner shapes) - asked twice
+						static bool        ask = false;
+						static std::string done;
+						if (!ask) {
+							if (ImGuiMCP::Button(T("Remove the files DeepFit made")))
+								ask = true;
+						} else {
+							ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.6f, 0.3f, 1.0f }, "%s", T("Remove them?"));
+							ImGuiMCP::SameLine();
+							if (ImGuiMCP::SmallButton(T("Yes, remove"))) {
+								done = std::to_string(DeepFit::RemoveMadeFiles()) + " " + T("removed - restart the game; DeepFit makes them again as faces are seen.");
+								ask = false;
+							}
+							ImGuiMCP::SameLine();
+							if (ImGuiMCP::SmallButton(T("Cancel")))
+								ask = false;
+						}
+						if (!done.empty())
+							ImGuiMCP::TextWrapped("%s", done.c_str());
+						Help("The files DeepFit writes while you play (in MO2: your overwrite folder) - beards' expression files, face-part guards, the lip and corner shapes made for each head, and the lists naming them. Use it before uninstalling DeepFit, or as a reset if beards or face parts behave oddly. They are made again as characters are seen in scenes. Added head copies and their settings are kept. Missing files are also tidied out of the lists by themselves at each game start.");
+					}
+					Help("Each head DeepFit fits can have a profile: a file in Data\\SKSE\\Plugins\\DeepFit\\Heads. It names the races (or head meshes) it is for, the head's bones and which way each pushes, and keeps that head's own settings (the drop-downs at the bottom of each page). To add a head, copy one of the files, change it and press Reload - nothing needs compiling. Heads without a profile use the settings above.");
+				}
+
+				ImGuiMCP::Spacing();
+			}
+			if (ImGuiMCP::CollapsingHeader(T("Presets"))) {
+				{   // 0.6.9q: for any head - the men's (human) or a head profile (the women's heads among them)
+					static int pick = -1;
+					auto&      heads = Heads::All();
+					if (pick >= static_cast<int>(heads.size()) || (pick >= 0 && heads[pick].hidden))
+						pick = -1;
+					auto label = [&](int i) {
+						if (i < 0)
+							return std::string(T("No-profile fallback (men)"));
+						const auto& h = heads[i];
+						return h.name + (h.sex == 1 ? std::string(T(" (women)")) : h.sex == -1 ? std::string(T(" (men and women)")) : std::string());
+					};
+					const std::string curLabel = label(pick);
+					ImGuiMCP::SetNextItemWidth(260.0f);
+					if (ImGuiMCP::BeginCombo(T("Head"), curLabel.c_str())) {
+						for (int i = -1; i < static_cast<int>(heads.size()); ++i) {
+							if (i >= 0 && heads[i].hidden)
+								continue;
+							const std::string l = label(i) + "##ph" + std::to_string(i);
+							if (ImGuiMCP::Selectable(l.c_str(), pick == i))
+								pick = i;
+						}
+						ImGuiMCP::EndCombo();
+					}
+					Help("Which head the presets below are for: the men's (human) heads, or one of the head profiles - the women's heads and the beast races. Default is that head's own defaults (as shipped); Subtle and Extreme the same steps softer and stronger.");
+					if (pick < 0) {
+						if (PresetsFor(c, false))
+							ch = true;
+					} else {
+						auto& h = heads[pick];
+						ImGuiMCP::PushID(2000 + pick);
+						if (PresetsFor(h.cfg, h.sex == 1))
+							h.cfg.save();
+						ImGuiMCP::PopID();
+					}
+				}
+				ImGuiMCP::Spacing();
+			}
+			if (ImGuiMCP::CollapsingHeader(T("Performance"))) {
+				ch |= Slider("Fit every frame within", &c.farUpdate, 0.0f, 8000.0f, "%.0f units");
+				Help("Men further than this from the camera (not you) are fitted ten times a second instead of every frame - their mouths are too small on screen to tell. 0 = everyone every frame. 2000 is about 28 metres.");
+				ch |= Slider("Partners counted within", &c.maxPartnerDistance, 50.0f, 1000.0f, "%.0f units");   // 1.2.16 (MaxPartnerDistance)
+				Help("How far a partner's pelvis may be from his head and still count (his schlong is read). Bigger only for very large partners.");
+				{   // 1.2.16 (MorphLerpMs - a whole number)
+					float ms = static_cast<float>(c.morphLerpMs);
+					if (Slider("Face shape blend time", &ms, 0.0f, 200.0f, "%.0f ms")) {
+						c.morphLerpMs = static_cast<int>(std::lround(ms));
+						ch = true;
+					}
+				}
+				Help("How long MFEE blends each change of his mouth's shapes. Higher = smoother but a little behind.");
+
+				ImGuiMCP::Spacing();
+			}
+			if (ImGuiMCP::CollapsingHeader(T("For other mods"))) {
+				ImGuiMCP::TextWrapped("%s", T("Other mods can switch Mega mouth with a mod event: SendModEvent(\"DeepFit_MegaMouth\", \"\", 1.0) on, 0.0 off, -1.0 back to the setting here. \"DeepFit_Mouth\" the same for DeepFit opening the mouth at all."));
+				ImGuiMCP::Spacing();
+			}
 			ImGuiMCP::Separator();
 			if (ImGuiMCP::Button(T("Reset to defaults")))
 				c.resetDefaults();

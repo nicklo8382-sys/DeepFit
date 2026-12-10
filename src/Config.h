@@ -216,7 +216,8 @@ struct Config
 	float lipFullByThick = 0.7f;   // 1.2.16c: fullness by how thick the shaft is at his lips (1) or by how far his jaw is open (0)
 	float lipPress = 0.0f;         // 1.2.16c: his lips' inner edges pressed onto the shaft (units)
 	float upperLipDrag = 0.0f;     // 1.2.16c: his upper lip drawn forward along the shaft as it pulls back (units)
-	float upperLipOnto = 0.0f;     // 1.2.16z: his upper lip pushed forward and down onto the shaft while it is in (units; forced - it can go into the shaft)
+	float upperLipOnto = 0.0f;     // 1.2.16z: his upper lip pushed forward along the shaft while it is in (units; forced)
+	float upperLipOntoDown = -1.0f; // 1.2.16z: ... and down onto it (units; -1 = 0.6 x the forward push)
 	bool  lipsNoClip = true;       // 1.2.16z: the lips open to clear the shaft at once (the easing only when they close in)
 	bool  holdMouth = true;        // 1.2.16z: while his mouth is full, the scene's mouth shapes (lip sync, breathing) are held off his face
 	float lipFullRolled = 0.0f;    // 1.2.16e: lip fullness thickened in place (0) or full and rolled out (1), or a mix
