@@ -1253,7 +1253,7 @@ namespace DeepFit::Menu
 				struct PartRow { int st; const char* why; };
 				static const PartRow parts[] = {
 					{ Heads::kStJaw, "How far his jaw opens for a shaft and drops with his lower lip, and how far the lower lip is pushed back up. Everything else sits on this." },
-					{ Heads::kStShaping, "The lips' own shaping - \"Upper lip: pushed down onto the shaft\" - first, so lip movement is set round the lips as they will look." },
+					{ Heads::kStShaping, "The lips' own shaping - \"Upper lip: skin below its bones\" and \"pushed down onto the shaft\" - first, so lip movement is set round the lips as they will look." },
 					{ Heads::kStLips, "How his upper and lower lips move onto the shaft: pulled down, closing in, how far they may go, and how fast they follow it." },
 					{ Heads::kStCorners, "How hard the corners close onto the shaft's sides, how far, and \"Corners drawn in round the shaft\" (an O, not a pointed oval)." },
 					{ Heads::kStThroat, "Where his throat starts swelling and how much (needs deep strokes in the scene)." },
@@ -2313,6 +2313,12 @@ namespace DeepFit::Menu
 			if (ImGuiMCP::CollapsingHeader(T("While his mouth is full"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
 				ch |= Check("Lips never lag into the shaft", &c.lipsNoClip);
 				Help("The lips open to clear the shaft straight away (a thick part arriving on a fast stroke went through them while they eased); they still ease when closing in.");
+				ch |= Check("Lips feel the shaft", &c.lipLoop);
+				Help("His real lips (as they are drawn, not the bones DeepFit moves) are read ten times a second while the shaft is in his mouth, and each lip - upper, lower and the corners - is nudged until it sits on the shaft (Lip margin + Stretch off it). Makes up for whatever his head's weighting and shapes do to his lips. Off: the lips are placed by their bones alone, as before.");
+				if (c.lipLoop) {
+					ch |= Slider("Lips feel the shaft: speed", &c.lipLoopGain, 0.05f, 1.0f, "%.2f");
+					Help("How much of the gap (or the clip) each reading takes up. Higher settles faster; too high and the lips can wobble.");
+				}
 				ch |= Check("Hold his mouth while it is full", &c.holdMouth);
 				Help("While the shaft is in, the scene's own mouth shapes (lip sync, a breath now and then) are held off his face, and the expressions that open the mouth (surprise, fear, shouting) are kept low - they moved his lips under DeepFit's fitting, and the lower lip went into the shaft. His eyes and brows still follow the scene's other expressions.");
 				ImGuiMCP::Spacing();

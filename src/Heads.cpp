@@ -2098,11 +2098,11 @@ namespace Heads
 		const std::vector<FM>& stageFields(int st)
 		{
 			static const std::vector<FM> jaw{ &Config::jawUnits, &Config::jawFollow, &Config::jawFollowMax, &Config::lowerLipUp };
-			static const std::vector<FM> lips{ &Config::upperLipDown, &Config::upperLipClose, &Config::upperLipMax, &Config::upperLipSkin, &Config::lowerLipClose, &Config::lowerLipMax,
+			static const std::vector<FM> lips{ &Config::upperLipDown, &Config::upperLipClose, &Config::upperLipMax, &Config::lowerLipClose, &Config::lowerLipMax,
 				&Config::smoothSpeed, &Config::upperJawDown, &Config::lipWrap, &Config::lipZip };
 			static const std::vector<FM> corners{ &Config::cornerClose, &Config::cornerCloseMax, &Config::cornerPull };
 			static const std::vector<FM> throat{ &Config::throatFrom, &Config::throatShapeGain, &Config::throatShapeMax };
-			static const std::vector<FM> shaping{ &Config::upperLipOntoDown };
+			static const std::vector<FM> shaping{ &Config::upperLipOntoDown, &Config::upperLipSkin };   // (1.2.16z: the skin - the lip as it looks)
 			static const std::vector<FM> none;
 			switch (st) {
 			case kStJaw: return jaw;
@@ -2167,15 +2167,17 @@ namespace Heads
 		// the lip by its settings moved the point, not the gap between them). "Upper lip: skin below its bones" takes that gap
 		// (a step at a time) and the upper lip's other settings are left alone this run
 		std::string upNote;
-		if ((th.stages & kStLips) && th.nUpPoint >= 30 && std::fabs(gapUp) < 6.0f && c.lipWrap <= 0.0f) {
+		// (1.2.16z: switched off after one test - set to 1.2 from it, his upper lip then floated 2.2 above the shaft: the lip's own
+		// reading on High Poly Head's man is not where the skin is either. The slider is set by hand.)
+		constexpr bool kSkinAuto = false;
+		if (kSkinAuto && (th.stages & (kStLips | kStShaping)) && th.nUpPoint >= 30 && std::fabs(gapUp) < 6.0f && c.lipWrap <= 0.0f) {
 			const float tgt0 = c.lipMargin + std::max(c.stretch, 0.0f);
 			const float hang = th.upPoint - gapUp;   // (how far the skin sits below the point)
 			if (gapUp < tgt0 - 0.12f && hang > 0.3f) {
 				const float st0 = std::clamp(maxStep, 0.5f, 1.0f);
 				const float add = std::min({ tgt0 - gapUp, hang, st0 });
 				c.upperLipSkin = std::clamp(c.upperLipSkin + add, 0.0f, 2.0f);
-				// (the bones then have to move that much further - "furthest it moves" not left short of it)
-				c.upperLipMax = std::clamp(std::max(c.upperLipMax, std::min(before.upperLipMax + add, 4.0f)), 0.5f, 4.0f);
+				// (the bones may move that much further than "furthest it moves" - the fitting adds it to the most they go)
 				upNote = std::format(" His upper lip's skin read {:+.2f} off the shaft while its point read {:+.2f} - the skin hangs below its bones.", gapUp, th.upPoint);
 				gapUp = 99.0f;   // (its other settings left as they are this run)
 			}
@@ -2360,6 +2362,13 @@ namespace Heads
 			c.lipWrap = std::max(0.0f, c.lipWrap - 0.1f);
 		if (c.lipZip > 0.0f && okC && gapCorner < -0.3f)
 			c.lipZip = std::max(0.0f, c.lipZip - 0.1f);
+		// 1.2.16z: his upper lip pushed forward along the shaft ("Upper lip: pushed down onto the shaft"'s forward half) with
+		// none of the push down left stood straight out over the shaft like a beak (calibration took the down push 1.31 -> 0
+		// for a lip that was in the shaft by its skin, not by the push): the down push is kept to at least 0.6 x the forward one
+		if (!th.muzzle && c.upperLipOnto > 0.0f && c.upperLipOntoDown >= 0.0f) {
+			const float floorD = std::min(0.6f * c.upperLipOnto, before.upperLipOntoDown >= 0.0f ? before.upperLipOntoDown : 0.6f * c.upperLipOnto);
+			c.upperLipOntoDown = std::max(c.upperLipOntoDown, floorD);
+		}
 		// 1.2.16z: calibration in parts - only the parts asked for keep their changes; each checks its own last change first
 		std::string stageNote;
 		{
@@ -2370,13 +2379,13 @@ namespace Heads
 			if (std::fabs(gapLo) < far6) errOf[0] = absE(gapLo, tgtL);
 			{
 				float sum = 0.0f; int n = 0;
-				if (std::fabs(gapUp) < far6) { sum += absE(gapUp, tgtU); ++n; }
+				if (std::fabs(rawUp) < far6) { sum += absE(rawUp, tgtU); ++n; }
 				if (std::fabs(gapLo) < far6) { sum += absE(gapLo, tgtL); ++n; }
 				if (n) errOf[2] = sum / n;
 			}
 			if (okC) errOf[3] = absE(gapCorner, tgt);
 			if (th.on && (th.nPre >= 30 || th.nPoke >= 30)) errOf[4] = (th.nPre >= 30 ? std::max(th.pre, 0.0f) : 0.0f) + (th.nPoke >= 30 ? std::max(th.poke, 0.0f) : 0.0f);
-			if (std::fabs(gapUp) < far6) errOf[1] = absE(gapUp, tgtU);
+			if (std::fabs(rawUp) < far6) errOf[1] = absE(rawUp, tgtU);
 			auto& mem = g_stageMem[h.file];
 			// where each part stands, for the Calibrate page: a full run sets them all; a part run by itself has just run, the
 			// parts before it not run by themselves were skipped, and the parts after it that had run need running again

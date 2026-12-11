@@ -328,6 +328,8 @@ namespace
 		bool                  lipWOk = false;
 		float                 lastGapC = 0.0f, lastGapU = 0.0f, lastGapL = 0.0f;
 		double                lastGapAt = -1e9;
+		float                 loopU = 0.0f, loopL = 0.0f, loopC = 0.0f;   // 1.2.16z: "Lips feel the shaft" - each lip's nudge (units, outward)
+		double                loopAt = -1e9;
 		bool                  cornerPullTried = false;   // 1.2.16
 		bool                  lipShapesTried = false;    // 1.2.16
 		double                lipShapesNext = 0.0;       // 1.2.16z: tried again then (his face read while the game was rebuilding it)
@@ -2788,7 +2790,7 @@ namespace
 	}
 	void learnStep(Receiver& r, Actor* act, const std::vector<NiPoint3>& hs, bool inMouth, const NiPoint3& C, const NiPoint3& X, const NiPoint3& Y, const NiPoint3& Z)
 	{
-		if (!inMouth || !act || r.profile < 0 || g_clock - r.learnAt < 0.25)
+		if (!inMouth || !act || r.profile < 0 || g_clock - r.learnAt < (Config::get().lipLoop ? 0.1 : 0.25))
 			return;
 		r.learnAt = g_clock;
 		{   // the kind of shaft: how tall at his lips (eased), and its shape
@@ -2864,6 +2866,32 @@ namespace
 		if (gU < 1e8f) { if (keep) vU.push_back(gU); r.lastGapU = gU; }
 		if (gL < 1e8f) { if (keep) vL.push_back(gL); r.lastGapL = gL; }
 		if (gC < 1e8f) { if (keep) vC.push_back(gC); r.lastGapC = gC; r.lastGapAt = g_clock; }
+		// 1.2.16z: "Lips feel the shaft" - each lip, as drawn, nudged a share of the way to where it should sit (Lip margin +
+		// Stretch off the shaft; a beast's lower lip that much more for his teeth). Not while calibration watches him (it
+		// judges his settings, not the nudge)
+		if (Config::get().lipLoop) {
+			bool calOn = false;
+			{
+				std::lock_guard lk(g_calLock);
+				calOn = (g_cal.state == 1 || g_cal.state == 2) && g_cal.target == act->GetFormID();
+			}
+			const auto& c = cfgOf(r);
+			const float tgt = c.lipMargin + std::max(c.stretch, 0.0f);
+			const float teeth = (r.mawKindC == 0 || r.mawKindC == 3 || r.mawKindC == 4) ? 0.5f : 0.0f;
+			const float k = std::clamp(Config::get().lipLoopGain, 0.05f, 1.0f);
+			auto step = [&](float& loop, float gap, float aim, float lo, float hi) {
+				if (gap > -6.0f && gap < 4.0f)
+					loop = std::clamp(loop + std::clamp(k * (aim - gap), -0.3f, 0.3f), lo, hi);
+			};
+			if (calOn) {
+				r.loopU = r.loopL = r.loopC = 0.0f;
+			} else {
+				step(r.loopU, gU, tgt, -1.5f, 2.5f);
+				step(r.loopL, gL, tgt + teeth, -1.5f, 2.5f);
+				step(r.loopC, gC, tgt, -1.5f, 1.5f);
+				r.loopAt = g_clock;
+			}
+		}
 	}
 	// the scene over for him: what this one showed is kept (at least 10 seconds of readings with the shaft in his mouth)
 	void learnIdle(Receiver& r, Actor* act, bool sceneOn)
@@ -2883,6 +2911,18 @@ namespace
 
 	void playSound(const char* kind, Actor* a, float volume);   // (below)
 
+	// 1.2.16z: how much further out (+) or in (-) each lip bone is set than the shaft alone puts it: "Upper lip: skin below its
+	// bones" and "Lips feel the shaft" (each lip's nudge - its middle in full, its sides a little less)
+	float lipNudge(const Receiver& r, const Config& cfg, const HeadSpec& spec, int i)
+	{
+		if (spec.kind == Kind::Corner)
+			return r.loopC;
+		if (spec.kind != Kind::Lip)
+			return 0.0f;
+		const bool upper = r.dir(i).z > 0.0f;
+		const float side = (i == kUpperCenter || i == kBottomCenter) ? 1.0f : 0.85f;
+		return upper ? cfg.upperLipSkin + r.loopU * side : r.loopL * side;
+	}
 	void solve(Receiver& r, const std::vector<NiPoint3>& shaft, float delta, bool preview = false)
 	{
 		auto& cfg = cfgOf(r);
@@ -2993,6 +3033,13 @@ namespace
 				inMouth = true;
 				break;
 			}
+		}
+		// 1.2.16z: "Lips feel the shaft" - no fresh reading of his lips (the shaft out, or it off): the nudges ease away
+		if (!Config::get().lipLoop) {
+			r.loopU = r.loopL = r.loopC = 0.0f;
+		} else if (!inMouth || g_clock - r.loopAt > 0.5) {
+			const float ease = std::exp(-delta * 2.0f);
+			r.loopU *= ease; r.loopL *= ease; r.loopC *= ease;
 		}
 		if (!preview)   // 1.2.15: the in-scene calibration watches him (when asked)
 			if (auto a = r.actor.get()) {
@@ -3610,7 +3657,8 @@ namespace
 					// (0.4.2: closing in round a slim shaft only when it is in his mouth - a shaft just under his chin pulled
 					// his upper lip 5 units in)
 					// 1.2.16z: his upper lip's skin hanging below its bones ("Upper lip: skin below its bones") - kept that much higher
-					const float skin = (spec.kind == Kind::Lip && r.dir(i).z > 0.0f) ? cfg.upperLipSkin : 0.0f;
+					const float skin = lipNudge(r, cfg, spec, i);
+					mx += std::max(skin, 0.0f);   // (and may go that much further)
 					target[i] = sMax > -1e8f ? std::clamp(sMax + cfg.lipMargin + cfg.stretch + skin - sRest - comp[i], (DeepFit::MegaMouthNow() || !inMouth) ? 0.0f : -(spec.kind == Kind::Corner && cfg.cornerCloseMax >= 0.0f ? cfg.cornerCloseMax : cfg.lipCloseMax), mx) : 0.0f;
 					r.surfT[i] = sMax > -1e8f ? sMax + skin - sRest - comp[i] : -1e9f;   // 1.2.16z
 					// 0.3.3: the lip-round morph peaks the middle of the upper lip up towards the nose - pull it back down
@@ -3639,7 +3687,8 @@ namespace
 						target[i] -= cfg.lowerLipUp * (i == kBottomCenter ? 1.0f : 0.85f) * seenK;   // (1.2.16: was 0.6 at the sides - the middle alone pushed up folded the lip)
 					}
 				} else {
-					const float skin = (spec.kind == Kind::Lip && r.dir(i).z > 0.0f) ? cfg.upperLipSkin : 0.0f;   // 1.2.16z
+					const float skin = lipNudge(r, cfg, spec, i);   // 1.2.16z
+					mx += std::max(skin, 0.0f);
 					target[i] = sMax > -1e8f ? std::clamp(sMax + cfg.lipMargin + cfg.stretch + skin - sRest, 0.0f, mx) : 0.0f;
 					r.surfT[i] = sMax > -1e8f ? sMax + skin - sRest : -1e9f;   // 1.2.16z
 					if (inMouth)
@@ -4060,8 +4109,9 @@ namespace
 		}
 
 		if (cfg.debugLog && g_logTimer > 1.0f) {
-			logs::info("DeepFit: shaft verts {} | upper {:.2f} lower {:.2f} cornerL {:.2f} nose {:.2f} throat {:.2f}/{:.2f}/{:.2f}",
-				shaft.size(), r.bones[0].cur, r.bones[3].cur, r.bones[6].cur, r.bones[8].cur, r.bones[9].cur, r.bones[10].cur, r.bones[11].cur);
+			logs::info("DeepFit: shaft verts {} | upper {:.2f} lower {:.2f} cornerL {:.2f} nose {:.2f} throat {:.2f}/{:.2f}/{:.2f} | lips as drawn off the shaft: upper {:.2f} lower {:.2f} corners {:.2f}, nudged {:+.2f} / {:+.2f} / {:+.2f}",
+				shaft.size(), r.bones[0].cur, r.bones[3].cur, r.bones[6].cur, r.bones[8].cur, r.bones[9].cur, r.bones[10].cur, r.bones[11].cur,
+				r.lastGapU, r.lastGapL, r.lastGapC, r.loopU, r.loopL, r.loopC);
 		}
 	}
 

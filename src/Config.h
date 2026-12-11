@@ -220,6 +220,8 @@ struct Config
 	float upperLipOntoDown = -1.0f; // 1.2.16z: ... and down onto it (units; -1 = 0.6 x the forward push)
 	float upperLipSkin = 0.0f;     // 1.2.16z: how far his upper lip's skin hangs below its bones - the lip kept that much further up (units; calibration sets it)
 	bool  lipsNoClip = true;       // 1.2.16z: the lips open to clear the shaft at once (the easing only when they close in)
+	bool  lipLoop = true;          // 1.2.16z: the lips feel the shaft - his real lips read ten times a second and each lip nudged until it sits on it
+	float lipLoopGain = 0.3f;      // 1.2.16z: ... how much of what is left it takes each time (0.05 - 1)
 	bool  holdMouth = true;        // 1.2.16z: while his mouth is full, the scene's mouth shapes (lip sync, breathing) are held off his face
 	bool  mfeeDirect = true;       // 1.2.16z: the mouth's shapes handed straight to MFEE (not queued through Papyrus)
 	bool  sceneKinds = true;       // 1.2.16z: OStim's scene says what kind of oral it is (deepthroating / blowjob / licking) - the strengths below
