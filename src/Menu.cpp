@@ -2313,6 +2313,25 @@ namespace DeepFit::Menu
 			if (ImGuiMCP::CollapsingHeader(T("While his mouth is full"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
 				ch |= Check("Lips never lag into the shaft", &c.lipsNoClip);
 				Help("The lips open to clear the shaft straight away (a thick part arriving on a fast stroke went through them while they eased); they still ease when closing in.");
+				ch |= Check("Lip ring (new, test)", &c.ringOn);
+				Help("His lips laid onto the shaft's outline all the way round, his jaw doing most of the opening and his cheeks swelling round it - shapes DeepFit makes for his face on this PC the first time he is in a scene (they show from the next game start if MFEE had already started). Off: the lips as before.");
+				if (c.ringOn) {
+					ch |= Slider("Lip ring: lips spread round the sides", &c.ringSpread, 0.0f, 1.0f, "%.2f");
+					ch |= Slider("Lip ring: lips turned out", &c.ringRoll, 0.0f, 1.0f, "%.2f");
+					ch |= Slider("Lip ring: upper lip rises at most", &c.ringUplift, 0.0f, 3.0f, "%.2f units");
+					ch |= Slider("Lip ring: cheek thickness", &c.ringCheek, 0.0f, 1.0f, "%.2f units");
+					ch |= Slider("Lip ring: jaw's share of the opening", &c.ringJawShare, 0.0f, 1.0f, "%.2f");
+					ch |= Slider("Lip ring: jaw opens at most", &c.ringJawCap, 0.5f, 3.0f, "x%.2f");
+					ch |= Check("Lip ring: only when OStim says it's oral", &c.ringOStim);
+					Help("The ring starts when OStim's scene has him giving oral (blowjob, deepthroating, licking) and stops when it changes. In a SexLab scene (or without OStim), a shaft near his mouth starts it. Your own scene comes first, then your followers, then the nearest.");
+					ch |= Slider("Lip ring: only this close to the camera", &c.ringDistance, 200.0f, 10000.0f, "%.0f");
+					Help("Characters further from the camera keep the old lip fitting (you always get the ring; your followers get 10% more range). Lower it if busy scenes slow down.");
+					{
+						float mx = static_cast<float>(c.ringMax);
+						if (Slider("Lip ring: at most this many at once", &mx, 1.0f, 20.0f, "%.0f")) { c.ringMax = static_cast<int>(std::lround(mx)); ch = true; }
+						Help("Who gets it first: you, then your followers, then whoever is nearest the camera.");
+					}
+				}
 				ch |= Check("Lips feel the shaft", &c.lipLoop);
 				Help("His real lips (as they are drawn, not the bones DeepFit moves) are read ten times a second while the shaft is in his mouth, and each lip - upper, lower and the corners - is nudged until it sits on the shaft (Lip margin + Stretch off it). Makes up for whatever his head's weighting and shapes do to his lips. Off: the lips are placed by their bones alone, as before.");
 				if (c.lipLoop) {
