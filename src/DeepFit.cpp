@@ -3103,7 +3103,7 @@ namespace
 						for (int i = 0; i < r.nspecs(); ++i)
 							if (r.specs[i].name == kMouthRim[q] && r.bones[i].valid && r.bones[i].node && r.bones[i].parent) {
 								const NiPoint3 t = toTri * (r.bones[i].parent->world * r.bones[i].restLocal) - ri.M;
-								const float    px = t * ri.X, pz = t * ri.Z;
+								const float    px = t.Dot(ri.X), pz = t.Dot(ri.Z);
 								std::vector<float> d(nE);
 								float dmin = 1e9f;
 								for (int e = 0; e < nE; ++e) { d[e] = std::hypot(px - ri.edgeRest[e].x, pz - ri.edgeRest[e].z); dmin = std::min(dmin, d[e]); }
@@ -3150,8 +3150,8 @@ namespace
 	bool ringIdle(const Receiver& r)
 	{
 		for (auto v : r.ringSent) if (v > 0) return false;
-		for (auto& v : r.ringRim) if (v * v > 1e-6f) return false;
-		return r.ringJaw * r.ringJaw <= 1e-6f;
+		for (auto& v : r.ringRim) if (v.Dot(v) > 1e-6f) return false;
+		return r.ringJaw.Dot(r.ringJaw) <= 1e-6f;
 	}
 
 	void solve(Receiver& r, const std::vector<NiPoint3>& shaft, float delta, bool preview = false)
@@ -5687,7 +5687,7 @@ namespace
 			setMouth(kTeethLowerNode, rigFace ? avg(kBot, std::size(kBot)) * 0.55f + r.mouthNodes[0]->local.translate * 0.5f   // (node 0 already halved)
 			                                  : avg(kBot, std::size(kBot)) * 0.55f + r.mouthNodes[0]->local.translate * 0.25f);
 			// 1.2.16z: (+ the rest of the ring's jaw drop - his lower teeth's own jaw shape stops at its full swing)
-			if (r.ringJaw * r.ringJaw > 1e-6f)
+			if (r.ringJaw.Dot(r.ringJaw) > 1e-6f)
 				r.mouthNodes[kTeethLowerNode]->local.translate += r.ringJaw * (rigFace ? 0.5f : 0.75f);
 		}
 		// the tongue: on the shaft's underside (down, or up to it), and - 0.5.5 - licking forward along it now and then
