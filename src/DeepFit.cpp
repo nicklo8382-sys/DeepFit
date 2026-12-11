@@ -342,6 +342,8 @@ namespace
 		std::vector<int>      ringSent;
 		bool                  ringActive = false;  // the ring fits him this frame (the lip bones stand down)
 		double                ringSendAt = -1e9;
+		bool                  ringToldWait = false;
+		double                ringLogAt = -1e9;
 		// 1.2.16z: the inside of his mouth with the ring - its rim nodes moved as far as the ring moves his lips' edge near
 		// each of them (his lip bones stand down then, and the maw's rim copied those). In his head bone's space
 		std::array<NiPoint3, kMouthRimN> ringRim{}, ringRimTo{};
@@ -2104,6 +2106,8 @@ namespace
 		int iJawDrop = -1, iRollU = -1, iRollL = -1, iFwd = -1, iTongueLip = -1;
 	};
 	std::unordered_map<std::string, RingInfo> g_ringInfo;   // by face .tri (lower case)
+	bool        ringLive(const std::string& tri);            // (below)
+	std::string lipShapesName(const std::string& tri);       // (below)
 	bool restVerts(BSGeometry* g, std::vector<NiPoint3>& out)
 	{
 		out.clear();
@@ -3027,7 +3031,12 @@ namespace
 		ringPick();
 		bool allowed = false;
 		if (auto a = r.actor.get()) allowed = g_ringAllowed.contains(a->GetFormID());
-		auto it = (!g.ringOn || r.ringKey.empty() || !allowed) ? g_ringInfo.end() : g_ringInfo.find(r.ringKey);
+		bool live = !r.ringKey.empty() && ringLive(r.ringKey);
+		if (!live && g.ringOn && allowed && !r.ringKey.empty() && !r.ringToldWait) {
+			r.ringToldWait = true;
+			logs::info("DeepFit: lip ring - MFEE does not have {}'s ring shapes yet - his lips fitted the old way until the next game start", r.ringKey);
+		}
+		auto it = (!g.ringOn || r.ringKey.empty() || !allowed || !live) ? g_ringInfo.end() : g_ringInfo.find(r.ringKey);
 		if (it == g_ringInfo.end() || !it->second.ok) {
 			// (handed back - the lip ring eases off rather than snapping, while the lip bones ease back in)
 			for (auto& v : r.ringVal) v = v < 0.5f ? 0.0f : v * 0.75f;
@@ -3059,6 +3068,11 @@ namespace
 			want[0] = 100.0f * j1;
 			want[1] = 0.0f; want[2] = 0.0f; want[kMouthWide] = 0.0f; want[kLowerRound] = 0.0f;   // (the ring shapes his opening)
 			set(ri.iJawDrop, 100.0f * std::min(jz, 1.0f));
+			if (g.debugLog && g_clock - r.ringLogAt > 2.0) {
+				r.ringLogAt = g_clock;
+				logs::info("DeepFit: lip ring - shaft at his lips {:.2f} x {:.2f} (middle {:.2f} across, {:.2f} up); his lower lip {:.2f} up, to drop {:.2f}; jaw {:.2f} (lips part {:.2f} with it at full), his jaw now {:.0f}",
+					2.0f * Rx, 2.0f * Rz, cx, cz, ri.lowerZ, drop, jaw, ri.jawPart, r.morph[0]);
+			}
 			// each edge vertex's place on the outline (the lips' middles spread round its sides), and how far it has to go
 			const int nE = static_cast<int>(ri.edge.size());
 			std::vector<float> ex(nE), ez(nE);
@@ -7210,6 +7224,36 @@ namespace
 		return s;
 	}
 
+	// 1.2.16z: the faces whose line already named their lip ring file when the game started (MFEE has its shapes), and the
+	// files MFEE took while the game runs - the ring only takes over his lips once MFEE has its shapes (before, his lip bones
+	// stood down with nothing moving his lips: the mouth stayed shut round the shaft)
+	const std::unordered_set<std::string>& ringsAtStart()
+	{
+		static std::unordered_set<std::string> s;
+		static bool                            read = false;
+		if (!read) {
+			read = true;
+			std::ifstream in(kBeardIni);
+			std::string   line;
+			while (std::getline(in, line)) {
+				const auto eq = line.find('='), comma = line.find(',');
+				if (eq != std::string::npos && comma != std::string::npos && comma > eq && lowerPath(line.substr(0, eq)) == "extensionfile" &&
+					lowerPath(line.substr(comma + 1)).find("generated\\liprings\\") != std::string::npos)
+					s.insert(lowerPath(line.substr(eq + 1, comma - eq - 1)));
+			}
+		}
+		return s;
+	}
+	std::mutex                      g_takenLock;
+	std::unordered_set<std::string> g_mfeeTaken;   // (extension files, lower case)
+	bool ringLive(const std::string& tri)
+	{
+		if (ringsAtStart().contains(tri))
+			return true;
+		std::lock_guard lk(g_takenLock);
+		return g_mfeeTaken.contains(lowerPath("DeepFit\\Generated\\LipRings\\" + lipShapesName(tri)));
+	}
+
 	// DeepFit_Beards.ini: the line for this beard's .tri put in (or taken out)
 	void beardIniLine(const std::string& baseTri, const std::string& ourTri, bool want)
 	{
@@ -7430,6 +7474,10 @@ namespace
 		const std::string what = ext;
 		BSTSmartPointer<BSScript::IStackCallbackFunctor> cb(new PapyrusResult([h, what](const BSScript::Variable& v) {
 			const bool ok = v.IsBool() && v.GetBool();
+			if (ok) {
+				std::lock_guard lk(g_takenLock);
+				g_mfeeTaken.insert(lowerPath(what));
+			}
 			if (Config::get().debugLog)
 				logs::info("DeepFit: beards - {} handed to MFEE now: {}", what, ok ? "taken" : "not taken (it follows from the next game start)");
 			auto* vm2 = BSScript::Internal::VirtualMachine::GetSingleton();
@@ -11500,10 +11548,12 @@ namespace
 		if (!ok)
 			return;
 		r.ringKey = tri;
+		// (his face's one line now the file with both - his lip shapes' and the ring's - and handed to MFEE now: the new file
+		// has the lip shapes too, so whichever MFEE ends up with, nothing is lost)
+		beardIniLine(tri, std::string(), false);
 		beardIniLine(tri, made, true);
-		if (!atStart)
-			mfeeRegister(tri, made, act);
-		logs::info("DeepFit: lip ring - ready for {}{}", nameOf(act), atStart ? "" : " - handed to MFEE now (if it does not show, it does from the next game start)");
+		mfeeRegister(tri, made, act);
+		logs::info("DeepFit: lip ring - ready for {} - handed to MFEE now{}", nameOf(act), atStart ? " (if the ring does not show, it does from the next game start)" : "");
 	}
 
 	void makeLipShapes(Receiver& r, Actor* act)
@@ -12328,6 +12378,42 @@ namespace
 			info.iFwd = find("DF_RingFwd"); info.iTongueLip = find("DF_RingTongueLip");
 		}
 		// --- write them (an MFEE extension .tri of his face, as the lip shapes)
+		// MFEE takes one extension file per face .tri (DeepFit_Beards.ini: one line each) - his lip shapes' (or corner pull's)
+		// already has the line, and a ring file of its own was never read. So one file with both: his lip shapes' morphs and
+		// the ring's, and his face's line pointed at it
+		std::string src;
+		{
+			std::ifstream in(kBeardIni);
+			std::string   line;
+			while (std::getline(in, line)) {
+				const auto eq = line.find('='), comma = line.find(',');
+				if (eq != std::string::npos && comma != std::string::npos && comma > eq && lowerPath(line.substr(eq + 1, comma - eq - 1)) == lowerPath(tri)) {
+					std::string e = line.substr(comma + 1);
+					while (!e.empty() && (e.front() == ' ' || e.front() == '\t')) e.erase(e.begin());
+					while (!e.empty() && (e.back() == ' ' || e.back() == '\r' || e.back() == '\t')) e.pop_back();
+					src = e;
+				}
+			}
+			if (lowerPath(src).find("\\generated\\liprings\\") != std::string::npos || lowerPath(src).find("generated\\liprings\\") != std::string::npos)
+				src.clear();   // (already ours: its own source below)
+			if (src.empty())
+				for (const char* d : { "DeepFit\\Generated\\LipShapes\\", "DeepFit\\Generated\\CornerPull\\" }) {
+					std::error_code ec;
+					if (std::filesystem::exists(std::filesystem::path("Data\\meshes") / (d + lipShapesName(tri)), ec)) { src = d + lipShapesName(tri); break; }
+				}
+		}
+		int kept = 0;
+		if (!src.empty()) {
+			TriFull o;
+			if (readTriFull(src, o, nullptr) && o.nv == t.nv) {
+				std::vector<std::pair<std::string, std::vector<NiPoint3>>> both;
+				for (auto& m : o.morphs)
+					if (!m.first.starts_with("DF_Ring")) { both.push_back(std::move(m)); ++kept; }
+				for (auto& m : shapes) both.push_back(m);
+				shapes.swap(both);
+			} else
+				logs::info("DeepFit: lip ring - {} could not be read (or is for another face) - the ring's shapes alone", src);
+		}
 		std::vector<char> buf = t.geo;
 		const std::int32_t nm = static_cast<std::int32_t>(shapes.size());
 		std::memcpy(buf.data() + 36, &nm, 4);
@@ -12346,7 +12432,7 @@ namespace
 					buf.insert(buf.end(), reinterpret_cast<const char*>(&q), reinterpret_cast<const char*>(&q) + 2);
 				}
 		}
-		const std::string ext = "DeepFit\\Generated\\RingShapes\\" + lipShapesName(tri);
+		const std::string ext = "DeepFit\\Generated\\LipRings\\" + lipShapesName(tri);
 		{
 			const std::filesystem::path file = std::filesystem::path("Data\\meshes") / ext;
 			std::error_code ec;
@@ -12359,8 +12445,8 @@ namespace
 		}
 		info.M = M; info.X = X; info.Y = Y; info.Z = Z; info.halfWidth = hw; info.ok = true;
 		extOut = ext;
-		logs::info("DeepFit: lip ring - {}: {} edge vertices round his lips ({} upper), {} shapes, mouth {:.1f} wide", tri, nE,
-			std::count(isUpE.begin(), isUpE.end(), 1), shapes.size(), hw * 2.0f);
+		logs::info("DeepFit: lip ring - {}: {} edge vertices round his lips ({} upper), {} shapes (+ {} from {}), mouth {:.1f} wide", tri, nE,
+			std::count(isUpE.begin(), isUpE.end(), 1), shapes.size() - kept, kept, src.empty() ? "nothing" : src, hw * 2.0f);
 		return true;
 	}
 
@@ -13398,6 +13484,7 @@ int DeepFit::RefreshLipShapes(bool looseOnly)
 	// reads them - so a changed shape shows from the first game start after an update
 	int             made = 0, failed = 0;
 	std::error_code ec;
+	ringsAtStart();   // 1.2.16z: (read before DeepFit changes the file)
 	if (!std::filesystem::is_directory(kLipShapesDir, ec))
 		return 0;
 	g_looseFilesOnly = looseOnly;
