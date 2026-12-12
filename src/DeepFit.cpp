@@ -3128,7 +3128,8 @@ namespace
 								cz = mid.z / sc;
 							}
 							bRx = std::max(bRx, 0.5f * (xh - xl) / sc * std::sqrt(1.0f + (v.x / ay) * (v.x / ay)) + margin);
-							bRz = std::max(bRz, 0.5f * (zh - zl) / sc * std::sqrt(1.0f + (v.z / ay) * (v.z / ay)) + margin);
+							if (yk > -1.0f)   // (1.2.16z: its height from his lips' front - the deep cut's taller reading laid his lower lip under the shaft with a gap)
+								bRz = std::max(bRz, 0.5f * (zh - zl) / sc * std::sqrt(1.0f + (v.z / ay) * (v.z / ay)) + margin);
 							any = true;
 						}
 						if (any) {
@@ -3150,7 +3151,7 @@ namespace
 					r.ringSec[1] += (cz - r.ringSec[1]) * kc;
 					for (int i = 2; i < 4; ++i) {
 						const float want = i == 2 ? Rx : Rz;
-						r.ringSec[i] += (want - r.ringSec[i]) * (1.0f - std::exp(-dt / (want > r.ringSec[i] ? 0.06f : 0.3f)));
+						r.ringSec[i] += (want - r.ringSec[i]) * (1.0f - std::exp(-dt / (want > r.ringSec[i] ? 0.06f : 0.15f)));
 					}
 				}
 				r.ringSecAt = g_clock;
@@ -3285,7 +3286,10 @@ namespace
 				}
 				int lm = 0;   // (his lower lip's middle - kept as a vertex: its place among the edge's)
 				for (int e = 0; e < nE; ++e) if (ri.edge[e] == ri.lowerMid) { lm = e; break; }
-				r.ringJawTo = nE ? toBone(NiPoint3(0.0f, 0.0f, ri.jawEdge[lm].z * jzNow)) : NiPoint3();
+				// (1.2.16z: the whole of his jaw's move at his lower lip - its shape and its drop past full - for the inside of his mouth's
+				// jaw nodes and his lower teeth: they have no jaw shape of their own and his jaw bones stand down with the ring, so the
+				// lower gums and teeth stayed up while his jaw opened)
+				r.ringJawTo = nE ? toBone(ri.jawEdge[lm] * jNow + NiPoint3(0.0f, 0.0f, ri.jawEdge[lm].z * jzNow)) : NiPoint3();
 			}
 		}
 		if (!r.ringActive) {
@@ -4400,6 +4404,14 @@ namespace
 					target[i] += shortU * (i == kBottomCenter ? 1.0f : 0.8f);
 				}
 		}
+		// 1.2.16z: the ring places his lips and his jaw shape opens his mouth - his lip, corner and jaw bones all stand down (set
+		// back here after everything above: a few of the steps put a little onto the lip bones again, and the jaw bones fitted
+		// themselves to the shaft on top of the ring, out of step with it)
+		if (r.ringActive)
+			for (int i = 0; i < r.nspecs(); ++i) {
+				const auto kd = r.specs[i].kind;
+				if (kd == Kind::Lip || kd == Kind::Corner || kd == Kind::Jaw) target[i] = 0.0f;
+			}
 		std::copy(std::begin(target), std::end(target), std::begin(clearT));
 		// 0.5.2: "Pull-out hold" - the lips, corners and jaw bones close in at most this fast (4 units in that many seconds);
 		// they still open at once round a thicker part
@@ -5730,7 +5742,7 @@ namespace
 					d = r.bones[i].node->local.translate - r.bones[i].restLocal;
 					break;
 				}
-			setMouth(k, d + r.ringJaw * (rigFace ? 2.0f : 1.0f));   // (1.2.16z: + the ring's jaw drop past its full swing)
+			setMouth(k, d + r.ringJaw * ((rigFace ? 2.0f : 1.0f) * (k == 0 ? 1.0f : k == 1 ? 0.75f : 0.45f)));   // (1.2.16z: + the ring's jaw move - less further back: his jaw swings from its hinge)
 		}
 		// 1.2.16z: the lip ring moves his lips by shapes (his lip bones stand down): the maw's rim nodes as far as it moves them
 		const float ringMul = rigFace ? 2.0f : 1.0f;   // (setMouth halves on a rigged face - the ring's shapes move his face all the way)
@@ -5816,7 +5828,8 @@ namespace
 			const float spread01 = std::clamp(r.morph[2] / 100.0f, 0.0f, 1.0f);
 			// 1.2.16z: + as far as "Corners drawn in round the shaft" draws his face's corners in (DF_CornerPull: 1 unit at 100) -
 			// the maw's corners stayed where they were and its lining stuck out past his lips as flaps
-			const float tuck = r.mawKindC == 0 ? 0.0f : cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 25.0f, 0.0f, 1.0f) + cfgOf(r).mawCornerSpread * spread01 * spread01 +
+			const float tuck = (r.mawKindC == 0 || r.ringActive) ? 0.0f :   // (1.2.16z: not with the ring - the inside of his mouth follows his face's own shapes then)
+			                                                   cfgOf(r).mawCornerTuck * std::clamp(r.morph[0] / 25.0f, 0.0f, 1.0f) + cfgOf(r).mawCornerSpread * spread01 * spread01 +
 			                                             std::clamp(r.morph[kCornerPull] / 100.0f, 0.0f, 1.0f);   // (1.2.16b: all of it by a quarter open - his corners close in on the shaft however wide his jaw is)
 			const DrivenBone* cornerB[2] = { nullptr, nullptr };
 			for (int i = 0; i < r.nspecs(); ++i)
@@ -5854,8 +5867,8 @@ namespace
 			setMouth(kTeethLowerNode, rigFace ? avg(kBot, std::size(kBot)) * 0.55f + r.mouthNodes[0]->local.translate * 0.5f   // (node 0 already halved)
 			                                  : avg(kBot, std::size(kBot)) * 0.55f + r.mouthNodes[0]->local.translate * 0.25f);
 			// 1.2.16z: (+ the rest of the ring's jaw drop - his lower teeth's own jaw shape stops at its full swing)
-			if (r.ringJaw.Dot(r.ringJaw) > 1e-6f)
-				r.mouthNodes[kTeethLowerNode]->local.translate += r.ringJaw * (rigFace ? 0.5f : 0.75f);
+			if (r.ringActive || r.ringJaw.Dot(r.ringJaw) > 1e-6f)   // (with the ring: with the front of his jaw, all the way - his lower lip bones stand down)
+				r.mouthNodes[kTeethLowerNode]->local.translate = r.mouthNodes[0]->local.translate;
 		}
 		// the tongue: on the shaft's underside (down, or up to it), and - 0.5.5 - licking forward along it now and then
 		r.tongueCur += (r.tongueWant - r.tongueCur) * (1.0f - std::exp(-delta * 10.0f));
@@ -12292,6 +12305,7 @@ namespace
 		}
 		std::vector<float> jz(static_cast<std::size_t>(nv));
 		for (int v = 0; v < nv; ++v) jz[v] = (*jaw)[v].Dot(Z);
+		std::vector<NiPoint3> widCopy;   // (his widening shape, kept for the inside of his mouth below)
 		// --- 1.2.16z: the edge of his lips: where his two lips meet at the front (the line his mouth opens along), found across
 		// his mouth from corner to corner: at each step the upper lip's lowest front point (it stays with the jaw shape) and the
 		// lower lip's point nearest it (it goes down with it). The open edge round his mouth used before is the hole into his
@@ -12608,6 +12622,7 @@ namespace
 				if (info.cornerR < 0 || x > loc(P[info.edge[info.cornerR]]).x) info.cornerR = e;
 			}
 			if (wid) {
+				widCopy = *wid;
 				for (int e = 0; e < nE; ++e) info.widenEdge[e] = loc(P[info.edge[e]] + (*wid)[info.edge[e]]) - loc(P[info.edge[e]]);
 				info.widenPart = 0.5f * (info.widenEdge[info.cornerR].x - info.widenEdge[info.cornerL].x);
 			}
@@ -12697,6 +12712,21 @@ namespace
 						for (int i = 0; i < mt.nv; ++i)
 							if (nearV[i] >= 0) md[i] = d[nearV[i]] * fade[i];
 						ms.emplace_back(name, std::move(md));
+					}
+					// (1.2.16z: + his widening shape, as his face's: the ring spreads his corners with it, and the inside of his mouth
+					// has none of its own - his face's corners went out and its corners stayed: a gap at each corner)
+					// (and his jaw shape near his lips - the inside of his lips went down with his jaw only as far as its rim nodes took it)
+					{
+						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
+						for (int i = 0; i < mt.nv; ++i)
+							if (nearV[i] >= 0) md[i] = (*jaw)[nearV[i]] * fade[i];
+						ms.emplace_back("PPA_JawWide", std::move(md));
+					}
+					if (static_cast<int>(widCopy.size()) == nv) {
+						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
+						for (int i = 0; i < mt.nv; ++i)
+							if (nearV[i] >= 0) md[i] = widCopy[nearV[i]] * fade[i];
+						ms.emplace_back("PPA_LipWiden", std::move(md));
 					}
 					std::vector<char> mb = mt.geo;
 					const std::int32_t mnm = static_cast<std::int32_t>(ms.size());
