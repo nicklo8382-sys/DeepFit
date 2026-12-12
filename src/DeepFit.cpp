@@ -7092,7 +7092,7 @@ namespace
 					if (auto mi = t->d.find(kMorphNames[m]); mi != t->d.end() && hb.morph[m].empty())
 						hb.morph[m] = mi->second;
 				for (auto& [nm, dv] : t->d)   // 1.1
-					if (nm.rfind("DFRig", 0) == 0 && std::none_of(hb.rigMorph.begin(), hb.rigMorph.end(), [&](const auto& e) { return e.first == nm; }))
+					if ((nm.rfind("DFRig", 0) == 0 || nm.rfind("DF_Ring", 0) == 0) && std::none_of(hb.rigMorph.begin(), hb.rigMorph.end(), [&](const auto& e) { return e.first == nm; }))
 						hb.rigMorph.emplace_back(nm, dv);
 			}
 			std::sort(hb.rigMorph.begin(), hb.rigMorph.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -11523,7 +11523,7 @@ namespace
 		return gotTri && gotLm;
 	}
 	bool buildLipShapes(const std::string& tri, const int lm[4], std::string& extOut, float& widthOut);   // (below)
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info);   // (below)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri);   // (below)
 	// 1.2.16z: the lip ring's shapes for his face - made (or their numbers worked out again) the first time he is in a scene
 	void makeRingShapes(Receiver& r, Actor* act)
 	{
@@ -11543,7 +11543,10 @@ namespace
 		RingInfo    info;
 		std::string made;
 		const bool  atStart = beardsAtStart().contains(tri);
-		const bool  ok = buildRingShapes(tri, lm, made, info);
+		std::string rigTri;   // (his jaw shape may be in his High Poly Head rig .tri, not his face's own)
+		if (r.profile >= 0 && r.profile < static_cast<int>(Heads::All().size()))
+			rigTri = Heads::All()[r.profile].rigTri;
+		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri);
 		g_ringInfo[tri] = info;
 		if (!ok)
 			return;
@@ -12048,7 +12051,7 @@ namespace
 	constexpr int   kRingVersion = 1;
 	const char*     kRingDir = "Data\\meshes\\DeepFit\\Generated\\RingShapes";
 
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri)
 	{
 		TriFull t;
 		static const std::vector<std::string> none;
@@ -12311,7 +12314,14 @@ namespace
 			TriFull tj;
 			const std::vector<std::string> want{ "PPA_JawWide" };
 			const std::vector<NiPoint3>* jaw = nullptr;
-			std::vector<std::string> sets{ tri };
+			// (1.2.16z: in his face's own .tri, his High Poly Head rig's or an MFEE extension of it - the High Poly Head face has
+			// none of its own: "lips part 0.00", the jaw never opened and the ring dragged his lower lip down into a V instead)
+			std::vector<std::string> sets;
+			if (!rigTri.empty()) sets.push_back(rigTri);
+			if (auto it = mfeeExtensions().find(lowerPath(tri)); it != mfeeExtensions().end())
+				for (auto& e : it->second)
+					if (lowerPath(e).find("liprings") == std::string::npos) sets.push_back(e);
+			sets.push_back(tri);
 			for (auto& f : sets)
 				if (readTriFull(f, tj, &want) && (jaw = triMorph(tj, "PPA_JawWide")) && static_cast<int>(jaw->size()) == nv)
 					break;
@@ -12323,6 +12333,10 @@ namespace
 				for (int e = 0; e < nE; ++e) info.jawEdge[e] = loc(P[info.edge[e]] + (*jaw)[info.edge[e]]) - loc(P[info.edge[e]]);
 				for (int v = 0; v < nv; ++v) drop[v] = Z * (*jaw)[v].Dot(Z);
 				info.jawPart = (*jaw)[info.upperMid].Dot(Z) - (*jaw)[info.lowerMid].Dot(Z);
+			}
+			if (!jaw || info.jawPart < 0.3f) {   // (no jaw to open: the ring is not used for this face - the old fitting)
+				logs::info("DeepFit: lip ring - {}: no jaw shape found (PPA_JawWide) - not used for this face", tri);
+				return false;
 			}
 			shapes.emplace_back("DF_RingJawDrop", std::move(drop));
 		}
