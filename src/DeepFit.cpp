@@ -12585,7 +12585,9 @@ namespace
 				const NiPoint3 r = (r1.Dot(radW) + r1.Dot(Y) >= r2.Dot(radW) + r2.Dot(Y)) ? r1 : r2;
 				ru[v] = r * upK[v];
 				rl[v] = r * (1.0f - upK[v]);
-				fw[v] = Y * sm(1.0f - dmin[v] / (2.0f * upK[v] + 3.2f * (1.0f - upK[v])));
+				// (1.2.16z: his upper lip also drawn a little down onto the shaft as it comes forward - pushed straight forward it stood
+				// out over the shaft like a beak)
+				fw[v] = (Y - Z * (0.35f * upK[v])) * sm(1.0f - dmin[v] / (2.0f * upK[v] + 3.2f * (1.0f - upK[v])));
 				const float mid = std::exp(-(loc(P[v]).x / (0.55f * hw)) * (loc(P[v]).x / (0.55f * hw)));
 				tl[v] = (Z * -1.0f + Y * 0.22f) * ((1.0f - upK[v]) * mid * sm(1.0f - dmin[v] / 1.8f));
 			}
@@ -12801,9 +12803,23 @@ namespace
 				if (onLips >= 12) {
 					std::vector<std::pair<std::string, std::vector<NiPoint3>>> ms;
 					for (auto& [name, d] : shapes) {
+						// (1.2.16z: his lip shapes - fullness, press, drag, roll - move his lips alone: only the lining right at them
+						// follows (none past a unit in). Faded out as far as the ring's, the roof of his mouth sagged under his
+						// upper lip like a curtain)
+						// (1.2.16z: and his jaw's drop past its full swing - the jaw nodes already carry the inside of his mouth down with
+						// his jaw: taken from his face as well, it went down twice and stood far out under a horse's)
+						const bool lipOnly = !name.starts_with("DF_Ring") || name == "DF_RingJawDrop";
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
-						for (int i = 0; i < mt.nv; ++i)
-							if (nearV[i] >= 0) for (auto& [v, w] : nearW[i]) md[i] += d[v] * (w * fade[i]);
+						for (int i = 0; i < mt.nv; ++i) {
+							if (nearV[i] < 0) continue;
+							float fd = fade[i];
+							if (lipOnly) {
+								const float bd = (mt.base[i] - P[nearV[i]]).Length();
+								const float t = std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
+								fd = 1.0f - t * t * (3.0f - 2.0f * t);
+							}
+							for (auto& [v, w] : nearW[i]) md[i] += d[v] * (w * fd);
+						}
 						ms.emplace_back(name, std::move(md));
 					}
 					// (1.2.16z: + his widening shape, as his face's: the ring spreads his corners with it, and the inside of his mouth
@@ -12812,7 +12828,13 @@ namespace
 					{
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
 						for (int i = 0; i < mt.nv; ++i)
-							if (nearV[i] >= 0) for (auto& [v, w] : nearW[i]) md[i] += (*jaw)[v] * (w * fade[i]);
+							if (nearV[i] >= 0) {
+								// (1.2.16z: right at his lips only - deeper in, the jaw nodes take it down; both, and it dropped twice as far)
+								const float bd = (mt.base[i] - P[nearV[i]]).Length();
+								const float t = std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
+								const float fd = 1.0f - t * t * (3.0f - 2.0f * t);
+								for (auto& [v, w] : nearW[i]) md[i] += (*jaw)[v] * (w * fd);
+							}
 						ms.emplace_back("PPA_JawWide", std::move(md));
 					}
 					if (static_cast<int>(widCopy.size()) == nv) {
