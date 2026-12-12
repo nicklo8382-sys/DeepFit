@@ -344,6 +344,8 @@ namespace
 		double                ringSendAt = -1e9;
 		bool                  ringToldWait = false;
 		double                ringLogAt = -1e9;
+		float                 ringSec[4]{};        // 1.2.16z: the shaft's outline at his lips, smoothed (middle across / up, half width / height)
+		double                ringSecAt = -1.0;
 		// 1.2.16z: the inside of his mouth with the ring - its rim nodes moved as far as the ring moves his lips' edge near
 		// each of them (his lip bones stand down then, and the maw's rim copied those). In his head bone's space
 		std::array<NiPoint3, kMouthRimN> ringRim{}, ringRimTo{};
@@ -3136,6 +3138,24 @@ namespace
 					}
 				}
 			}
+			// 1.2.16z: the outline smoothed over time - read fresh each frame it jumped about as the shaft slid and his head bobbed
+			// (its middle up to a unit and a half between readings) and his jaw jittered on the way in. It widens quickly and
+			// narrows slowly, so a thicker part arriving is never late
+			{
+				const float dt = static_cast<float>(std::clamp(g_clock - r.ringSecAt, 0.0, 0.25));
+				if (r.ringSecAt < 0.0 || g_clock - r.ringSecAt > 0.5) { r.ringSec[0] = cx; r.ringSec[1] = cz; r.ringSec[2] = Rx; r.ringSec[3] = Rz; }
+				else {
+					const float kc = 1.0f - std::exp(-dt / 0.12f);
+					r.ringSec[0] += (cx - r.ringSec[0]) * kc;
+					r.ringSec[1] += (cz - r.ringSec[1]) * kc;
+					for (int i = 2; i < 4; ++i) {
+						const float want = i == 2 ? Rx : Rz;
+						r.ringSec[i] += (want - r.ringSec[i]) * (1.0f - std::exp(-dt / (want > r.ringSec[i] ? 0.06f : 0.3f)));
+					}
+				}
+				r.ringSecAt = g_clock;
+				cx = r.ringSec[0]; cz = r.ringSec[1]; Rx = r.ringSec[2]; Rz = r.ringSec[3];
+			}
 			// the jaw: his lower lip down to the shaft's underside (its share), its own swing kept to its full range
 			const float drop = std::max(0.0f, ri.lowerZ - (cz - Rz));
 			const float jaw = ri.jawPart > 0.05f ? std::clamp(g.ringJawShare * drop / ri.jawPart, 0.0f, g.ringJawCap) : 0.0f;
@@ -3171,7 +3191,9 @@ namespace
 				float tx = cx + (Rx + g.ringCornerOut * c4) * cc, tz = cz + Rz * ss;
 				NiPoint3 cur = ri.edgeRest[e] + ri.jawEdge[e] * jNow + NiPoint3(0, 0, ri.jawEdge[e].z) * jzNow;
 				if (e < static_cast<int>(ri.widenEdge.size())) cur += ri.widenEdge[e] * wNow;
-				if (up) tz = std::min(tz, ri.edgeRest[e].z + g.ringUplift);   // (his upper teeth hold his upper lip)
+				// (his upper teeth hold his upper lip: past "upper lip rises at most" it gives only a third as much - a hard stop left
+				// a thick shaft deep in going straight through his upper lip)
+				if (up) { const float cap = ri.edgeRest[e].z + g.ringUplift; if (tz > cap) tz = cap + (tz - cap) * 0.35f; }
 				ex[e] = tx - cur.x; ez[e] = tz - cur.z;
 				txs[e] = tx; tzs[e] = tz;
 			}
@@ -3704,6 +3726,15 @@ namespace
 					// wider than it is tall: the bulge spreads sideways (not further out)
 					want[kWide0 + k] = here ? 100.0f * reach * std::clamp(cfg.throatWideExtra + (rx - std::max(rz, cfg.throatRest)) / std::max(cfg.throatWideUnits, 0.1f), 0.0f, 1.0f) : 0.0f;
 				}
+				// 1.2.16z: every band the shaft has reached at least "Stays as full as the shaft" of how thick it is at his lips -
+				// read only from the part in his throat, a horse's flared head swelled it as it came back out past his chin and the
+				// thinner shaft behind left it flat as it went deep (the bulge ran the opposite way to the strokes)
+				if (cfg.throatKeep > 0.0f) {
+					const float lipHalf = std::max({ halfH(0.5f), halfH(1.5f), halfH(2.5f) });
+					const float floorV = std::max(lipHalf * cfg.throatKeep - cfg.throatRest, 0.0f) * cfg.throatShapeGain;
+					for (int k = 0; k < kBands; ++k)
+						if (reachK[k] > 0.0f) raw[k] = std::max(raw[k], floorV);
+				}
 				// 0.3.5d: the shape stands out - each band's difference from the shaft's usual thickness (the middle value
 				// of the bands it fills) is made ThroatDetail times bigger, so a flare, ring or knot reads clearly
 				{
@@ -3797,16 +3828,14 @@ namespace
 						}
 					}   // (1.2.16z: no chest bulge - the head's shapes are pinned at the seam now, so the last bands stay full)
 				}
-				// 0.3.6: it keeps moving with every stroke, even when the throat is as full as it gets: a soft ripple tied to the
-				// tip (it slides along his throat as the shaft goes in and out), on top of the shape and past its cap
+				// 0.3.6: it keeps moving with every stroke, even when the throat is as full as it gets. 1.2.16z: swelling while the
+				// shaft pushes in and easing off as it pulls out (a ripple tied to where the tip was went up and down out of step
+				// with the strokes)
 				if (cfg.throatMotion > 0.0f && tip > 0.0f) {
-					const float lam = std::max(cfg.throatMotionLen, 0.5f);
-					for (int k = 0; k < kBands; ++k) {
-						if (want[kFill0 + k] <= 0.0f)
-							continue;
-						const float s = cfg.throatFrom + (k + 0.5f) * cfg.throatBand;
-						want[kBand0 + k] += 100.0f * cfg.throatMotion * (want[kFill0 + k] / 100.0f) * (0.5f + 0.5f * std::cos(6.2831853f * (s - tip) / lam));
-					}
+					const float push = 0.5f + 0.5f * std::clamp(r.vel / 6.0f, -1.0f, 1.0f);
+					for (int k = 0; k < kBands; ++k)
+						if (want[kFill0 + k] > 0.0f)
+							want[kBand0 + k] += 100.0f * cfg.throatMotion * (want[kFill0 + k] / 100.0f) * push;
 				}
 				// 0.3.6: no band more than 0.45 units (0.3.8; was 0.7) above its neighbour - a big flare or knot rises over a couple of bands
 				// instead of a spike (the head's mesh is too coarse there for a sudden step)
@@ -5576,8 +5605,10 @@ namespace
 		if (cfg.gagTime > 0.0f && tk >= 0.0 && tk < cfg.gagTime) {
 			const float env = std::sin(3.14159f * static_cast<float>(tk / cfg.gagTime)) * r.gagK;
 			extra[0] += cfg.gagJaw * env;
+			// (1.2.16z: only where the shaft is not - squeezed round it, his throat went flat with every hard thrust)
 			for (int k = 0; k < kBands; ++k)
-				extra[kBand0 + k] -= r.morph[kBand0 + k] * std::min(1.0f, cfg.gagSqueeze * env);
+				if (r.morph[kFill0 + k] <= 1.0f)
+					extra[kBand0 + k] -= r.morph[kBand0 + k] * std::min(1.0f, cfg.gagSqueeze * env);
 		}
 		for (int m = 0; m < kMorphs; ++m) {
 			// (0.4.4: the swelling families are 3 units at 100 in the head - a third of the value, so they stay under MFEE's 100)
@@ -12314,10 +12345,15 @@ namespace
 				for (auto& x : l) x /= std::max(l.back(), 1e-4f);
 				return l;
 			};
-			const auto tu = arc(up), tl = arc(lo2);
+			(void)arc;
+			// (1.2.16z: each point's place round the ring by how far across his mouth it is, not by the length of the line up to it
+			// - that line wiggles more on one side than the other, and the middles of his lips were laid half a unit to a side: his
+			// mouth twisted round the shaft)
+			const float ux0 = LP[up.front()].x, ux1 = LP[up.back()].x;
+			auto across = [&](int v) { return std::clamp((LP[v].x - ux0) / std::max(ux1 - ux0, 1e-3f), 0.0f, 1.0f); };
 			info.edge.clear(); info.ang.clear();
-			for (std::size_t i = 0; i < up.size(); ++i) { info.edge.push_back(up[i]); info.ang.push_back(kRingPi * (1.0f - tu[i])); }
-			for (std::size_t i = 1; i + 1 < lo2.size(); ++i) { info.edge.push_back(lo2[i]); info.ang.push_back(kRingPi * (1.0f + tl[i])); }
+			for (std::size_t i = 0; i < up.size(); ++i) { info.edge.push_back(up[i]); info.ang.push_back(std::acos(2.0f * across(up[i]) - 1.0f)); }
+			for (std::size_t i = 1; i + 1 < lo2.size(); ++i) { info.edge.push_back(lo2[i]); info.ang.push_back(2.0f * kRingPi - std::acos(2.0f * std::clamp(across(lo2[i]), 0.02f, 0.98f) - 1.0f)); }
 			info.upperMid = up[up.size() / 2];
 			info.lowerMid = lo2[lo2.size() / 2];
 		}
@@ -12371,12 +12407,14 @@ namespace
 					for (auto& x : l) x /= std::max(l.back(), 1e-4f);
 					return l;
 				};
-				const auto hu_t = arc2(hu), hl_t = arc2(hl);
+				(void)arc2;
+				const float hx0 = loc(P[hu.front()]).x, hx1 = loc(P[hu.back()]).x;   // (round the ring by how far across, as his lips' line)
+				auto across = [&](int v) { return std::clamp((loc(P[v]).x - hx0) / std::max(hx1 - hx0, 1e-3f), 0.0f, 1.0f); };
 				std::unordered_set<int> have(info.edge.begin(), info.edge.end());
 				for (std::size_t i = 0; i < hu.size(); ++i)
-					if (have.insert(hu[i]).second) { info.edge.push_back(hu[i]); info.ang.push_back(kRingPi * (1.0f - hu_t[i])); }
+					if (have.insert(hu[i]).second) { info.edge.push_back(hu[i]); info.ang.push_back(std::acos(2.0f * across(hu[i]) - 1.0f)); }
 				for (std::size_t i = 1; i + 1 < hl.size(); ++i)
-					if (have.insert(hl[i]).second) { info.edge.push_back(hl[i]); info.ang.push_back(kRingPi * (1.0f + hl_t[i])); }
+					if (have.insert(hl[i]).second) { info.edge.push_back(hl[i]); info.ang.push_back(2.0f * kRingPi - std::acos(2.0f * std::clamp(across(hl[i]), 0.02f, 0.98f) - 1.0f)); }   // (never quite at a corner: still the lower lip)
 			}
 		}
 		const int nE = static_cast<int>(info.edge.size());

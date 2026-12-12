@@ -115,6 +115,7 @@ struct Config
 	float throatShapeMax = 3.0f;   // 0.3.5: the most a band bulges (units)
 	float throatWideUnits = 1.4f;  // 0.3.5: a shaft this much wider than tall (half width) spreads the bulge fully sideways
 	float throatWideExtra = 0.3f;  // 0.3.5: every bulge this much wider anyway (0 = as wide as the shaft, 2 = most of his neck)
+	float throatKeep = 0.85f;      // 1.2.16z: every part of his throat the shaft has reached stays at least this share as full as the shaft is thick at his lips
 	float throatMotion = 0.4f;     // 0.3.6: a ripple that slides along his throat with every stroke (units; 0 = off)
 	float throatMotionLen = 2.0f;  // 0.3.6: its length along the shaft (units)
 	float throatDetail = 1.6f;     // 0.3.5: a flare / ring / knot this many times more pronounced than the shaft's own

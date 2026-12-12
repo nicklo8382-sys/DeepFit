@@ -26,7 +26,7 @@ static const std::unordered_set<std::string>& lookKeys()
 		"LipMargin", "LipDepthSlab", "LipLaneWidth", "UpperLipMax", "LowerLipMax", "CornerMax", "Stretch", "MinOpen", "MinCorner",
 		"LowerLipRound", "MouthExtra", "JawUnits", "LipUnits", "WidenUnits", "MorphMax", "LipCloseMax", "UpperLipDown", "UpperLipClose", "LowerLipClose", "LipSmooth", "PullOutHold", "CornerClose", "JawFitShaft", "JawToUnderside", "TonguePush", "TongueHeight", "TongueMax", "TongueUp", "TongueLick", "TongueLickRate", "OpenEase", "CornerCloseMax", "LowerLipInward", "JawFollow", "JawFollowMax", "SmoothSpeed", "UpperJawDown", "SideSeal", "CornerPull", "LipWave", "LipBounce", "SuckPulse", "SuckRate", "LowerLipUp", "LipsAlongShaft",
 		"FollowAim", "AimRadius", "AimMaxDeg", "ThroatFrom", "ThroatFull", "ThroatShape", "ThroatBand", "ThroatFill", "ThroatRest",
-		"ThroatShapeGain", "ThroatShapeMax", "ThroatWideUnits", "ThroatWideExtra", "ThroatDetail", "ThroatMotion", "ThroatMotionLength",
+		"ThroatShapeGain", "ThroatShapeMax", "ThroatWideUnits", "ThroatWideExtra", "ThroatDetail", "ThroatKeep", "ThroatMotion", "ThroatMotionLength",
 		"LipRound", "MouthWideGain", "MouthWideMax", "CornerOpen", "ThroatAxisFit", "CheekGain", "CheekMax", "CheekInner",
 		"GulpSize", "GulpTime", "GagJaw", "GagSqueeze", "GagTime", "ShapeRidge", "ShapeKnob", "TeethOpen", "TeethMove", "TeethHide", "TeethDown",
 		"TeethBack", "FaceReact", "FaceEyes", "FaceBrows", "FaceGag", "LipDrag", "LipDragSpeed", "RecoverHold", "RecoverOpen",
@@ -239,6 +239,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "ThroatWideUnits") fl(throatWideUnits);
 		else if (k == "ThroatWideExtra") fl(throatWideExtra);
 		else if (k == "ThroatDetail") fl(throatDetail);
+		else if (k == "ThroatKeep") { fl(throatKeep); throatKeep = std::clamp(throatKeep, 0.0f, 1.5f); }
 		else if (k == "ThroatMotion") fl(throatMotion);
 		else if (k == "ThroatMotionLength") fl(throatMotionLen);
 		else if (k == "TeethOpen") bl(teethOpen);
@@ -429,7 +430,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 		{ "MouthWideMax", f2(mouthWideMax) }, { "CornerOpen", f2(cornerOpen) }, { "ThroatShape", b2(throatShape) }, { "ThroatBand", f2(throatBand) }, { "ThroatFill", f2(throatFill) }, { "ThroatRest", f2(throatRest) },
 		{ "ThroatShapeGain", f2(throatShapeGain) }, { "ThroatShapeMax", f2(throatShapeMax) }, { "ThroatWideUnits", f2(throatWideUnits) },
 		{ "ThroatWideExtra", f2(throatWideExtra) }, { "ThroatDetail", f2(throatDetail) },
-		{ "ThroatMotion", f2(throatMotion) }, { "ThroatMotionLength", f2(throatMotionLen) },
+		{ "ThroatKeep", f2(throatKeep) }, { "ThroatMotion", f2(throatMotion) }, { "ThroatMotionLength", f2(throatMotionLen) },
 		{ "TeethOpen", b2(teethOpen) }, { "LipCloseMax", f2(lipCloseMax) }, { "UpperLipDown", f2(upperLipDown) }, { "UpperLipClose", f2(upperLipClose) }, { "LowerLipClose", f2(lowerLipClose) }, { "LipSmooth", f2(lipSmooth) }, { "MawCornerTuck", f2(mawCornerTuck) }, { "UpperLipFull", f2(upperLipFull) }, { "LowerLipFull", f2(lowerLipFull) }, { "LipFullByThick", f2(lipFullByThick) }, { "LipPress", f2(lipPress) }, { "UpperLipDrag", f2(upperLipDrag) }, { "UpperLipOnto", f2(upperLipOnto) }, { "UpperLipOntoDown", f2(upperLipOntoDown) }, { "UpperLipSkin", f2(upperLipSkin) }, { "CornerStrain", f2(cornerStrain) }, { "LipFullRolled", f2(lipFullRolled) }, { "NoseFollow", f2(noseFollow) }, { "NoseMax", f2(noseMax) }, { "MawCornerSpread", f2(mawCornerSpread) }, { "MawTopLift", f2(mawTopLift) }, { "MawBottomDrop", f2(mawBottomDrop) }, { "PullOutHold", f2(pullOutHold) }, { "CornerClose", f2(cornerClose) }, { "JawFitShaft", f2(jawFitShaft) }, { "JawToUnderside", b2(jawToUnderside) }, { "TonguePush", f2(tonguePush) }, { "TongueHeight", f2(tongueHeight) }, { "TongueMax", f2(tongueMax) }, { "TongueUp", f2(tongueUp) }, { "TongueLick", f2(tongueLick) }, { "TongueLickRate", f2(tongueLickRate) }, { "OpenEase", f2(openEase) }, { "CornerCloseMax", f2(cornerCloseMax) }, { "LowerLipInward", f2(lowerLipInward) }, { "JawFollow", f2(jawFollow) }, { "JawFollowMax", f2(jawFollowMax) }, { "SmoothSpeed", f2(smoothSpeed) }, { "UpperJawDown", f2(upperJawDown) }, { "SideSeal", f2(sideSeal) }, { "LipWrap", f2(lipWrap) }, { "LipZip", f2(lipZip) }, { "UpperLipMin", f2(upperLipMin) }, { "LowerLipTip", f2(lowerLipTip) }, { "UpperTeethBack", f2(upperTeethBack) }, { "LowerTeethDown", f2(lowerTeethDown) }, { "CornerPull", f2(cornerPull) }, { "LipWave", f2(lipWave) }, { "LipBounce", f2(lipBounce) }, { "SuckPulse", f2(suckPulse) }, { "SuckRate", f2(suckRate) },
 		{ "LowerLipUp", f2(lowerLipUp) }, { "LowerLipRound", f2(lowerLipRound) }, { "LipsAlongShaft", b2(lipsAlongShaft) },
 		{ "ReadAfterPPA", b2(readAfterPpa) }, { "FollowAim", b2(followAim) }, { "AimRadius", f2(aimRadius) }, { "AimMaxDeg", f2(aimMaxDeg) },

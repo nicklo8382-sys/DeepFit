@@ -1038,8 +1038,10 @@ namespace DeepFit::Menu
 				Help("Every bulge spreads further across his neck as soft shoulders round the shaft's own ridge (0 = as wide as the shaft, 1 = most of the front of his neck).");
 				ch |= Slider("Spreads fully sideways at", &c.throatWideUnits, 0.3f, 3.0f, "%.1f units wider");
 				Help("A schlong wider than it is tall spreads the bulge out to the sides; this much wider (half width over half height) spreads it all the way.");
+				ch |= Slider("Stays as full as the shaft", &c.throatKeep, 0.0f, 1.5f, "%.2f");
+				Help("Every part of his throat the shaft has reached stays at least this share as full as the shaft is thick at his lips - it fills as the shaft goes in and empties as it comes out, instead of following only the thick and thin parts going past (a horse's flared head made it swell as it came out and go flat as it went in).");
 				ch |= Slider("Moves with each stroke", &c.throatMotion, 0.0f, 1.5f, "%.2f units");
-				Help("A soft ripple that slides along his throat as the shaft goes in and out, so it still moves when his throat is as full as it gets.");
+				Help("His throat swells this much more while the shaft pushes in and eases off as it pulls out.");
 				ch |= Slider("Ripple length", &c.throatMotionLen, 0.5f, 6.0f, "%.1f units");
 				ch |= Slider("Ridged schlong's ridge", &c.shapeRidge, 0.0f, 2.0f, "%.2f units");
 				ch |= Slider("Segmented schlong's knobs", &c.shapeKnob, 0.0f, 2.0f, "%.2f units");
