@@ -2328,6 +2328,8 @@ namespace DeepFit::Menu
 					Help("2 lays the lips round the shaft in a plain oval; higher squares it off - a flatter lower lip and fuller sides (not a V).");
 					ch |= Slider("Lip ring: corners stretch past the shaft", &c.ringCornerOut, 0.0f, 3.0f, "%.2f units");
 					Help("How far his lip corners reach out beyond the shaft's sides - a wider mouth round it.");
+					ch |= Slider("Lip ring: lips pushed forward", &c.ringForward, 0.0f, 1.0f, "%.2f units");
+					Help("His lips pushed forward along the shaft - his jaw and widening shapes draw them back into his mouth, and his upper lip caved in by its corners.");
 					ch |= Check("Lip ring: only when OStim says it's oral", &c.ringOStim);
 					Help("The ring starts when OStim's scene has him giving oral (blowjob, deepthroating, licking) and stops when it changes. In a SexLab scene (or without OStim), a shaft near his mouth starts it. Your own scene comes first, then your followers, then the nearest.");
 					ch |= Slider("Lip ring: only this close to the camera", &c.ringDistance, 200.0f, 10000.0f, "%.0f");

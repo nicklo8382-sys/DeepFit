@@ -346,6 +346,7 @@ namespace
 		double                ringLogAt = -1e9;
 		float                 ringSec[4]{};        // 1.2.16z: the shaft's outline at his lips, smoothed (middle across / up, half width / height)
 		double                ringSecAt = -1.0;
+		float                 jawExtraNow = 0.0f;  // 1.2.16z: a gag's extra jaw opening this frame (sent on top of the jaw shape)
 		// 1.2.16z: the inside of his mouth with the ring - its rim nodes moved as far as the ring moves his lips' edge near
 		// each of them (his lip bones stand down then, and the maw's rim copied those). In his head bone's space
 		std::array<NiPoint3, kMouthRimN> ringRim{}, ringRimTo{};
@@ -3172,7 +3173,8 @@ namespace
 			}
 			// (1.2.16z: from where his jaw really is - eased, and held open by other settings - not where it was asked to go: the
 			// jaw sat at 90 while the ring took it as 44, and his lower lip hung under the shaft instead of on it)
-			const float jNow = std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f);
+			// (and a gag's extra drop, and after a finish - sent on top of it: his lips and lower teeth were left behind his jaw, like a breath)
+			const float jNow = std::clamp((r.morph[0] + r.jawExtraNow) / 100.0f, 0.0f, 1.0f);
 			const float jzNow = (ri.iJawDrop >= 0 && static_cast<std::size_t>(ri.iJawDrop) < r.ringVal.size()) ? std::clamp(r.ringVal[ri.iJawDrop] / 100.0f, 0.0f, 1.0f) : 0.0f;
 			// each edge vertex's place on the outline (the lips' middles spread round its sides), and how far it has to go
 			const int nE = static_cast<int>(ri.edge.size());
@@ -3226,6 +3228,7 @@ namespace
 					const float need = R + g.ringCheek + (std::cos(aa) * cx + std::sin(aa) * cz) - ri.cheekR[static_cast<std::size_t>(dpt * 8 + a8)];
 					set(ri.iCheek[static_cast<std::size_t>(dpt * 8 + a8)], 100.0f * std::clamp(need / kRingCheekUnits, 0.0f, 1.0f));
 				}
+			set(ri.iFwd, 100.0f * std::clamp(g.ringForward * (0.4f + 0.6f * jNow), 0.0f, 1.0f));
 			set(ri.iRollU, 100.0f * g.ringRoll);
 			set(ri.iRollL, 100.0f * g.ringRoll);
 			// the inside of his mouth: each rim node as far as the lips' edge near it moves (the ring's shapes and the jaw's drop
@@ -3270,8 +3273,8 @@ namespace
 				const bool mawOwn = mawRingLive(ri.mawTri, ri.mawExt);   // (its own ring shapes move it: the rim nodes only the jaw's drop)
 				for (int q = 0; q < kMouthRimN; ++q) {
 					NiPoint3 m;
-					if (static_cast<std::size_t>(q) < r.ringRimW.size() && mawOwn)
-						for (auto& [e, w] : r.ringRimW[q]) m += NiPoint3(0.0f, 0.0f, ri.jawEdge[e].z * jzNow) * w;
+					if (mawOwn)
+						;   // (1.2.16z: its own copy of his face's shapes moves it - the jaw's drop past full too)
 					else if (static_cast<std::size_t>(q) < r.ringRimW.size())
 						for (auto& [e, w] : r.ringRimW[q]) {
 							float dx = 0.0f, dz = 0.0f;
@@ -3289,7 +3292,10 @@ namespace
 				// (1.2.16z: the whole of his jaw's move at his lower lip - its shape and its drop past full - for the inside of his mouth's
 				// jaw nodes and his lower teeth: they have no jaw shape of their own and his jaw bones stand down with the ring, so the
 				// lower gums and teeth stayed up while his jaw opened)
-				r.ringJawTo = nE ? toBone(ri.jawEdge[lm] * jNow + NiPoint3(0.0f, 0.0f, ri.jawEdge[lm].z * jzNow)) : NiPoint3();
+				// (down as his lower lip goes, but only a third of its swing back into his mouth: all of it pushed the floor of his mouth
+				// back through his throat under his chin with a horse)
+				const NiPoint3 jm = ri.jawEdge[lm];
+				r.ringJawTo = nE ? toBone(NiPoint3(jm.x * jNow, jm.y * jNow * 0.33f, jm.z * jNow + jm.z * jzNow)) : NiPoint3();
 			}
 		}
 		if (!r.ringActive) {
@@ -3297,7 +3303,7 @@ namespace
 			r.ringJawTo = NiPoint3();
 		}
 		for (int q = 0; q < kMouthRimN; ++q) r.ringRim[q] += (r.ringRimTo[q] - r.ringRim[q]) * 0.5f;
-		r.ringJaw += (r.ringJawTo - r.ringJaw) * 0.5f;
+		r.ringJaw = r.ringJawTo;   // (1.2.16z: straight away - eased here and again on the nodes, the lower teeth lagged the gums)
 		for (std::size_t i = 0; i < ns; ++i) r.ringVal[i] += (to[i] - r.ringVal[i]) * 0.5f;
 	}
 
@@ -5606,6 +5612,7 @@ namespace
 			return;
 		// 0.4.0: a swallow running down his throat, and a gag (the jaw drops a little, the throat tightens)
 		float extra[kMorphs] = {};
+		r.jawExtraNow = r.jawExtra;
 		const double tg = g_clock - r.gulpAt, tk = g_clock - r.gagAt;
 		const float gTime = cfg.gulpTime * std::sqrt(r.gulpScale);   // 0.6.9i: a big load - a bigger, slower swallow
 		if (cfg.gulpSize > 0.0f && tg >= 0.0 && tg < gTime) {
@@ -5617,6 +5624,7 @@ namespace
 		if (cfg.gagTime > 0.0f && tk >= 0.0 && tk < cfg.gagTime) {
 			const float env = std::sin(3.14159f * static_cast<float>(tk / cfg.gagTime)) * r.gagK;
 			extra[0] += cfg.gagJaw * env;
+			r.jawExtraNow += cfg.gagJaw * env;   // 1.2.16z: (the ring and the inside of his mouth follow it too)
 			// (1.2.16z: only where the shaft is not - squeezed round it, his throat went flat with every hard thrust)
 			for (int k = 0; k < kBands; ++k)
 				if (r.morph[kFill0 + k] <= 1.0f)
@@ -5726,10 +5734,11 @@ namespace
 		const float rigTau = std::max(static_cast<float>(cfgOf(r).morphLerpMs) / 1000.0f * 0.5f, 0.05f);
 		auto setMouth = [&](int k, const NiPoint3& want) {
 			NiPoint3 to = want;
-			if (rigFace) {
+			if (rigFace && !(r.ringActive && (k <= 2 || k == kTeethLowerNode))) {   // (1.2.16z: with the ring the jaw's own nodes go at once - the face's jaw shape does)
 				const NiPoint3 cur = r.mouthNodes[k]->local.translate;
 				to = cur + (want * 0.5f - cur) * (1.0f - std::exp(-delta / rigTau));
-			}
+			} else if (rigFace)
+				to = want * 0.5f;   // (the same half of it, at once)
 			r.mouthNodes[k]->local = NiTransform();
 			r.mouthNodes[k]->local.translate = to;
 		};
@@ -12698,8 +12707,8 @@ namespace
 					for (int v : cand)
 						if (const NiPoint3 dd = mt.base[i] - P[v]; dd.Dot(dd) < bd) { bd = dd.Dot(dd); bv = v; }
 					bd = std::sqrt(bd);
-					if (bv < 0 || bd > 2.5f) continue;
-					const float t0 = std::clamp((bd - 0.25f) / 2.25f, 0.0f, 1.0f);
+					if (bv < 0 || bd > 4.0f) continue;   // (1.2.16z: further in than 2.5 - a horse's moves his face 4 units and more, and the inside of his mouth tore away past that)
+					const float t0 = std::clamp((bd - 0.5f) / 3.5f, 0.0f, 1.0f);
 					nearV[i] = bv;
 					fade[i] = 1.0f - t0 * t0 * (3.0f - 2.0f * t0);
 					onLips += bd < 0.3f;
@@ -12707,7 +12716,6 @@ namespace
 				if (onLips >= 12) {
 					std::vector<std::pair<std::string, std::vector<NiPoint3>>> ms;
 					for (auto& [name, d] : shapes) {
-						if (name == "DF_RingJawDrop") continue;
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
 						for (int i = 0; i < mt.nv; ++i)
 							if (nearV[i] >= 0) md[i] = d[nearV[i]] * fade[i];
