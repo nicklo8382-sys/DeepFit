@@ -226,6 +226,8 @@ struct Config
 	float ringUplift = 1.2f;       // 1.2.16z: the most his upper lip rises off his teeth (units) - his jaw drops the rest
 	float ringCheek = 0.3f;        // 1.2.16z: his cheek's thickness outside the shaft behind his lips (units)
 	float ringJawShare = 0.8f;     // 1.2.16z: how much of the opening his jaw takes (the ring the rest)
+	float ringSquare = 2.6f;       // 1.2.16z: how square the opening is (2 round - 4 squarer: a flatter lower lip, fuller sides - not a V)
+	float ringCornerOut = 0.6f;    // 1.2.16z: how far his corners stretch past the shaft's sides (units)
 	float ringJawCap = 1.5f;       // 1.2.16z: the most his jaw opens (x its own full range; past 1 only its drop)
 	float ringDistance = 1500.0f;  // 1.2.16z: the ring only for those this close to the camera (game units; you always)
 	bool  ringOStim = true;        // 1.2.16z: the ring only when OStim says his scene is oral (falls back to "a shaft near his mouth" without OStim)

@@ -3093,33 +3093,45 @@ namespace
 					}
 					if (v.y > 0.0f) v = v * -1.0f;
 					if (v.y < -0.5f) {   // (going into his mouth, not across it)
-						const NiPoint3 org = m - v * (m.y / v.y);   // (where its middle line crosses his lips)
 						NiPoint3 ux = NiPoint3(1.0f, 0.0f, 0.0f) - v * v.x;
 						ux = ux.Length() > 1e-4f ? ux * (1.0f / ux.Length()) : NiPoint3(1.0f, 0.0f, 0.0f);
 						const NiPoint3 uz(v.y * ux.z - v.z * ux.y, v.z * ux.x - v.x * ux.z, v.x * ux.y - v.y * ux.x);
-						float zl = 1e9f, zh = -1e9f, xl = 1e9f, xh = -1e9f;
-						int   cut = 0;
-						for (auto& p : hs) {
-							const NiPoint3 q = p - org;
-							const float    sAl = q.Dot(v);
-							if (std::fabs(sAl) > 0.5f * sc)
+						const float ay = std::max(std::fabs(v.y), 0.5f);
+						// (1.2.16z: cut at his lips' front and again as deep as his lips' edge goes - his corners sit 1.3-1.5 back on
+						// this head, where the shaft is wider than at the front of his lips: read at the front only, his corners were
+						// laid inside the shaft. Its widest and tallest are used; its middle from the front cut)
+						bool  any = false;
+						float bRx = 0.0f, bRz = 0.0f;
+						for (const float yk : { 0.0f, -0.75f, -1.5f }) {
+							const NiPoint3 org = m - v * ((m.y - yk * sc) / v.y);   // (where its middle line is that deep)
+							float zl = 1e9f, zh = -1e9f, xl = 1e9f, xh = -1e9f;
+							int   cut = 0;
+							for (auto& p : hs) {
+								const NiPoint3 q = p - org;
+								const float    sAl = q.Dot(v);
+								if (std::fabs(sAl) > 0.5f * sc)
+									continue;
+								const NiPoint3 d = q - v * sAl;
+								const float    px = d.Dot(ux), pz = d.Dot(uz);
+								if (px * px + pz * pz > lim)
+									continue;
+								zl = std::min(zl, pz); zh = std::max(zh, pz); xl = std::min(xl, px); xh = std::max(xh, px);
+								++cut;
+							}
+							if (cut < 8 || zh <= zl + 0.3f * sc || xh <= xl + 0.3f * sc)
 								continue;
-							const NiPoint3 d = q - v * sAl;
-							const float    px = d.Dot(ux), pz = d.Dot(uz);
-							if (px * px + pz * pz > lim)
-								continue;
-							zl = std::min(zl, pz); zh = std::max(zh, pz); xl = std::min(xl, px); xh = std::max(xh, px);
-							++cut;
+							if (yk == 0.0f) {
+								const NiPoint3 mid = org + ux * (0.5f * (xl + xh)) + uz * (0.5f * (zl + zh));   // (the cut's own middle, on his lips)
+								cx = mid.x / sc;
+								cz = mid.z / sc;
+							}
+							bRx = std::max(bRx, 0.5f * (xh - xl) / sc * std::sqrt(1.0f + (v.x / ay) * (v.x / ay)) + margin);
+							bRz = std::max(bRz, 0.5f * (zh - zl) / sc * std::sqrt(1.0f + (v.z / ay) * (v.z / ay)) + margin);
+							any = true;
 						}
-						if (cut >= 8 && zh > zl + 0.3f * sc && xh > xl + 0.3f * sc) {
-							const float ay = std::max(std::fabs(v.y), 0.5f);
-							const NiPoint3 mid = org + ux * (0.5f * (xl + xh)) + uz * (0.5f * (zl + zh));   // (the cut's own middle, on his lips)
-							cx = mid.x / sc;
-							cz = mid.z / sc;
-							Rx = 0.5f * (xh - xl) / sc * std::sqrt(1.0f + (v.x / ay) * (v.x / ay)) + margin;
-							Rz = 0.5f * (zh - zl) / sc * std::sqrt(1.0f + (v.z / ay) * (v.z / ay)) + margin;
-							Rx = std::min(Rx, slabRx);   // (never more than the straight cut)
-							Rz = std::min(Rz, slabRz);
+						if (any) {
+							Rx = std::min(bRx, slabRx * 1.3f);   // (a bad cut never more than a third past the straight one)
+							Rz = std::min(bRz, slabRz);
 						}
 					}
 				}
@@ -3151,7 +3163,12 @@ namespace
 				const float t0 = up ? (kRingPi - ri.ang[e]) / kRingPi : (ri.ang[e] - kRingPi) / kRingPi;
 				const float t1 = t0 - g.ringSpread * std::sin(2.0f * kRingPi * t0) / (2.0f * kRingPi);
 				const float a = up ? kRingPi * (1.0f - t1) : kRingPi * (1.0f + t1);
-				float tx = cx + Rx * std::cos(a), tz = cz + Rz * std::sin(a);
+				// (1.2.16z: squared off - "opening squareness" - and the corners stretched past the shaft's sides: a plain oval
+				// left a V of a lower lip on this head and his corners right at the shaft's sides)
+				const float ca = std::cos(a), sa = std::sin(a), pw = 2.0f / std::max(g.ringSquare, 2.0f);
+				const float cc = std::copysign(std::pow(std::fabs(ca), pw), ca), ss = std::copysign(std::pow(std::fabs(sa), pw), sa);
+				const float c4 = ca * ca * ca * ca;
+				float tx = cx + (Rx + g.ringCornerOut * c4) * cc, tz = cz + Rz * ss;
 				NiPoint3 cur = ri.edgeRest[e] + ri.jawEdge[e] * jNow + NiPoint3(0, 0, ri.jawEdge[e].z) * jzNow;
 				if (e < static_cast<int>(ri.widenEdge.size())) cur += ri.widenEdge[e] * wNow;
 				if (up) tz = std::min(tz, ri.edgeRest[e].z + g.ringUplift);   // (his upper teeth hold his upper lip)
@@ -3173,9 +3190,10 @@ namespace
 				}
 			}
 			if (g.debugLog && r.ringLogAt == g_clock) {   // (the ring's own moves: how far his lips still had to go past the jaw and widening)
+				auto eOf = [&](int v) { for (int e = 0; e < nE; ++e) if (ri.edge[e] == v) return e; return -1; };   // (the lips' middles are kept as vertices)
 				auto at = [&](int e) { return (e >= 0 && e < nE) ? std::format("{:+.2f}/{:+.2f}", ex[e], ez[e]) : std::string("-"); };
 				logs::info("DeepFit: lip ring -   the ring moves (across/up): upper lip middle {}, lower lip middle {}, left corner {}, right corner {}",
-					at(ri.upperMid), at(ri.lowerMid), at(ri.cornerL), at(ri.cornerR));
+					at(eOf(ri.upperMid)), at(eOf(ri.lowerMid)), at(ri.cornerL), at(ri.cornerR));
 			}
 			// his cheeks: out where the shaft would be inside them (and their thickness)
 			const float R = 0.5f * (Rx + Rz);
