@@ -2103,6 +2103,7 @@ namespace
 		float                 upperZ = 0.0f, lowerZ = 0.0f;   // his upper / lower lip's middle, up from his mouth's middle (rest)
 		std::array<float, 24> cheekR{};   // his cheek's own distance from the shaft's line at each cheek shape (rest)
 		std::vector<std::string> names;   // the shapes, in order (P / N pairs for the ring points)
+		std::string           mawTri, mawExt;   // 1.2.16z: the inside of his mouth's own ring shapes (its .tri, the file made for it)
 		// (each shape's place in names, worked out once - not looked up by name every frame)
 		std::array<std::array<std::array<int, 2>, 2>, kRingK> iN{}, iF{};   // [ring point][X / Z][out / back]
 		std::array<int, 24> iCheek{};
@@ -2110,6 +2111,7 @@ namespace
 	};
 	std::unordered_map<std::string, RingInfo> g_ringInfo;   // by face .tri (lower case)
 	bool        ringLive(const std::string& tri);            // (below)
+	bool        mawRingLive(const std::string& mawTri, const std::string& mawExt);   // (below)
 	std::string lipShapesName(const std::string& tri);       // (below)
 	bool restVerts(BSGeometry* g, std::vector<NiPoint3>& out)
 	{
@@ -3170,6 +3172,11 @@ namespace
 					set(ri.iF[k][c][f >= 0 ? 0 : 1], 100.0f * std::fabs(f));
 				}
 			}
+			if (g.debugLog && r.ringLogAt == g_clock) {   // (the ring's own moves: how far his lips still had to go past the jaw and widening)
+				auto at = [&](int e) { return (e >= 0 && e < nE) ? std::format("{:+.2f}/{:+.2f}", ex[e], ez[e]) : std::string("-"); };
+				logs::info("DeepFit: lip ring -   the ring moves (across/up): upper lip middle {}, lower lip middle {}, left corner {}, right corner {}",
+					at(ri.upperMid), at(ri.lowerMid), at(ri.cornerL), at(ri.cornerR));
+			}
 			// his cheeks: out where the shaft would be inside them (and their thickness)
 			const float R = 0.5f * (Rx + Rz);
 			for (int dpt = 0; dpt < 3; ++dpt)
@@ -3219,9 +3226,12 @@ namespace
 					kx[k] = (v(ri.iN[k][0][0]) - v(ri.iN[k][0][1])) * kRingNearUnits + (v(ri.iF[k][0][0]) - v(ri.iF[k][0][1])) * kRingFarUnits;
 					kz[k] = (v(ri.iN[k][1][0]) - v(ri.iN[k][1][1])) * kRingNearUnits + (v(ri.iF[k][1][0]) - v(ri.iF[k][1][1])) * kRingFarUnits;
 				}
+				const bool mawOwn = mawRingLive(ri.mawTri, ri.mawExt);   // (its own ring shapes move it: the rim nodes only the jaw's drop)
 				for (int q = 0; q < kMouthRimN; ++q) {
 					NiPoint3 m;
-					if (static_cast<std::size_t>(q) < r.ringRimW.size())
+					if (static_cast<std::size_t>(q) < r.ringRimW.size() && mawOwn)
+						for (auto& [e, w] : r.ringRimW[q]) m += NiPoint3(0.0f, 0.0f, ri.jawEdge[e].z * jzNow) * w;
+					else if (static_cast<std::size_t>(q) < r.ringRimW.size())
 						for (auto& [e, w] : r.ringRimW[q]) {
 							float dx = 0.0f, dz = 0.0f;
 							for (int k = 0; k < kRingK; ++k) {
@@ -7331,7 +7341,7 @@ namespace
 			while (std::getline(in, line)) {
 				const auto eq = line.find('='), comma = line.find(',');
 				if (eq != std::string::npos && comma != std::string::npos && comma > eq && lowerPath(line.substr(0, eq)) == "extensionfile" &&
-					lowerPath(line.substr(comma + 1)).find("generated\\liprings\\") != std::string::npos)
+					(lowerPath(line.substr(comma + 1)).find("generated\\liprings\\") != std::string::npos || lowerPath(line.substr(comma + 1)).find("generated\\mawrings\\") != std::string::npos))
 					s.insert(lowerPath(line.substr(eq + 1, comma - eq - 1)));
 			}
 		}
@@ -7339,6 +7349,15 @@ namespace
 	}
 	std::mutex                      g_takenLock;
 	std::unordered_set<std::string> g_mfeeTaken;   // (extension files, lower case)
+	bool mawRingLive(const std::string& mawTri, const std::string& mawExt)
+	{
+		if (mawTri.empty() || mawExt.empty())
+			return false;
+		if (ringsAtStart().contains(mawTri))
+			return true;
+		std::lock_guard lk(g_takenLock);
+		return g_mfeeTaken.contains(lowerPath(mawExt));
+	}
 	bool ringLive(const std::string& tri)
 	{
 		if (ringsAtStart().contains(tri))
@@ -11616,7 +11635,7 @@ namespace
 		return gotTri && gotLm;
 	}
 	bool buildLipShapes(const std::string& tri, const int lm[4], std::string& extOut, float& widthOut);   // (below)
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri);   // (below)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri);   // (below)
 	// 1.2.16z: the lip ring's shapes for his face - made (or their numbers worked out again) the first time he is in a scene
 	void makeRingShapes(Receiver& r, Actor* act)
 	{
@@ -11639,11 +11658,25 @@ namespace
 		std::string rigTri;   // (his jaw shape may be in his High Poly Head rig .tri, not his face's own)
 		if (r.profile >= 0 && r.profile < static_cast<int>(Heads::All().size()))
 			rigTri = Heads::All()[r.profile].rigTri;
-		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri);
+		std::string mawTri;   // (the inside of his mouth: DeepFit's maw lining - not its teeth or tongue)
+		if (auto* base = act->GetActorBase(); base && base->headParts)
+			for (std::uint8_t i = 0; i < base->numHeadParts && mawTri.empty(); ++i)
+				if (auto* hp = base->headParts[i]; hp && isMawPart(hp))
+					if (const char* m = hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel(); m && *m) {
+						const std::string lm2 = lowerPath(m);
+						if (lm2.find("maw") != std::string::npos && lm2.find("teeth") == std::string::npos && lm2.find("tongue") == std::string::npos)
+							mawTri = lm2;
+					}
+		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri);
 		g_ringInfo[tri] = info;
 		if (!ok)
 			return;
 		r.ringKey = tri;
+		if (!info.mawExt.empty()) {   // 1.2.16z: the inside of his mouth's ring shapes - its own line, handed to MFEE now
+			beardIniLine(info.mawTri, std::string(), false);
+			beardIniLine(info.mawTri, info.mawExt, true);
+			mfeeRegister(info.mawTri, info.mawExt, act);
+		}
 		// (his face's one line now the file with both - his lip shapes' and the ring's - and handed to MFEE now: the new file
 		// has the lip shapes too, so whichever MFEE ends up with, nothing is lost)
 		beardIniLine(tri, std::string(), false);
@@ -12144,7 +12177,7 @@ namespace
 	constexpr int   kRingVersion = 1;
 	const char*     kRingDir = "Data\\meshes\\DeepFit\\Generated\\RingShapes";
 
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri)
 	{
 		TriFull t;
 		static const std::vector<std::string> none;
@@ -12504,6 +12537,73 @@ namespace
 				for (int a8 = 0; a8 < 8; ++a8) info.iCheek[static_cast<std::size_t>(dpt * 8 + a8)] = find(std::format("DF_RingCheek{}{}", a8, dpt));
 			info.iJawDrop = find("DF_RingJawDrop"); info.iRollU = find("DF_RingRollU"); info.iRollL = find("DF_RingRollL");
 			info.iFwd = find("DF_RingFwd"); info.iTongueLip = find("DF_RingTongueLip");
+		}
+		// --- 1.2.16z: the inside of his mouth's own ring shapes: each of its vertices moves as the nearest of his face's does
+		// (all of it at his lips, less the deeper inside it is, none past 2.5 units in) - the same names, so MFEE moves both
+		// together. Its rim nodes copied the move before, but the maw's rim follows them only partly (its weights are his
+		// face's, half on the lip bones) and it came away from his lips. (Not the jaw drop: the jaw nodes carry that)
+		if (!mawTri.empty()) {
+			TriFull mt;
+			if (readTriFull(mawTri, mt, &none) && mt.nv > 0) {
+				std::vector<int> cand;
+				for (int v = 0; v < nv; ++v)
+					if ((P[v] - M).Length() < 8.0f) cand.push_back(v);
+				std::vector<int>   near(static_cast<std::size_t>(mt.nv), -1);
+				std::vector<float> fade(static_cast<std::size_t>(mt.nv), 0.0f);
+				int onLips = 0;
+				for (int i = 0; i < mt.nv; ++i) {
+					float bd = 1e9f;
+					int   bv = -1;
+					for (int v : cand)
+						if (const NiPoint3 dd = mt.base[i] - P[v]; dd.Dot(dd) < bd) { bd = dd.Dot(dd); bv = v; }
+					bd = std::sqrt(bd);
+					if (bv < 0 || bd > 2.5f) continue;
+					const float t0 = std::clamp((bd - 0.25f) / 2.25f, 0.0f, 1.0f);
+					near[i] = bv;
+					fade[i] = 1.0f - t0 * t0 * (3.0f - 2.0f * t0);
+					onLips += bd < 0.3f;
+				}
+				if (onLips >= 12) {
+					std::vector<std::pair<std::string, std::vector<NiPoint3>>> ms;
+					for (auto& [name, d] : shapes) {
+						if (name == "DF_RingJawDrop") continue;
+						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
+						for (int i = 0; i < mt.nv; ++i)
+							if (near[i] >= 0) md[i] = d[near[i]] * fade[i];
+						ms.emplace_back(name, std::move(md));
+					}
+					std::vector<char> mb = mt.geo;
+					const std::int32_t mnm = static_cast<std::int32_t>(ms.size());
+					std::memcpy(mb.data() + 36, &mnm, 4);
+					for (auto& [name, d] : ms) {
+						float mx = 1e-4f;
+						for (auto& p : d) mx = std::max({ mx, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z) });
+						const std::string nb = name + '\0';
+						const std::int32_t l = static_cast<std::int32_t>(nb.size());
+						mb.insert(mb.end(), reinterpret_cast<const char*>(&l), reinterpret_cast<const char*>(&l) + 4);
+						mb.insert(mb.end(), nb.begin(), nb.end());
+						const float k = mx / 32767.0f;
+						mb.insert(mb.end(), reinterpret_cast<const char*>(&k), reinterpret_cast<const char*>(&k) + 4);
+						for (auto& p : d)
+							for (float c : { p.x, p.y, p.z }) {
+								const std::int16_t q = static_cast<std::int16_t>(std::lround(std::clamp(c / k, -32767.0f, 32767.0f)));
+								mb.insert(mb.end(), reinterpret_cast<const char*>(&q), reinterpret_cast<const char*>(&q) + 2);
+							}
+					}
+					const std::string mext = "DeepFit\\Generated\\MawRings\\" + lipShapesName(mawTri);
+					const std::filesystem::path file = std::filesystem::path("Data\\meshes") / mext;
+					std::error_code ec;
+					std::filesystem::create_directories(file.parent_path(), ec);
+					std::ofstream f(file, std::ios::binary | std::ios::trunc);
+					if (f && f.write(mb.data(), static_cast<std::streamsize>(mb.size()))) {
+						info.mawTri = mawTri;
+						info.mawExt = mext;
+					}
+					logs::info("DeepFit: lip ring - the inside of his mouth ({}): {} of its {} vertices follow his face ({} on his lips){}", mawTri,
+						std::count_if(near.begin(), near.end(), [](int v) { return v >= 0; }), mt.nv, onLips, info.mawExt.empty() ? " - could not be written" : "");
+				} else
+					logs::info("DeepFit: lip ring - the inside of his mouth ({}) does not meet his face ({} vertices on his lips) - its rim nodes follow instead", mawTri, onLips);
+			}
 		}
 		// --- write them (an MFEE extension .tri of his face, as the lip shapes)
 		// MFEE takes one extension file per face .tri (DeepFit_Beards.ini: one line each) - his lip shapes' (or corner pull's)

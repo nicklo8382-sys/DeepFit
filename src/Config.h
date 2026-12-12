@@ -221,9 +221,9 @@ struct Config
 	float upperLipSkin = 0.0f;     // 1.2.16z: how far his upper lip's skin hangs below its bones - the lip kept that much further up (units; calibration sets it)
 	bool  lipsNoClip = true;       // 1.2.16z: the lips open to clear the shaft at once (the easing only when they close in)
 	bool  ringOn = false;          // 1.2.16z: the lip ring - his lips laid onto the shaft's outline all the way round (shapes made on this PC)
-	float ringSpread = 0.8f;       // 1.2.16z: the lips' middles spread round the sides of the opening (0 even - 1 most)
+	float ringSpread = 0.3f;       // 1.2.16z: the lips' middles spread round the sides of the opening (0 even - 1 most)
 	float ringRoll = 0.5f;         // 1.2.16z: the lips turned out round their edge (0 - 1)
-	float ringUplift = 0.35f;      // 1.2.16z: the most his upper lip rises off his teeth (units) - his jaw drops the rest
+	float ringUplift = 1.2f;       // 1.2.16z: the most his upper lip rises off his teeth (units) - his jaw drops the rest
 	float ringCheek = 0.3f;        // 1.2.16z: his cheek's thickness outside the shaft behind his lips (units)
 	float ringJawShare = 0.8f;     // 1.2.16z: how much of the opening his jaw takes (the ring the rest)
 	float ringJawCap = 1.5f;       // 1.2.16z: the most his jaw opens (x its own full range; past 1 only its drop)
