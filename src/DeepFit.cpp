@@ -3072,7 +3072,12 @@ namespace
 				r.ringLogAt = g_clock;
 				logs::info("DeepFit: lip ring - shaft at his lips {:.2f} x {:.2f} (middle {:.2f} across, {:.2f} up); his lower lip {:.2f} up, to drop {:.2f}; jaw {:.2f} (lips part {:.2f} with it at full), his jaw now {:.0f}",
 					2.0f * Rx, 2.0f * Rz, cx, cz, ri.lowerZ, drop, jaw, ri.jawPart, r.morph[0]);
+				logs::info("DeepFit: lip ring -   (pull-out hold {:.2f}, opening ease {:.2f}, jaw units {:.2f}, morph max {:.0f})", cfg.pullOutHold, cfg.openEase, cfg.jawUnits, cfg.morphMax);
 			}
+			// (1.2.16z: from where his jaw really is - eased, and held open by other settings - not where it was asked to go: the
+			// jaw sat at 90 while the ring took it as 44, and his lower lip hung under the shaft instead of on it)
+			const float jNow = std::clamp(r.morph[0] / 100.0f, 0.0f, 1.0f);
+			const float jzNow = (ri.iJawDrop >= 0 && static_cast<std::size_t>(ri.iJawDrop) < r.ringVal.size()) ? std::clamp(r.ringVal[ri.iJawDrop] / 100.0f, 0.0f, 1.0f) : 0.0f;
 			// each edge vertex's place on the outline (the lips' middles spread round its sides), and how far it has to go
 			const int nE = static_cast<int>(ri.edge.size());
 			std::vector<float> ex(nE), ez(nE);
@@ -3082,7 +3087,7 @@ namespace
 				const float t1 = t0 - g.ringSpread * std::sin(2.0f * kRingPi * t0) / (2.0f * kRingPi);
 				const float a = up ? kRingPi * (1.0f - t1) : kRingPi * (1.0f + t1);
 				float tx = cx + Rx * std::cos(a), tz = cz + Rz * std::sin(a);
-				const NiPoint3 cur = ri.edgeRest[e] + ri.jawEdge[e] * j1 + NiPoint3(0, 0, ri.jawEdge[e].z) * jz;
+				const NiPoint3 cur = ri.edgeRest[e] + ri.jawEdge[e] * jNow + NiPoint3(0, 0, ri.jawEdge[e].z) * jzNow;
 				if (up) tz = std::min(tz, ri.edgeRest[e].z + g.ringUplift);   // (his upper teeth hold his upper lip)
 				ex[e] = tx - cur.x; ez[e] = tz - cur.z;
 			}
@@ -3137,11 +3142,11 @@ namespace
 				for (int q = 0; q < kMouthRimN; ++q) {
 					NiPoint3 m;
 					if (static_cast<std::size_t>(q) < r.ringRimW.size())
-						for (auto& [e, w] : r.ringRimW[q]) m += NiPoint3(ex[e], 0.0f, ez[e] + ri.jawEdge[e].z * jz) * w;
+						for (auto& [e, w] : r.ringRimW[q]) m += NiPoint3(ex[e], 0.0f, ez[e] + ri.jawEdge[e].z * jzNow) * w;
 					r.ringRimTo[q] = toBone(m * r.ringRimFall[q]);
 				}
 				const int lm = ri.lowerMid >= 0 && ri.lowerMid < nE ? ri.lowerMid : 0;
-				r.ringJawTo = nE ? toBone(NiPoint3(0.0f, 0.0f, ri.jawEdge[lm].z * jz)) : NiPoint3();
+				r.ringJawTo = nE ? toBone(NiPoint3(0.0f, 0.0f, ri.jawEdge[lm].z * jzNow)) : NiPoint3();
 			}
 		}
 		if (!r.ringActive) {
