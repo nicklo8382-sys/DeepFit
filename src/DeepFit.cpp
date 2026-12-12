@@ -2097,6 +2097,9 @@ namespace
 		std::vector<float>    pinv;       // ring point x edge: the ring points' moves that best take each edge vertex where it goes
 		std::vector<NiPoint3> jawEdge;    // each edge vertex's move with his jaw shape (PPA_JawWide) at 100, in his mouth's frame
 		float                 jawPart = 0.0f;   // how far his lips part with the jaw shape at 100 (his mouth's frame)
+		std::vector<NiPoint3> widenEdge;  // 1.2.16z: each edge vertex's move with his widening shape (PPA_LipWiden) at 100 - his corners go out with it
+		float                 widenPart = 0.0f;   // how far each corner goes out with it at 100
+		int                   cornerL = -1, cornerR = -1;   // his corners (the edge's leftmost / rightmost)
 		float                 upperZ = 0.0f, lowerZ = 0.0f;   // his upper / lower lip's middle, up from his mouth's middle (rest)
 		std::array<float, 24> cheekR{};   // his cheek's own distance from the shaft's line at each cheek shape (rest)
 		std::vector<std::string> names;   // the shapes, in order (P / N pairs for the ring points)
@@ -3059,8 +3062,66 @@ namespace
 		if (fitting && zT > zB + 0.2f * sc && xR > xL + 0.2f * sc) {
 			r.ringActive = true;
 			constexpr float margin = 0.04f;
-			const float cx = 0.5f * (xL + xR) / sc, cz = 0.5f * (zT + zB) / sc;
-			const float Rx = 0.5f * (xR - xL) / sc + margin, Rz = 0.5f * (zT - zB) / sc + margin;
+			float cx = 0.5f * (xL + xR) / sc, cz = 0.5f * (zT + zB) / sc;
+			float Rx = 0.5f * (xR - xL) / sc + margin, Rz = 0.5f * (zT - zB) / sc + margin;
+			// 1.2.16z: the shaft's real outline where it crosses his lips - cut square across it (its own thickness and width),
+			// then leaned as it goes through his face. A straight slab through his face read a slanted shaft far too tall (6.4
+			// for a 4.8 one) and its middle too low: his jaw opened too far and his lips stood off it
+			const float slabRx = Rx, slabRz = Rz;
+			{
+				NiPoint3 m(0, 0, 0);
+				int      n = 0;
+				const float lim = 36.0f * sc * sc;
+				for (auto& p : hs)
+					if (p.y < 3.0f * sc && p.y > -6.0f * sc && p.x * p.x + p.z * p.z < lim) { m += p; ++n; }
+				if (n >= 24) {
+					m = m * (1.0f / n);
+					float cxx = 0, cxy = 0, cxz = 0, cyy = 0, cyz = 0, czz = 0;
+					for (auto& p : hs)
+						if (p.y < 3.0f * sc && p.y > -6.0f * sc && p.x * p.x + p.z * p.z < lim) {
+							const NiPoint3 d = p - m;
+							cxx += d.x * d.x; cxy += d.x * d.y; cxz += d.x * d.z; cyy += d.y * d.y; cyz += d.y * d.z; czz += d.z * d.z;
+						}
+					NiPoint3 v(0.0f, -1.0f, 0.0f);
+					for (int it = 0; it < 16; ++it) {
+						NiPoint3 w(cxx * v.x + cxy * v.y + cxz * v.z, cxy * v.x + cyy * v.y + cyz * v.z, cxz * v.x + cyz * v.y + czz * v.z);
+						const float lw = w.Length();
+						if (lw < 1e-6f) break;
+						v = w * (1.0f / lw);
+					}
+					if (v.y > 0.0f) v = v * -1.0f;
+					if (v.y < -0.5f) {   // (going into his mouth, not across it)
+						const NiPoint3 org = m - v * (m.y / v.y);   // (where its middle line crosses his lips)
+						NiPoint3 ux = NiPoint3(1.0f, 0.0f, 0.0f) - v * v.x;
+						ux = ux.Length() > 1e-4f ? ux * (1.0f / ux.Length()) : NiPoint3(1.0f, 0.0f, 0.0f);
+						const NiPoint3 uz(v.y * ux.z - v.z * ux.y, v.z * ux.x - v.x * ux.z, v.x * ux.y - v.y * ux.x);
+						float zl = 1e9f, zh = -1e9f, xl = 1e9f, xh = -1e9f;
+						int   cut = 0;
+						for (auto& p : hs) {
+							const NiPoint3 q = p - org;
+							const float    sAl = q.Dot(v);
+							if (std::fabs(sAl) > 0.5f * sc)
+								continue;
+							const NiPoint3 d = q - v * sAl;
+							const float    px = d.Dot(ux), pz = d.Dot(uz);
+							if (px * px + pz * pz > lim)
+								continue;
+							zl = std::min(zl, pz); zh = std::max(zh, pz); xl = std::min(xl, px); xh = std::max(xh, px);
+							++cut;
+						}
+						if (cut >= 8 && zh > zl + 0.3f * sc && xh > xl + 0.3f * sc) {
+							const float ay = std::max(std::fabs(v.y), 0.5f);
+							const NiPoint3 mid = org + ux * (0.5f * (xl + xh)) + uz * (0.5f * (zl + zh));   // (the cut's own middle, on his lips)
+							cx = mid.x / sc;
+							cz = mid.z / sc;
+							Rx = 0.5f * (xh - xl) / sc * std::sqrt(1.0f + (v.x / ay) * (v.x / ay)) + margin;
+							Rz = 0.5f * (zh - zl) / sc * std::sqrt(1.0f + (v.z / ay) * (v.z / ay)) + margin;
+							Rx = std::min(Rx, slabRx);   // (never more than the straight cut)
+							Rz = std::min(Rz, slabRz);
+						}
+					}
+				}
+			}
 			// the jaw: his lower lip down to the shaft's underside (its share), its own swing kept to its full range
 			const float drop = std::max(0.0f, ri.lowerZ - (cz - Rz));
 			const float jaw = ri.jawPart > 0.05f ? std::clamp(g.ringJawShare * drop / ri.jawPart, 0.0f, g.ringJawCap) : 0.0f;
@@ -3070,8 +3131,8 @@ namespace
 			set(ri.iJawDrop, 100.0f * std::min(jz, 1.0f));
 			if (g.debugLog && g_clock - r.ringLogAt > 2.0) {
 				r.ringLogAt = g_clock;
-				logs::info("DeepFit: lip ring - shaft at his lips {:.2f} x {:.2f} (middle {:.2f} across, {:.2f} up); his lower lip {:.2f} up, to drop {:.2f}; jaw {:.2f} (lips part {:.2f} with it at full), his jaw now {:.0f}",
-					2.0f * Rx, 2.0f * Rz, cx, cz, ri.lowerZ, drop, jaw, ri.jawPart, r.morph[0]);
+				logs::info("DeepFit: lip ring - shaft at his lips {:.2f} x {:.2f} (straight cut {:.2f} x {:.2f}; middle {:.2f} across, {:.2f} up); his lower lip {:.2f} up, to drop {:.2f}; jaw {:.2f} (lips part {:.2f} with it at full), his jaw now {:.0f}, widen {:.0f}",
+					2.0f * Rx, 2.0f * Rz, 2.0f * slabRx, 2.0f * slabRz, cx, cz, ri.lowerZ, drop, jaw, ri.jawPart, r.morph[0], r.morph[2]);
 				logs::info("DeepFit: lip ring -   (pull-out hold {:.2f}, opening ease {:.2f}, jaw units {:.2f}, morph max {:.0f})", cfg.pullOutHold, cfg.openEase, cfg.jawUnits, cfg.morphMax);
 			}
 			// (1.2.16z: from where his jaw really is - eased, and held open by other settings - not where it was asked to go: the
@@ -3081,15 +3142,24 @@ namespace
 			// each edge vertex's place on the outline (the lips' middles spread round its sides), and how far it has to go
 			const int nE = static_cast<int>(ri.edge.size());
 			std::vector<float> ex(nE), ez(nE);
+			std::vector<float> txs(nE), tzs(nE);
+			const float wNow = std::clamp(r.morph[2] / 100.0f, 0.0f, 1.0f);
 			for (int e = 0; e < nE; ++e) {
 				const bool  up = ri.ang[e] <= kRingPi + 1e-4f;
 				const float t0 = up ? (kRingPi - ri.ang[e]) / kRingPi : (ri.ang[e] - kRingPi) / kRingPi;
 				const float t1 = t0 - g.ringSpread * std::sin(2.0f * kRingPi * t0) / (2.0f * kRingPi);
 				const float a = up ? kRingPi * (1.0f - t1) : kRingPi * (1.0f + t1);
 				float tx = cx + Rx * std::cos(a), tz = cz + Rz * std::sin(a);
-				const NiPoint3 cur = ri.edgeRest[e] + ri.jawEdge[e] * jNow + NiPoint3(0, 0, ri.jawEdge[e].z) * jzNow;
+				NiPoint3 cur = ri.edgeRest[e] + ri.jawEdge[e] * jNow + NiPoint3(0, 0, ri.jawEdge[e].z) * jzNow;
+				if (e < static_cast<int>(ri.widenEdge.size())) cur += ri.widenEdge[e] * wNow;
 				if (up) tz = std::min(tz, ri.edgeRest[e].z + g.ringUplift);   // (his upper teeth hold his upper lip)
 				ex[e] = tx - cur.x; ez[e] = tz - cur.z;
+				txs[e] = tx; tzs[e] = tz;
+			}
+			// his corners out to the shaft's sides with his widening shape (as far as it goes - the ring does the rest)
+			if (ri.widenPart > 0.05f && ri.cornerL >= 0 && ri.cornerR >= 0) {
+				const float needR = txs[ri.cornerR] - ri.edgeRest[ri.cornerR].x, needL = ri.edgeRest[ri.cornerL].x - txs[ri.cornerL];
+				want[2] = 100.0f * std::clamp(0.5f * (needR + needL) / ri.widenPart, 0.0f, 1.0f);
 			}
 			for (int k = 0; k < kRingK; ++k) {
 				float ax = 0.0f, az = 0.0f;
@@ -3112,17 +3182,20 @@ namespace
 			set(ri.iRollL, 100.0f * g.ringRoll);
 			// the inside of his mouth: each rim node as far as the lips' edge near it moves (the ring's shapes and the jaw's drop
 			// past its full swing - the maw's own jaw shape does the rest)
-			if (r.mawS2BOk && r.head) {
-				const NiTransform toTri = r.mawS2B.Invert() * r.head->world.Invert();
-				auto toBone = [&](const NiPoint3& m) { return r.mawS2B.rotate * (ri.X * m.x + ri.Y * m.y + ri.Z * m.z) * r.mawS2B.scale; };
+			// (1.2.16z: in the same frame the ring is placed in - his mouth's across / forward / up, from his lip bones - and as far as
+			// the ring's shapes really move his lips now (their eased values), not where they were asked to go: through the maw's
+			// skin space the inside of his mouth came away from his lips)
+			if (r.head && r.axesOk) {
+				const NiTransform& HW = r.head->world;
+				auto toBone = [&](const NiPoint3& m) { return HW.rotate.Transpose() * (r.fx * m.x + r.fy * m.y + r.fz * m.z); };
 				if (r.ringRimKey != r.ringKey) {   // (which edge vertices are near each rim node: worked out once for his face)
 					r.ringRimW.assign(kMouthRimN, {});
 					for (int q = 0; q < kMouthRimN; ++q) {
 						r.ringRimFall[q] = 0.0f;
 						for (int i = 0; i < r.nspecs(); ++i)
 							if (r.specs[i].name == kMouthRim[q] && r.bones[i].valid && r.bones[i].node && r.bones[i].parent) {
-								const NiPoint3 t = toTri * (r.bones[i].parent->world * r.bones[i].restLocal) - ri.M;
-								const float    px = t.Dot(ri.X), pz = t.Dot(ri.Z);
+								const NiPoint3 t = (r.bones[i].parent->world * r.bones[i].restLocal - r.mouthC) * (1.0f / sc);
+								const float    px = t.Dot(r.fx), pz = t.Dot(r.fz);
 								std::vector<float> d(nE);
 								float dmin = 1e9f;
 								for (int e = 0; e < nE; ++e) { d[e] = std::hypot(px - ri.edgeRest[e].x, pz - ri.edgeRest[e].z); dmin = std::min(dmin, d[e]); }
@@ -3139,10 +3212,25 @@ namespace
 					if (std::any_of(r.ringRimW.begin(), r.ringRimW.end(), [](auto& w) { return !w.empty(); }))
 						r.ringRimKey = r.ringKey;   // (else tried again next frame - his lip bones not found yet)
 				}
+				// each ring point's move now, from its shapes' values (near + far, out - back)
+				float kx[kRingK], kz[kRingK];
+				auto v = [&](int i) { return (i >= 0 && static_cast<std::size_t>(i) < r.ringVal.size()) ? r.ringVal[i] / 100.0f : 0.0f; };
+				for (int k = 0; k < kRingK; ++k) {
+					kx[k] = (v(ri.iN[k][0][0]) - v(ri.iN[k][0][1])) * kRingNearUnits + (v(ri.iF[k][0][0]) - v(ri.iF[k][0][1])) * kRingFarUnits;
+					kz[k] = (v(ri.iN[k][1][0]) - v(ri.iN[k][1][1])) * kRingNearUnits + (v(ri.iF[k][1][0]) - v(ri.iF[k][1][1])) * kRingFarUnits;
+				}
 				for (int q = 0; q < kMouthRimN; ++q) {
 					NiPoint3 m;
 					if (static_cast<std::size_t>(q) < r.ringRimW.size())
-						for (auto& [e, w] : r.ringRimW[q]) m += NiPoint3(ex[e], 0.0f, ez[e] + ri.jawEdge[e].z * jzNow) * w;
+						for (auto& [e, w] : r.ringRimW[q]) {
+							float dx = 0.0f, dz = 0.0f;
+							for (int k = 0; k < kRingK; ++k) {
+								const float sh = ri.share[static_cast<std::size_t>(e) * kRingK + k];
+								dx += sh * kx[k];
+								dz += sh * kz[k];
+							}
+							m += NiPoint3(dx, 0.0f, dz + ri.jawEdge[e].z * jzNow) * w;
+						}
 					r.ringRimTo[q] = toBone(m * r.ringRimFall[q]);
 				}
 				const int lm = ri.lowerMid >= 0 && ri.lowerMid < nE ? ri.lowerMid : 0;
@@ -12344,6 +12432,27 @@ namespace
 				return false;
 			}
 			shapes.emplace_back("DF_RingJawDrop", std::move(drop));
+			// 1.2.16z: his corners - spread by his own widening shape (it takes his cheeks along), the ring only finishing
+			// them off: the ring alone left his corners where they were with a 5-unit shaft in a 3.4-wide mouth
+			TriFull tw;
+			const std::vector<std::string> wantW{ "PPA_LipWiden" };
+			const std::vector<NiPoint3>* wid = nullptr;
+			for (auto& f : sets)
+				if (readTriFull(f, tw, &wantW) && (wid = triMorph(tw, "PPA_LipWiden")) && static_cast<int>(wid->size()) == nv)
+					break;
+				else
+					wid = nullptr;
+			info.widenEdge.assign(static_cast<std::size_t>(nE), NiPoint3());
+			for (int e = 0; e < nE; ++e) {
+				const float x = loc(P[info.edge[e]]).x;
+				if (info.cornerL < 0 || x < loc(P[info.edge[info.cornerL]]).x) info.cornerL = e;
+				if (info.cornerR < 0 || x > loc(P[info.edge[info.cornerR]]).x) info.cornerR = e;
+			}
+			if (wid) {
+				for (int e = 0; e < nE; ++e) info.widenEdge[e] = loc(P[info.edge[e]] + (*wid)[info.edge[e]]) - loc(P[info.edge[e]]);
+				info.widenPart = 0.5f * (info.widenEdge[info.cornerR].x - info.widenEdge[info.cornerL].x);
+			}
+			logs::info("DeepFit: lip ring - {}: corners spread {:.2f} each with his widening shape at full{}", tri, info.widenPart, wid ? "" : " (none found - the ring alone)");
 		}
 		info.edgeRest.clear();
 		for (int e = 0; e < nE; ++e) info.edgeRest.push_back(loc(P[info.edge[e]]));
