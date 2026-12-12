@@ -3261,7 +3261,8 @@ namespace
 						}
 					r.ringRimTo[q] = toBone(m * r.ringRimFall[q]);
 				}
-				const int lm = ri.lowerMid >= 0 && ri.lowerMid < nE ? ri.lowerMid : 0;
+				int lm = 0;   // (his lower lip's middle - kept as a vertex: its place among the edge's)
+				for (int e = 0; e < nE; ++e) if (ri.edge[e] == ri.lowerMid) { lm = e; break; }
 				r.ringJawTo = nE ? toBone(NiPoint3(0.0f, 0.0f, ri.jawEdge[lm].z * jzNow)) : NiPoint3();
 			}
 		}
@@ -12303,6 +12304,10 @@ namespace
 			for (int v : lo)
 				if (LP[v].x > LP[up.front()].x + 0.1f && LP[v].x < LP[up.back()].x - 0.1f) lo2.push_back(v);
 			lo2.push_back(up.back());
+			if (lo2.size() < 4) {
+				logs::info("DeepFit: lip ring - {}: his lower lip's line was not found between his corners - not made", tri);
+				return false;
+			}
 			auto arc = [&](const std::vector<int>& h) {
 				std::vector<float> l(h.size(), 0.0f);
 				for (std::size_t i = 1; i < h.size(); ++i) l[i] = l[i - 1] + (P[h[i]] - P[h[i - 1]]).Length();
@@ -12315,6 +12320,64 @@ namespace
 			for (std::size_t i = 1; i + 1 < lo2.size(); ++i) { info.edge.push_back(lo2[i]); info.ang.push_back(kRingPi * (1.0f + tl[i])); }
 			info.upperMid = up[up.size() / 2];
 			info.lowerMid = lo2[lo2.size() / 2];
+		}
+		// (1.2.16z: and the open edge round his mouth - the hole into it, behind his lips - laid onto the shaft too: with the line
+		// his lips meet along alone, the inside of his lips lagged behind it and hung in the opening; with both, his whole lip
+		// lies on the shaft from its front to its back)
+		{
+			std::unordered_map<std::uint64_t, int> ecount;
+			auto key = [](int a, int b) { if (a > b) std::swap(a, b); return (static_cast<std::uint64_t>(a) << 32) | static_cast<std::uint32_t>(b); };
+			for (auto& tr : tris)
+				for (int c = 0; c < 3; ++c) ++ecount[key(tr[c], tr[(c + 1) % 3])];
+			std::unordered_map<int, std::vector<int>> badj;
+			const float nearR = hw * 1.8f + 0.5f;
+			for (auto& [k, n] : ecount) {
+				if (n != 1) continue;
+				const int a = static_cast<int>(k >> 32), b = static_cast<int>(k & 0xffffffffu);
+				if ((P[a] - M).Length() > nearR || (P[b] - M).Length() > nearR) continue;
+				badj[a].push_back(b); badj[b].push_back(a);
+			}
+			std::vector<int> best;
+			std::unordered_set<int> seen;
+			for (auto& [st, nb] : badj) {
+				if (seen.count(st)) continue;
+				std::vector<int> loop{ st }; seen.insert(st);
+				int prev = -1, cur = st;
+				for (;;) {
+					int nx = -1;
+					for (int x : badj[cur]) if (x != prev && !seen.count(x)) { nx = x; break; }
+					if (nx < 0) break;
+					prev = cur; cur = nx; loop.push_back(cur); seen.insert(cur);
+				}
+				if (loop.size() > best.size()) best = std::move(loop);
+			}
+			if (best.size() >= 12) {
+				std::size_t iL = 0, iR = 0;
+				for (std::size_t i = 0; i < best.size(); ++i)
+					if (loc(P[best[i]]).x < loc(P[best[iL]]).x) iL = i;
+				std::rotate(best.begin(), best.begin() + static_cast<std::ptrdiff_t>(iL), best.end());
+				for (std::size_t i = 0; i < best.size(); ++i)
+					if (loc(P[best[i]]).x > loc(P[best[iR]]).x) iR = i;
+				std::vector<int> A(best.begin(), best.begin() + static_cast<std::ptrdiff_t>(iR) + 1), Bh(best.begin() + static_cast<std::ptrdiff_t>(iR), best.end());
+				Bh.push_back(best[0]);
+				std::reverse(Bh.begin(), Bh.end());
+				auto meanZ = [&](const std::vector<int>& h) { float sz = 0; for (int v : h) sz += loc(P[v]).z; return sz / h.size(); };
+				const bool aUp = meanZ(A) > meanZ(Bh);
+				const std::vector<int>& hu = aUp ? A : Bh;
+				const std::vector<int>& hl = aUp ? Bh : A;
+				auto arc2 = [&](const std::vector<int>& h) {
+					std::vector<float> l(h.size(), 0.0f);
+					for (std::size_t i = 1; i < h.size(); ++i) l[i] = l[i - 1] + (P[h[i]] - P[h[i - 1]]).Length();
+					for (auto& x : l) x /= std::max(l.back(), 1e-4f);
+					return l;
+				};
+				const auto hu_t = arc2(hu), hl_t = arc2(hl);
+				std::unordered_set<int> have(info.edge.begin(), info.edge.end());
+				for (std::size_t i = 0; i < hu.size(); ++i)
+					if (have.insert(hu[i]).second) { info.edge.push_back(hu[i]); info.ang.push_back(kRingPi * (1.0f - hu_t[i])); }
+				for (std::size_t i = 1; i + 1 < hl.size(); ++i)
+					if (have.insert(hl[i]).second) { info.edge.push_back(hl[i]); info.ang.push_back(kRingPi * (1.0f + hl_t[i])); }
+			}
 		}
 		const int nE = static_cast<int>(info.edge.size());
 		std::vector<char> isUpE(nE);
