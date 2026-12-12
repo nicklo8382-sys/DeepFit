@@ -3180,6 +3180,16 @@ namespace
 				logs::info("DeepFit: lip ring - shaft at his lips {:.2f} x {:.2f} (straight cut {:.2f} x {:.2f}; middle {:.2f} across, {:.2f} up); his lower lip {:.2f} up, to drop {:.2f}; jaw {:.2f} (lips part {:.2f} with it at full), his jaw now {:.0f}, widen {:.0f}",
 					2.0f * Rx, 2.0f * Rz, 2.0f * slabRx, 2.0f * slabRz, cx, cz, ri.lowerZ, drop, jaw, ri.jawPart, r.morph[0], r.morph[2]);
 				logs::info("DeepFit: lip ring -   (pull-out hold {:.2f}, opening ease {:.2f}, jaw units {:.2f}, morph max {:.0f})", cfg.pullOutHold, cfg.openEase, cfg.jawUnits, cfg.morphMax);
+				// (1.2.16z: a check on the outline - the shaft's own top and bottom straight across the middle of his lips this frame,
+				// and the mouth's own reading - against the ring's (smoothed) top and bottom)
+				{
+					float mT = -1e9f, mB = 1e9f;
+					for (auto& p : hs)
+						if (std::fabs(p.x) < 0.75f * sc && std::fabs(p.y) < 0.75f * sc) { mT = std::max(mT, p.z / sc); mB = std::min(mB, p.z / sc); }
+					logs::info("DeepFit: lip ring -   its top / bottom at the middle of his lips: ring {:+.2f} / {:+.2f}, the shaft there now {} , the mouth's reading {}",
+						cz + Rz - margin, cz - Rz + margin, mT > mB ? std::format("{:+.2f} / {:+.2f}", mT, mB) : std::string("(none)"),
+						r.measOk ? std::format("{:+.2f} / {:+.2f}", r.measZT / sc, r.measZB / sc) : std::string("(none)"));
+				}
 			}
 			// (1.2.16z: from where his jaw really is - eased, and held open by other settings - not where it was asked to go: the
 			// jaw sat at 90 while the ring took it as 44, and his lower lip hung under the shaft instead of on it)
@@ -3207,6 +3217,9 @@ namespace
 				// (his upper teeth hold his upper lip: past "upper lip rises at most" it gives only a third as much - a hard stop left
 				// a thick shaft deep in going straight through his upper lip)
 				if (up) { const float cap = ri.edgeRest[e].z + g.ringUplift; if (tz > cap) tz = cap + (tz - cap) * 0.35f; }
+				// (1.2.16z: pressed onto it - his upper lip's edge a little inside the shaft's top (its middle most), his lower lip's
+				// a touch: laid exactly on the outline, his upper lip turned out and full stood off a horse's shaft with a gap)
+				tz -= (up ? 0.45f : -0.15f) * sa * sa;
 				ex[e] = tx - cur.x; ez[e] = tz - cur.z;
 				txs[e] = tx; tzs[e] = tz;
 			}
@@ -12707,6 +12720,45 @@ namespace
 			info.iJawDrop = find("DF_RingJawDrop"); info.iRollU = find("DF_RingRollU"); info.iRollL = find("DF_RingRollL");
 			info.iFwd = find("DF_RingFwd"); info.iTongueLip = find("DF_RingTongueLip");
 		}
+		// --- write them (an MFEE extension .tri of his face, as the lip shapes)
+		// MFEE takes one extension file per face .tri (DeepFit_Beards.ini: one line each) - his lip shapes' (or corner pull's)
+		// already has the line, and a ring file of its own was never read. So one file with both: his lip shapes' morphs and
+		// the ring's, and his face's line pointed at it
+		std::string src;
+		{
+			std::ifstream in(kBeardIni);
+			std::string   line;
+			while (std::getline(in, line)) {
+				const auto eq = line.find('='), comma = line.find(',');
+				if (eq != std::string::npos && comma != std::string::npos && comma > eq && lowerPath(line.substr(eq + 1, comma - eq - 1)) == lowerPath(tri)) {
+					std::string e = line.substr(comma + 1);
+					while (!e.empty() && (e.front() == ' ' || e.front() == '\t')) e.erase(e.begin());
+					while (!e.empty() && (e.back() == ' ' || e.back() == '\r' || e.back() == '\t')) e.pop_back();
+					src = e;
+				}
+			}
+			if (lowerPath(src).find("\\generated\\liprings\\") != std::string::npos || lowerPath(src).find("generated\\liprings\\") != std::string::npos)
+				src.clear();   // (already ours: its own source below)
+			if (src.empty())
+				for (const char* d : { "DeepFit\\Generated\\LipShapes\\", "DeepFit\\Generated\\CornerPull\\" }) {
+					std::error_code ec;
+					if (std::filesystem::exists(std::filesystem::path("Data\\meshes") / (d + lipShapesName(tri)), ec)) { src = d + lipShapesName(tri); break; }
+				}
+		}
+		int kept = 0;
+		if (!src.empty()) {
+			TriFull o;
+			if (readTriFull(src, o, nullptr) && o.nv == t.nv) {
+				std::vector<std::pair<std::string, std::vector<NiPoint3>>> both;
+				for (auto& m : o.morphs)
+					if (!m.first.starts_with("DF_Ring")) { both.push_back(std::move(m)); ++kept; }
+				for (auto& m : shapes) both.push_back(m);
+				shapes.swap(both);
+			} else
+				logs::info("DeepFit: lip ring - {} could not be read (or is for another face) - the ring's shapes alone", src);
+		}
+		// (1.2.16z: made here, after his lip shapes are added - his lips' fullness, press, drag, bulge and roll moved his face's
+		// lips and the inside of his mouth had none of them: its lining stood out past his upper lip and off his lower one)
 		// --- 1.2.16z: the inside of his mouth's own ring shapes: each of its vertices moves as the nearest of his face's does
 		// (all of it at his lips, less the deeper inside it is, none past 2.5 units in) - the same names, so MFEE moves both
 		// together. Its rim nodes copied the move before, but the maw's rim follows them only partly (its weights are his
@@ -12801,43 +12853,6 @@ namespace
 				} else
 					logs::info("DeepFit: lip ring - the inside of his mouth ({}) does not meet his face ({} vertices on his lips) - its rim nodes follow instead", mawTri, onLips);
 			}
-		}
-		// --- write them (an MFEE extension .tri of his face, as the lip shapes)
-		// MFEE takes one extension file per face .tri (DeepFit_Beards.ini: one line each) - his lip shapes' (or corner pull's)
-		// already has the line, and a ring file of its own was never read. So one file with both: his lip shapes' morphs and
-		// the ring's, and his face's line pointed at it
-		std::string src;
-		{
-			std::ifstream in(kBeardIni);
-			std::string   line;
-			while (std::getline(in, line)) {
-				const auto eq = line.find('='), comma = line.find(',');
-				if (eq != std::string::npos && comma != std::string::npos && comma > eq && lowerPath(line.substr(eq + 1, comma - eq - 1)) == lowerPath(tri)) {
-					std::string e = line.substr(comma + 1);
-					while (!e.empty() && (e.front() == ' ' || e.front() == '\t')) e.erase(e.begin());
-					while (!e.empty() && (e.back() == ' ' || e.back() == '\r' || e.back() == '\t')) e.pop_back();
-					src = e;
-				}
-			}
-			if (lowerPath(src).find("\\generated\\liprings\\") != std::string::npos || lowerPath(src).find("generated\\liprings\\") != std::string::npos)
-				src.clear();   // (already ours: its own source below)
-			if (src.empty())
-				for (const char* d : { "DeepFit\\Generated\\LipShapes\\", "DeepFit\\Generated\\CornerPull\\" }) {
-					std::error_code ec;
-					if (std::filesystem::exists(std::filesystem::path("Data\\meshes") / (d + lipShapesName(tri)), ec)) { src = d + lipShapesName(tri); break; }
-				}
-		}
-		int kept = 0;
-		if (!src.empty()) {
-			TriFull o;
-			if (readTriFull(src, o, nullptr) && o.nv == t.nv) {
-				std::vector<std::pair<std::string, std::vector<NiPoint3>>> both;
-				for (auto& m : o.morphs)
-					if (!m.first.starts_with("DF_Ring")) { both.push_back(std::move(m)); ++kept; }
-				for (auto& m : shapes) both.push_back(m);
-				shapes.swap(both);
-			} else
-				logs::info("DeepFit: lip ring - {} could not be read (or is for another face) - the ring's shapes alone", src);
 		}
 		std::vector<char> buf = t.geo;
 		const std::int32_t nm = static_cast<std::int32_t>(shapes.size());
