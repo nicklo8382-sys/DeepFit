@@ -12236,72 +12236,93 @@ namespace
 		NiPoint3 Y(Z.y * X.z - Z.z * X.y, Z.z * X.x - Z.x * X.z, Z.x * X.y - Z.y * X.x);
 		if (Y.Dot(M - cen) < 0.0f) Y = Y * -1.0f;
 		auto loc = [&](const NiPoint3& p) { const NiPoint3 d = p - M; return NiPoint3(d.Dot(X), d.Dot(Y), d.Dot(Z)); };
-		// --- the edge of his lips: the open boundary round his mouth
-		std::unordered_map<std::uint64_t, int> ecount;
-		auto key = [](int a, int b) { if (a > b) std::swap(a, b); return (static_cast<std::uint64_t>(a) << 32) | static_cast<std::uint32_t>(b); };
-		for (auto& tr : tris)
-			for (int c = 0; c < 3; ++c) ++ecount[key(tr[c], tr[(c + 1) % 3])];
-		std::unordered_map<int, std::vector<int>> badj;
-		const float nearR = hw * 1.8f + 0.5f;
-		for (auto& [k, n] : ecount) {
-			if (n != 1) continue;
-			const int a = static_cast<int>(k >> 32), b = static_cast<int>(k & 0xffffffffu);
-			if ((P[a] - M).Length() > nearR || (P[b] - M).Length() > nearR) continue;
-			badj[a].push_back(b); badj[b].push_back(a);
+		// --- his jaw shape (in his face's own .tri, his High Poly Head rig's or an MFEE extension of it - the High Poly Head face
+		// has none of its own): it tells his two lips apart - the upper stays, the lower goes down with it
+		std::vector<std::string> sets;
+		if (!rigTri.empty()) sets.push_back(rigTri);
+		if (auto it = mfeeExtensions().find(lowerPath(tri)); it != mfeeExtensions().end())
+			for (auto& e : it->second)
+				if (lowerPath(e).find("liprings") == std::string::npos) sets.push_back(e);
+		sets.push_back(tri);
+		TriFull tj;
+		const std::vector<NiPoint3>* jaw = nullptr;
+		{
+			const std::vector<std::string> want{ "PPA_JawWide" };
+			for (auto& f : sets)
+				if (readTriFull(f, tj, &want) && (jaw = triMorph(tj, "PPA_JawWide")) && static_cast<int>(jaw->size()) == nv)
+					break;
+				else
+					jaw = nullptr;
 		}
-		std::vector<int> best;
-		std::unordered_set<int> seen;
-		for (auto& [s, nb] : badj) {
-			if (seen.count(s)) continue;
-			std::vector<int> loop{ s }; seen.insert(s);
-			int prev = -1, cur = s;
-			for (;;) {
-				int nx = -1;
-				for (int x : badj[cur]) if (x != prev && !seen.count(x)) { nx = x; break; }
-				if (nx < 0) break;
-				prev = cur; cur = nx; loop.push_back(cur); seen.insert(cur);
-			}
-			if (loop.size() > best.size()) best = std::move(loop);
-		}
-		if (best.size() < 12) {
-			logs::info("DeepFit: lip ring - {}: the edge of his lips was not found (an open edge round his mouth: {} vertices) - not made", tri, best.size());
+		if (!jaw) {   // (no jaw to open: the ring is not used for this face - the old fitting)
+			logs::info("DeepFit: lip ring - {}: no jaw shape found (PPA_JawWide) - not used for this face", tri);
 			return false;
 		}
-		// start at the left corner; split at the right; upper half = the one higher up
+		std::vector<float> jz(static_cast<std::size_t>(nv));
+		for (int v = 0; v < nv; ++v) jz[v] = (*jaw)[v].Dot(Z);
+		// --- 1.2.16z: the edge of his lips: where his two lips meet at the front (the line his mouth opens along), found across
+		// his mouth from corner to corner: at each step the upper lip's lowest front point (it stays with the jaw shape) and the
+		// lower lip's point nearest it (it goes down with it). The open edge round his mouth used before is the hole into his
+		// mouth, set back behind his lips and rising at its sides - laid onto the shaft, his visible lips hung inside it, his
+		// lower lip came out as a V and his corners sat short of the shaft
 		{
-			std::size_t iL = 0, iR = 0;
-			for (std::size_t i = 0; i < best.size(); ++i) {
-				if (loc(P[best[i]]).x < loc(P[best[iL]]).x) iL = i;
+			const float xa = loc(cl).x, xb = loc(cr).x;
+			constexpr int kBins = 13;
+			std::vector<int> up, lo;
+			std::vector<NiPoint3> LP(static_cast<std::size_t>(nv));
+			for (int v = 0; v < nv; ++v) LP[v] = loc(P[v]);
+			for (int i = 0; i < kBins; ++i) {
+				const float xc = xa + (xb - xa) * (static_cast<float>(i) + 0.5f) / kBins;
+				int   bu = -1;
+				float su = -1e9f;
+				for (int v = 0; v < nv; ++v) {
+					const NiPoint3& q = LP[v];
+					if (std::fabs(q.x - xc) > 0.16f || q.y < -1.6f || q.z > 0.9f || q.z < -0.3f || q.x * q.x + q.z * q.z > hw * hw * 1.5625f || jz[v] <= -0.8f)
+						continue;
+					if (const float sc2 = -q.z + 0.5f * q.y; sc2 > su) { su = sc2; bu = v; }
+				}
+				if (bu < 0) continue;
+				int   bl = -1;
+				float dl = 1e9f;
+				for (int v = 0; v < nv; ++v) {
+					const NiPoint3& q = LP[v];
+					if (std::fabs(q.x - xc) > 0.16f || q.y < -1.6f || q.z > 0.6f || q.z < -0.8f || q.x * q.x + q.z * q.z > hw * hw * 1.5625f || jz[v] >= -1.5f)
+						continue;
+					if (const float d = (q - LP[bu]).Length(); d < dl) { dl = d; bl = v; }
+				}
+				if (bl < 0) continue;
+				if (up.empty() || (bu != up.back() && LP[bu].x > LP[up.back()].x + 0.05f)) up.push_back(bu);
+				if (lo.empty() || (bl != lo.back() && LP[bl].x > LP[lo.back()].x + 0.05f)) lo.push_back(bl);
 			}
-			std::rotate(best.begin(), best.begin() + static_cast<std::ptrdiff_t>(iL), best.end());
-			for (std::size_t i = 0; i < best.size(); ++i)
-				if (loc(P[best[i]]).x > loc(P[best[iR]]).x) iR = i;
-			std::vector<int> A(best.begin(), best.begin() + static_cast<std::ptrdiff_t>(iR) + 1), B(best.begin() + static_cast<std::ptrdiff_t>(iR), best.end());
-			B.push_back(best[0]);
-			std::reverse(B.begin(), B.end());
-			auto meanZ = [&](const std::vector<int>& h) { float s = 0; for (int v : h) s += loc(P[v]).z; return s / h.size(); };
-			const bool aUp = meanZ(A) > meanZ(B);
-			const std::vector<int>& up = aUp ? A : B;
-			const std::vector<int>& lo = aUp ? B : A;
+			if (up.size() < 5 || lo.size() < 3) {
+				logs::info("DeepFit: lip ring - {}: the line his lips meet along was not found ({} / {} points) - not made", tri, up.size(), lo.size());
+				return false;
+			}
+			// (his corners: the upper lip's ends, shared - the lower lip runs between them)
+			std::vector<int> lo2{ up.front() };
+			for (int v : lo)
+				if (LP[v].x > LP[up.front()].x + 0.1f && LP[v].x < LP[up.back()].x - 0.1f) lo2.push_back(v);
+			lo2.push_back(up.back());
 			auto arc = [&](const std::vector<int>& h) {
 				std::vector<float> l(h.size(), 0.0f);
 				for (std::size_t i = 1; i < h.size(); ++i) l[i] = l[i - 1] + (P[h[i]] - P[h[i - 1]]).Length();
 				for (auto& x : l) x /= std::max(l.back(), 1e-4f);
 				return l;
 			};
-			const auto tu = arc(up), tl = arc(lo);
+			const auto tu = arc(up), tl = arc(lo2);
 			info.edge.clear(); info.ang.clear();
 			for (std::size_t i = 0; i < up.size(); ++i) { info.edge.push_back(up[i]); info.ang.push_back(kRingPi * (1.0f - tu[i])); }
-			for (std::size_t i = 1; i + 1 < lo.size(); ++i) { info.edge.push_back(lo[i]); info.ang.push_back(kRingPi * (1.0f + tl[i])); }
+			for (std::size_t i = 1; i + 1 < lo2.size(); ++i) { info.edge.push_back(lo2[i]); info.ang.push_back(kRingPi * (1.0f + tl[i])); }
 			info.upperMid = up[up.size() / 2];
-			info.lowerMid = lo[lo.size() / 2];
+			info.lowerMid = lo2[lo2.size() / 2];
 		}
 		const int nE = static_cast<int>(info.edge.size());
 		std::vector<char> isUpE(nE);
 		for (int i = 0; i < nE; ++i) isUpE[i] = info.ang[i] <= kRingPi + 1e-4f;
 		// --- his skin as a graph (welded where the mesh is cut along its seams - the same point twice)
 		std::vector<std::vector<std::pair<int, float>>> adj(static_cast<std::size_t>(nv));
-		auto link = [&](int a, int b) { const float l = (P[a] - P[b]).Length(); adj[a].push_back({ b, l }); adj[b].push_back({ a, l }); };
+		// (1.2.16z: never across his lips - where his upper lip meets his lower one: one stays with the jaw shape, the other goes)
+		auto link = [&](int a, int b) { if (std::fabs(jz[a] - jz[b]) >= 1.2f) return; const float l = (P[a] - P[b]).Length(); adj[a].push_back({ b, l }); adj[b].push_back({ a, l }); };
 		for (auto& tr : tris) for (int c = 0; c < 3; ++c) link(tr[c], tr[(c + 1) % 3]);
 		{
 			std::unordered_map<std::int64_t, std::vector<int>> grid;
@@ -12348,8 +12369,10 @@ namespace
 		info.share.assign(static_cast<std::size_t>(nE) * kRingK, 0.0f);
 		for (int e = 0; e < nE; ++e) {
 			// (0..1 round the ring: upper lip left -> right, then lower lip right -> left)
+			// (1.2.16z: the lower lip counted from his right corner (2 pi) back to his left (pi) - it ran the other way, so each
+			// corner's two lips took ring points from opposite sides of his mouth and fought: pinched corners, a lopsided V)
 			float s = info.ang[e] <= kRingPi ? (kRingPi - info.ang[e]) / (2.0f * kRingPi)
-			                                                   : 0.5f + (info.ang[e] - kRingPi) / (2.0f * kRingPi);
+			                                                   : 0.5f + (2.0f * kRingPi - info.ang[e]) / (2.0f * kRingPi);
 			for (int k = 0; k < kRingK; ++k) {
 				float x = s - static_cast<float>(k) / kRingK;
 				x = x - std::floor(x + 0.5f);
@@ -12455,22 +12478,6 @@ namespace
 		// his jaw shape: at his lips' edge (for the ring), how far it parts his lips, and its drop alone (DF_RingJawDrop) - past
 		// its own full range the jaw shape swings his chin back into his neck: beyond 100 only its drop is used
 		{
-			TriFull tj;
-			const std::vector<std::string> want{ "PPA_JawWide" };
-			const std::vector<NiPoint3>* jaw = nullptr;
-			// (1.2.16z: in his face's own .tri, his High Poly Head rig's or an MFEE extension of it - the High Poly Head face has
-			// none of its own: "lips part 0.00", the jaw never opened and the ring dragged his lower lip down into a V instead)
-			std::vector<std::string> sets;
-			if (!rigTri.empty()) sets.push_back(rigTri);
-			if (auto it = mfeeExtensions().find(lowerPath(tri)); it != mfeeExtensions().end())
-				for (auto& e : it->second)
-					if (lowerPath(e).find("liprings") == std::string::npos) sets.push_back(e);
-			sets.push_back(tri);
-			for (auto& f : sets)
-				if (readTriFull(f, tj, &want) && (jaw = triMorph(tj, "PPA_JawWide")) && static_cast<int>(jaw->size()) == nv)
-					break;
-				else
-					jaw = nullptr;
 			info.jawEdge.assign(static_cast<std::size_t>(nE), NiPoint3());
 			std::vector<NiPoint3> drop(static_cast<std::size_t>(nv));
 			if (jaw) {
