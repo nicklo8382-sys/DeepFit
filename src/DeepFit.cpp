@@ -12548,7 +12548,7 @@ namespace
 				std::vector<int> cand;
 				for (int v = 0; v < nv; ++v)
 					if ((P[v] - M).Length() < 8.0f) cand.push_back(v);
-				std::vector<int>   near(static_cast<std::size_t>(mt.nv), -1);
+				std::vector<int>   nearV(static_cast<std::size_t>(mt.nv), -1);
 				std::vector<float> fade(static_cast<std::size_t>(mt.nv), 0.0f);
 				int onLips = 0;
 				for (int i = 0; i < mt.nv; ++i) {
@@ -12559,7 +12559,7 @@ namespace
 					bd = std::sqrt(bd);
 					if (bv < 0 || bd > 2.5f) continue;
 					const float t0 = std::clamp((bd - 0.25f) / 2.25f, 0.0f, 1.0f);
-					near[i] = bv;
+					nearV[i] = bv;
 					fade[i] = 1.0f - t0 * t0 * (3.0f - 2.0f * t0);
 					onLips += bd < 0.3f;
 				}
@@ -12569,7 +12569,7 @@ namespace
 						if (name == "DF_RingJawDrop") continue;
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
 						for (int i = 0; i < mt.nv; ++i)
-							if (near[i] >= 0) md[i] = d[near[i]] * fade[i];
+							if (nearV[i] >= 0) md[i] = d[nearV[i]] * fade[i];
 						ms.emplace_back(name, std::move(md));
 					}
 					std::vector<char> mb = mt.geo;
@@ -12600,7 +12600,7 @@ namespace
 						info.mawExt = mext;
 					}
 					logs::info("DeepFit: lip ring - the inside of his mouth ({}): {} of its {} vertices follow his face ({} on his lips){}", mawTri,
-						std::count_if(near.begin(), near.end(), [](int v) { return v >= 0; }), mt.nv, onLips, info.mawExt.empty() ? " - could not be written" : "");
+						std::count_if(nearV.begin(), nearV.end(), [](int v) { return v >= 0; }), mt.nv, onLips, info.mawExt.empty() ? " - could not be written" : "");
 				} else
 					logs::info("DeepFit: lip ring - the inside of his mouth ({}) does not meet his face ({} vertices on his lips) - its rim nodes follow instead", mawTri, onLips);
 			}
