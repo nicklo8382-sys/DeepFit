@@ -11703,7 +11703,7 @@ namespace
 	// 1.2.16d: the lip shapes' own version - raised whenever how they are made changes, so files made by an older DeepFit
 	// are made again at the game's start (from the lip points kept beside each file), before MFEE reads them. Before
 	// this a changed shape only showed from the second game start after an update (made in the first, loaded in the next).
-	constexpr int kLipShapesVersion = 8;   // (7: each lip's shapes kept to that lip; 8: the upper lip's fullness made for 4 units)
+	constexpr int kLipShapesVersion = 9;   // (7: each lip's shapes kept to that lip; 8: the upper lip's fullness made for 4 units)
 	// (6:   // (6: the lips' own up / forward from the texture)
 	// (5:   // 1.2.16e (5: the lips' red found from the corners)
 	// (4:   // 1.2.16e: fullness follows the lips' red, press not lifting the lower lip's middle
@@ -11739,7 +11739,7 @@ namespace
 		return gotTri && gotLm;
 	}
 	bool buildLipShapes(const std::string& tri, const int lm[4], std::string& extOut, float& widthOut);   // (below)
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri);   // (below)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw = nullptr);   // (below)
 	// 1.2.16z: the lip ring's shapes for his face - made (or their numbers worked out again) the first time he is in a scene
 	void makeRingShapes(Receiver& r, Actor* act)
 	{
@@ -11750,6 +11750,16 @@ namespace
 		if (auto it = g_ringInfo.find(tri); it != g_ringInfo.end()) {
 			if (it->second.ok) r.ringKey = tri;
 			return;
+		}
+		// 1.2.16z: an Argonian's long snout keeps the old way - the lip ring is made for a person's lips round a shaft; on a
+		// snout it drew the bony upper jaw down onto the shaft and tore the inside of the mouth out past the scales
+		{
+			const int mk = mawKind(act->GetActorBase());
+			if (mk == 0 || tri.find("argonian") != std::string::npos) {   // (a Khajiit's short muzzle takes the ring well - tested)
+				g_ringInfo[tri] = RingInfo{};
+				logs::info("DeepFit: lip ring - {} ({}): a long snout - fitted the old way (the lip ring is for lips round a shaft)", nameOf(act), tri);
+				return;
+			}
 		}
 		int lm[4];
 		if (!boneLandmarks(r, lm)) {
@@ -11771,7 +11781,22 @@ namespace
 						if (lm2.find("maw") != std::string::npos && lm2.find("teeth") == std::string::npos && lm2.find("tongue") == std::string::npos)
 							mawTri = lm2;
 					}
-		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri);
+		// (1.2.16z: his face's mesh and the inside of his mouth's, each through its own bind to his head bone - they are built
+		// in different places on some heads; the maw's bind is read once it is drawn: waited for a few seconds)
+		NiTransform f2m;
+		const NiTransform* f2mP = nullptr;
+		if (!mawTri.empty()) {
+			NiTransform fb;
+			if (r.mawS2BOk && r.beardHead.geo && headBind(r.beardHead.geo.get(), fb)) {
+				f2m = r.mawS2B.Invert() * fb;
+				f2mP = &f2m;
+			} else if (++r.ringTries <= 6) {
+				r.ringTried = false;
+				r.ringNext = g_clock + 2.0;
+				return;
+			}
+		}
+		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri, f2mP);
 		g_ringInfo[tri] = info;
 		if (!ok)
 			return;
@@ -12224,6 +12249,31 @@ namespace
 		keepSide(drag, true);
 		keepSide(lowFull, false);
 		keepSide(lowThick, false);
+		// 1.2.16z: the bulge and the two rolls move both lips - each point smoothed over its own lip's neighbours only. Where his
+		// lips meet, points of the two lips sit side by side and some went out while the one next to them went in: his lips came
+		// out spiked along their edge in a scene (a woman's High Poly Head most)
+		auto sideSmooth = [&](std::vector<NiPoint3>& fld) {
+			for (int it = 0; it < 2; ++it) {
+				std::vector<NiPoint3> nf = fld;
+				for (int v : reg) {
+					if (fld[v].Length() < 1e-5f) continue;
+					NiPoint3 acc;
+					float    ws = 0.0f;
+					for (int u : reg) {
+						const float d = (t.base[u] - t.base[v]).Length();
+						if (d >= 0.3f || std::fabs(onUpper[u] - onUpper[v]) > 0.5f) continue;
+						const float wt = 1.0f - d / 0.3f;
+						acc += fld[u] * wt;
+						ws += wt;
+					}
+					if (ws > 0.0f) nf[v] = acc * (1.0f / ws);
+				}
+				fld.swap(nf);
+			}
+		};
+		sideSmooth(bulge);
+		sideSmooth(out);
+		sideSmooth(in);
 		std::vector<char>  buf = t.geo;
 		const std::int32_t nm = 10;
 		std::memcpy(buf.data() + 36, &nm, 4);
@@ -12281,7 +12331,7 @@ namespace
 	constexpr int   kRingVersion = 1;
 	const char*     kRingDir = "Data\\meshes\\DeepFit\\Generated\\RingShapes";
 
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw)
 	{
 		TriFull t;
 		static const std::vector<std::string> none;
@@ -12346,6 +12396,10 @@ namespace
 		}
 		std::vector<float> jz(static_cast<std::size_t>(nv));
 		for (int v = 0; v < nv; ++v) jz[v] = (*jaw)[v].Dot(Z);
+		// (1.2.16z: the limits that tell his two lips apart by the jaw shape, in its own size - set on a man's High Poly Head, whose
+		// lips part 2.8 with it; a woman's part 4.5, the inside of her upper lip went down a unit with it and was taken for neither
+		// lip: her lips' line zigzagged between the front of her upper lip and the inside, and her upper lip came out spiked)
+		const float jk = std::clamp((jz[lm[0]] - jz[lm[1]]) / 2.76f, 0.7f, 1.8f);
 		std::vector<NiPoint3> widCopy;   // (his widening shape, kept for the inside of his mouth below)
 		// --- 1.2.16z: the edge of his lips: where his two lips meet at the front (the line his mouth opens along), found across
 		// his mouth from corner to corner: at each step the upper lip's lowest front point (it stays with the jaw shape) and the
@@ -12364,7 +12418,7 @@ namespace
 				float su = -1e9f;
 				for (int v = 0; v < nv; ++v) {
 					const NiPoint3& q = LP[v];
-					if (std::fabs(q.x - xc) > 0.16f || q.y < -1.6f || q.z > 0.9f || q.z < -0.3f || q.x * q.x + q.z * q.z > hw * hw * 1.5625f || jz[v] <= -0.8f)
+					if (std::fabs(q.x - xc) > 0.16f || q.y < -1.6f || q.z > 0.9f || q.z < -0.3f || q.x * q.x + q.z * q.z > hw * hw * 1.5625f || jz[v] <= -0.8f * jk)
 						continue;
 					if (const float sc2 = -q.z + 0.5f * q.y; sc2 > su) { su = sc2; bu = v; }
 				}
@@ -12373,7 +12427,7 @@ namespace
 				float dl = 1e9f;
 				for (int v = 0; v < nv; ++v) {
 					const NiPoint3& q = LP[v];
-					if (std::fabs(q.x - xc) > 0.16f || q.y < -1.6f || q.z > 0.6f || q.z < -0.8f || q.x * q.x + q.z * q.z > hw * hw * 1.5625f || jz[v] >= -1.5f)
+					if (std::fabs(q.x - xc) > 0.16f || q.y < -1.6f || q.z > 0.6f || q.z < -0.8f || q.x * q.x + q.z * q.z > hw * hw * 1.5625f || jz[v] >= -1.5f * jk)
 						continue;
 					if (const float d = (q - LP[bu]).Length(); d < dl) { dl = d; bl = v; }
 				}
@@ -12478,7 +12532,7 @@ namespace
 		// --- his skin as a graph (welded where the mesh is cut along its seams - the same point twice)
 		std::vector<std::vector<std::pair<int, float>>> adj(static_cast<std::size_t>(nv));
 		// (1.2.16z: never across his lips - where his upper lip meets his lower one: one stays with the jaw shape, the other goes)
-		auto link = [&](int a, int b) { if (std::fabs(jz[a] - jz[b]) >= 1.2f) return; const float l = (P[a] - P[b]).Length(); adj[a].push_back({ b, l }); adj[b].push_back({ a, l }); };
+		auto link = [&](int a, int b) { if (std::fabs(jz[a] - jz[b]) >= 1.2f * jk) return; const float l = (P[a] - P[b]).Length(); adj[a].push_back({ b, l }); adj[b].push_back({ a, l }); };
 		for (auto& tr : tris) for (int c = 0; c < 3; ++c) link(tr[c], tr[(c + 1) % 3]);
 		{
 			std::unordered_map<std::int64_t, std::vector<int>> grid;
@@ -12771,17 +12825,30 @@ namespace
 				std::vector<int> cand;
 				for (int v = 0; v < nv; ++v)
 					if ((P[v] - M).Length() < 8.0f) cand.push_back(v);
+				// (1.2.16z: his face's points as the inside of his mouth's .tri has them - a woman's High Poly Head is built about 120
+				// units up (her head bone's height), the maws at their head bone: read as they were, the two never met and the
+				// inside of her mouth had no ring shapes. Through each one's own bind to his head bone)
+				std::vector<NiPoint3> Pm(P.begin(), P.end());
+				if (faceToMaw) for (auto& q : Pm) q = (*faceToMaw) * q;
+				auto toMaw = [&](const NiPoint3& dv) { return faceToMaw ? (faceToMaw->rotate * dv) * faceToMaw->scale : dv; };
 				std::vector<int>   nearV(static_cast<std::size_t>(mt.nv), -1);
 				std::vector<float> fade(static_cast<std::size_t>(mt.nv), 0.0f);
 				// (1.2.16z: each one follows every face point about as near as the nearest, blended - on the nearest alone, the lining
 				// of his cheeks took his lip corners' big spread and came out through his cheeks)
 				std::vector<std::vector<std::pair<int, float>>> nearW(static_cast<std::size_t>(mt.nv));
+				// (1.2.16z: which lip each face point belongs to - upper 1, lower 0 - from the lips' own blend (upK), and past it from
+				// his jaw shape (it moves only the lower half). Each point inside his mouth follows only the points of its own lip:
+				// his lips touch at rest, and the lining just behind his upper lip took half his lower lip's drop - a second lip
+				// hung across his open mouth and its ends poked out at the corners)
+				float jawMx = 1e-4f;
+				for (int v : cand) jawMx = std::max(jawMx, (*jaw)[v].Length());
+				auto sideOf = [&](int v) { return !wt[v].empty() ? upK[v] : ((*jaw)[v].Length() > 0.15f * jawMx ? 0.0f : 1.0f); };
 				int onLips = 0;
 				for (int i = 0; i < mt.nv; ++i) {
 					float bd = 1e9f;
 					int   bv = -1;
 					for (int v : cand)
-						if (const NiPoint3 dd = mt.base[i] - P[v]; dd.Dot(dd) < bd) { bd = dd.Dot(dd); bv = v; }
+						if (const NiPoint3 dd = mt.base[i] - Pm[v]; dd.Dot(dd) < bd) { bd = dd.Dot(dd); bv = v; }
 					bd = std::sqrt(bd);
 					if (bv < 0 || bd > 4.0f) continue;   // (1.2.16z: further in than 2.5 - a horse's moves his face 4 units and more, and the inside of his mouth tore away past that)
 					const float t0 = std::clamp((bd - 0.5f) / 3.5f, 0.0f, 1.0f);
@@ -12789,9 +12856,11 @@ namespace
 					fade[i] = 1.0f - t0 * t0 * (3.0f - 2.0f * t0);
 					{
 						float ws = 0.0f;
+						const float own = sideOf(bv);
 						for (int v : cand) {
-							const float d = (mt.base[i] - P[v]).Length();
+							const float d = (mt.base[i] - Pm[v]).Length();
 							if (d > bd + 0.9f) continue;
+							if (v != bv && std::fabs(sideOf(v) - own) > 0.5f) continue;
 							const float w = std::exp(-((d - bd) / 0.35f) * ((d - bd) / 0.35f));
 							nearW[i].push_back({ v, w });
 							ws += w;
@@ -12814,11 +12883,11 @@ namespace
 							if (nearV[i] < 0) continue;
 							float fd = fade[i];
 							if (lipOnly) {
-								const float bd = (mt.base[i] - P[nearV[i]]).Length();
+								const float bd = (mt.base[i] - Pm[nearV[i]]).Length();
 								const float t = std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
 								fd = 1.0f - t * t * (3.0f - 2.0f * t);
 							}
-							for (auto& [v, w] : nearW[i]) md[i] += d[v] * (w * fd);
+							for (auto& [v, w] : nearW[i]) md[i] += toMaw(d[v]) * (w * fd);
 						}
 						ms.emplace_back(name, std::move(md));
 					}
@@ -12830,17 +12899,17 @@ namespace
 						for (int i = 0; i < mt.nv; ++i)
 							if (nearV[i] >= 0) {
 								// (1.2.16z: right at his lips only - deeper in, the jaw nodes take it down; both, and it dropped twice as far)
-								const float bd = (mt.base[i] - P[nearV[i]]).Length();
+								const float bd = (mt.base[i] - Pm[nearV[i]]).Length();
 								const float t = std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
 								const float fd = 1.0f - t * t * (3.0f - 2.0f * t);
-								for (auto& [v, w] : nearW[i]) md[i] += (*jaw)[v] * (w * fd);
+								for (auto& [v, w] : nearW[i]) md[i] += toMaw((*jaw)[v]) * (w * fd);
 							}
 						ms.emplace_back("PPA_JawWide", std::move(md));
 					}
 					if (static_cast<int>(widCopy.size()) == nv) {
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
 						for (int i = 0; i < mt.nv; ++i)
-							if (nearV[i] >= 0) for (auto& [v, w] : nearW[i]) md[i] += widCopy[v] * (w * fade[i]);
+							if (nearV[i] >= 0) for (auto& [v, w] : nearW[i]) md[i] += toMaw(widCopy[v]) * (w * fade[i]);
 						ms.emplace_back("PPA_LipWiden", std::move(md));
 					}
 					std::vector<char> mb = mt.geo;
