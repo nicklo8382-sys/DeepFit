@@ -191,6 +191,14 @@ struct Config
 	bool  followAim = true;        // 0.4.3: a shaft whose line passes his lips is turned onto them (as PPA aims it)
 	float aimRadius = 10.0f;       // ... when it passes within this many units of them
 	float aimMaxDeg = 45.0f;       // ... turned at most this far
+	// 1.2.16: his head turned so his mouth faces along the shaft (an animation that tips his head off the line PPA aims along)
+	bool  headAim = true;          // on / off
+	float headAimMaxDeg = 45.0f;   // turned at most this far
+	float headAimStrength = 1.0f;  // share of the miss taken out (1 = all of it, up to the limit)
+	float headAimInset = 1.5f;     // the point aimed along the shaft: this far behind his lips (0 = the lips, ~2-3 = the middle of his mouth)
+	float headAimNear = 4.0f;      // only while the shaft is within this many units of his lips
+	float headAimSpeed = 3.0f;     // how fast it turns (1 / seconds)
+	float headAimNeck = 0.35f;     // share of the turn his neck takes (the rest his head)
 	float upperLipClose = 1.0f;    // 0.4.5: the upper lip comes down onto a shaft lower than it this many times harder (its bones are
 	                               // only half weighted, so a 2-unit move shows as 1)
 	bool  beardFollow = true;      // 0.5.0: beards move with the mouth (DeepFit's morphs and lip bones, from the face under them)

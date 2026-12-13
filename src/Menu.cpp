@@ -728,6 +728,22 @@ namespace DeepFit::Menu
 		{
 			// 0.6.9n: grouped by what they move - both lips, the upper lip, the lower lip, the lower jaw, the corners, timing
 			bool ch = false;
+			// 1.2.16z: the lip ring's shape - each head its own (a man's and a woman's mouths are not the same size)
+			if (Config::get().ringOn) {
+				Section("Lip ring");
+			ch |= Slider("Lip ring: lips spread round the sides", &c.ringSpread, 0.0f, 1.0f, "%.2f");
+			ch |= Slider("Lip ring: lips turned out", &c.ringRoll, 0.0f, 1.0f, "%.2f");
+			ch |= Slider("Lip ring: upper lip rises at most", &c.ringUplift, 0.0f, 3.0f, "%.2f units");
+			ch |= Slider("Lip ring: cheek thickness", &c.ringCheek, 0.0f, 1.0f, "%.2f units");
+			ch |= Slider("Lip ring: jaw's share of the opening", &c.ringJawShare, 0.0f, 1.0f, "%.2f");
+			ch |= Slider("Lip ring: jaw opens at most", &c.ringJawCap, 0.5f, 3.0f, "x%.2f");
+			ch |= Slider("Lip ring: opening squareness", &c.ringSquare, 2.0f, 5.0f, "%.2f");
+			Help("2 lays the lips round the shaft in a plain oval; higher squares it off - a flatter lower lip and fuller sides (not a V).");
+			ch |= Slider("Lip ring: corners stretch past the shaft", &c.ringCornerOut, 0.0f, 3.0f, "%.2f units");
+			Help("How far his lip corners reach out beyond the shaft's sides - a wider mouth round it.");
+			ch |= Slider("Lip ring: lips pushed forward", &c.ringForward, 0.0f, 1.0f, "%.2f units");
+			Help("His lips pushed forward along the shaft - his jaw and widening shapes draw them back into his mouth, and his upper lip caved in by its corners.");
+			}
 			Section("Both lips");
 			ch |= Slider("Close in round a slim shaft", &c.lipCloseMax, 0.0f, 4.0f, "%.2f units");
 			Help("How far the lips may close in from where the open jaw left them, onto a shaft slimmer than the mouth. The \"closes onto the shaft\" settings below (upper lip, lower lip, corners) only work when this is above 0.");
@@ -938,6 +954,20 @@ namespace DeepFit::Menu
 			if (c.followAim) {
 				ch |= Slider("Aim when it passes within", &c.aimRadius, 2.0f, 40.0f, "%.1f units of his lips");
 				ch |= Slider("Turn it at most", &c.aimMaxDeg, 5.0f, 90.0f, "%.0f degrees");
+			}
+			Section("Head alignment");   // 1.2.16
+			ch |= Check("Turn his head to meet the shaft", &c.headAim);
+			Help("Some animations tip his head off the line PPA aims the shaft along, so it comes down onto his nose or chin at a steep angle instead of going straight in. On: while the shaft is at his lips, his head (and some of his neck) turns so his mouth faces along it - from the point below back to the base of the shaft. A few degrees off is left as the animation has it.");
+			if (c.headAim) {
+				ch |= Slider("Turn at most", &c.headAimMaxDeg, 5.0f, 90.0f, "%.0f degrees");
+				ch |= Slider("Strength", &c.headAimStrength, 0.0f, 1.0f, "%.2f");
+				Help("Share of the miss taken out: 1 = all of it (up to the limit above), 0.5 = half way.");
+				ch |= Slider("Aim point behind his lips", &c.headAimInset, 0.0f, 4.0f, "%.1f units");
+				Help("The point his mouth lines up along the shaft through: 0 = his lips, about 2-3 = the middle of his mouth.");
+				ch |= Slider("Only when the shaft is within", &c.headAimNear, 1.0f, 15.0f, "%.1f units of his lips");
+				ch |= Slider("Neck share", &c.headAimNeck, 0.0f, 1.0f, "%.2f");
+				Help("How much of the turn his neck takes - the rest his head. More looks softer; 0 turns only the head.");
+				ch |= Slider("Turn speed", &c.headAimSpeed, 0.5f, 10.0f, "%.1f");
 			}
 			Section("Cheeks");
 			ch |= Slider("Cheek bulge", &c.cheekGain, 0.0f, 3.0f, "x%.1f");
@@ -2318,18 +2348,7 @@ namespace DeepFit::Menu
 				ch |= Check("Lip ring (new, test)", &c.ringOn);
 				Help("His lips laid onto the shaft's outline all the way round, his jaw doing most of the opening and his cheeks swelling round it - shapes DeepFit makes for his face on this PC the first time he is in a scene (they show from the next game start if MFEE had already started). Off: the lips as before.");
 				if (c.ringOn) {
-					ch |= Slider("Lip ring: lips spread round the sides", &c.ringSpread, 0.0f, 1.0f, "%.2f");
-					ch |= Slider("Lip ring: lips turned out", &c.ringRoll, 0.0f, 1.0f, "%.2f");
-					ch |= Slider("Lip ring: upper lip rises at most", &c.ringUplift, 0.0f, 3.0f, "%.2f units");
-					ch |= Slider("Lip ring: cheek thickness", &c.ringCheek, 0.0f, 1.0f, "%.2f units");
-					ch |= Slider("Lip ring: jaw's share of the opening", &c.ringJawShare, 0.0f, 1.0f, "%.2f");
-					ch |= Slider("Lip ring: jaw opens at most", &c.ringJawCap, 0.5f, 3.0f, "x%.2f");
-					ch |= Slider("Lip ring: opening squareness", &c.ringSquare, 2.0f, 5.0f, "%.2f");
-					Help("2 lays the lips round the shaft in a plain oval; higher squares it off - a flatter lower lip and fuller sides (not a V).");
-					ch |= Slider("Lip ring: corners stretch past the shaft", &c.ringCornerOut, 0.0f, 3.0f, "%.2f units");
-					Help("How far his lip corners reach out beyond the shaft's sides - a wider mouth round it.");
-					ch |= Slider("Lip ring: lips pushed forward", &c.ringForward, 0.0f, 1.0f, "%.2f units");
-					Help("His lips pushed forward along the shaft - his jaw and widening shapes draw them back into his mouth, and his upper lip caved in by its corners.");
+					ImGuiMCP::TextWrapped("%s", T("The ring's shape (spread, roll, upper lip, cheeks, jaw, squareness, corners, forward) is set per head: the Lips page."));
 					ch |= Check("Lip ring: only when OStim says it's oral", &c.ringOStim);
 					Help("The ring starts when OStim's scene has him giving oral (blowjob, deepthroating, licking) and stops when it changes. In a SexLab scene (or without OStim), a shaft near his mouth starts it. Your own scene comes first, then your followers, then the nearest.");
 					ch |= Slider("Lip ring: only this close to the camera", &c.ringDistance, 200.0f, 10000.0f, "%.0f");

@@ -336,7 +336,11 @@ namespace
 		int                   lipShapesTries = 0;
 		bool                  ringTried = false;   // 1.2.16z: the lip ring
 		double                ringNext = 0.0;
-		double                ringMawCheck = 0.0;   // 1.2.16z: when it was last looked whether DeepFit's maw has been put on him since his ring was made
+		double                ringMawCheck = 0.0;
+		std::vector<float>    mawJawW;
+		NiPoint3              mawJawNodeRest[3];   // 1.2.16z: its three jaw nodes where they rest, in its own (skin) space
+		bool                  mawJawNodeOk = false;
+		NiPoint3              ringJawN[3];         // 1.2.16z: each jaw node's move with the ring - his face's jaw shape where that node sits              // 1.2.16z: each of the maw lining's vertices - how much of it his jaw nodes carry (its skin)   // 1.2.16z: when it was last looked whether DeepFit's maw has been put on him since his ring was made
 		int                   ringTries = 0;
 		std::string           ringKey;             // his face's .tri (g_ringInfo) - empty: no ring for him
 		std::vector<float>    ringVal;             // each ring shape's value now (0 - 100), in RingInfo::names order
@@ -491,6 +495,11 @@ namespace
 		float                  previewD = 0.0f, previewR = 1.3f;   // tip depth and thickness this frame
 		int                    previewShape = 0;
 		bool                   tiltSet = false;          // 0.4.1: the test page's head tilt
+		NiPoint3               headRv{};                 // 1.2.16: his head turned onto the shaft (rotation vector, his upper spine's frame)
+		double                 headToldAt = -1e9;        // ... logged
+		bool                   headOn = false;           // ... logged: turning
+		NiPoint3               headHold{};               // ... the last turn wanted while the shaft was at his lips
+		double                 headHoldAt = -1e9;        // ... when (held a moment through a pull-out)
 		NiMatrix3              tiltBase, tiltLast;
 		bool                   teethTold = false;
 		bool                   axesOk = false;
@@ -2109,6 +2118,9 @@ namespace
 		float                 upperZ = 0.0f, lowerZ = 0.0f;   // his upper / lower lip's middle, up from his mouth's middle (rest)
 		std::array<float, 24> cheekR{};   // his cheek's own distance from the shaft's line at each cheek shape (rest)
 		std::vector<std::string> names;   // the shapes, in order (P / N pairs for the ring points)
+		bool                  mawWeighted = false;
+		NiPoint3              jawNode[3];       // 1.2.16z: his face's jaw shape (at 100, his mouth's frame) where each of the maw's jaw nodes sits
+		bool                  jawNodeOk = false;   // 1.2.16z: made knowing the maw lining's jaw weights
 		std::string           mawTried;         // 1.2.16z: the maw it was made with ("" none)
 		bool                  snout = false;    // 1.2.16z: an Argonian's long snout - its upper jaw stays, only the front of its mouth closes round the shaft
 		std::string           mawTri, mawExt;   // 1.2.16z: the inside of his mouth's own ring shapes (its .tri, the file made for it)
@@ -3110,7 +3122,10 @@ namespace
 						// laid inside the shaft. Its widest and tallest are used; its middle from the front cut)
 						bool  any = false;
 						float bRx = 0.0f, bRz = 0.0f;
-						for (const float yk : { 0.0f, -0.75f, -1.5f }) {
+						for (const float yk : { 0.6f, 0.0f, -0.75f, -1.5f }) {
+							// (1.2.16z: + half a unit outside his lips while it is going in fast - the part about to come in: on a fast
+							// thrust his mouth opened a beat late and the shaft went through his lips)
+							if (yk > 0.1f && r.vel < 4.0f) continue;
 							const NiPoint3 org = m - v * ((m.y - yk * sc) / v.y);   // (where its middle line is that deep)
 							float zl = 1e9f, zh = -1e9f, xl = 1e9f, xh = -1e9f;
 							int   cut = 0;
@@ -3184,7 +3199,7 @@ namespace
 			}
 			// the jaw: his lower lip down to the shaft's underside (its share), its own swing kept to its full range
 			const float drop = std::max(0.0f, ri.lowerZ - (cz - Rz));
-			const float jaw = ri.jawPart > 0.05f ? std::clamp(g.ringJawShare * drop / ri.jawPart, 0.0f, g.ringJawCap) : 0.0f;
+			const float jaw = ri.jawPart > 0.05f ? std::clamp(cfg.ringJawShare * drop / ri.jawPart, 0.0f, cfg.ringJawCap) : 0.0f;
 			const float j1 = std::min(jaw, 1.0f), jz = std::max(jaw - 1.0f, 0.0f);
 			want[0] = 100.0f * j1;
 			want[1] = 0.0f; want[2] = 0.0f; want[kMouthWide] = 0.0f; want[kLowerRound] = 0.0f;   // (the ring shapes his opening)
@@ -3218,14 +3233,14 @@ namespace
 			for (int e = 0; e < nE; ++e) {
 				const bool  up = ri.ang[e] <= kRingPi + 1e-4f;
 				const float t0 = up ? (kRingPi - ri.ang[e]) / kRingPi : (ri.ang[e] - kRingPi) / kRingPi;
-				const float t1 = t0 - g.ringSpread * std::sin(2.0f * kRingPi * t0) / (2.0f * kRingPi);
+				const float t1 = t0 - cfg.ringSpread * std::sin(2.0f * kRingPi * t0) / (2.0f * kRingPi);
 				const float a = up ? kRingPi * (1.0f - t1) : kRingPi * (1.0f + t1);
 				// (1.2.16z: squared off - "opening squareness" - and the corners stretched past the shaft's sides: a plain oval
 				// left a V of a lower lip on this head and his corners right at the shaft's sides)
-				const float ca = std::cos(a), sa = std::sin(a), pw = 2.0f / std::max(g.ringSquare, 2.0f);
+				const float ca = std::cos(a), sa = std::sin(a), pw = 2.0f / std::max(cfg.ringSquare, 2.0f);
 				const float cc = std::copysign(std::pow(std::fabs(ca), pw), ca), ss = std::copysign(std::pow(std::fabs(sa), pw), sa);
 				const float c4 = ca * ca * ca * ca;
-				float tx = cx + (Rx + g.ringCornerOut * c4) * cc, tz = cz + Rz * ss;
+				float tx = cx + (Rx + cfg.ringCornerOut * c4) * cc, tz = cz + Rz * ss;
 				NiPoint3 cur = ri.edgeRest[e] + ri.jawEdge[e] * jNow + NiPoint3(0, 0, ri.jawEdge[e].z) * jzNow;
 				if (e < static_cast<int>(ri.widenEdge.size())) cur += ri.widenEdge[e] * wNow;
 				// (his upper teeth hold his upper lip: past "upper lip rises at most" it gives only a third as much - a hard stop left
@@ -3234,12 +3249,12 @@ namespace
 				// and riding high left his upper lip two units short of it, the shaft through it)
 				if (up) {
 					const float kS = std::clamp(Rz / 2.3f, 1.0f, 2.2f);
-					const float cap = ri.edgeRest[e].z + g.ringUplift * kS;
+					const float cap = ri.edgeRest[e].z + cfg.ringUplift * kS;
 					if (tz > cap) tz = cap + (tz - cap) * (0.35f + 0.25f * (kS - 1.0f) / 1.2f);
 				}
 				// (1.2.16z: pressed onto it - his upper lip's edge a little inside the shaft's top (its middle most), his lower lip's
 				// a touch: laid exactly on the outline, his upper lip turned out and full stood off a horse's shaft with a gap)
-				tz -= (up ? 0.45f : -0.15f) * sa * sa;
+				tz -= (up ? 0.3f : -0.15f) * sa * sa;   // (1.2.16z: 0.45 into it showed the shaft over his upper lip)
 				// 1.2.16z: a long snout - only the front of the mouth, across the shaft's width, closes round it (its edge over the
 				// shaft's top or under its bottom, where it is at that point across), the rest of its line stays as the jaw puts it;
 				// and the upper jaw is never drawn down (bone under the scales)
@@ -3291,16 +3306,16 @@ namespace
 			for (int dpt = 0; dpt < 3; ++dpt)
 				for (int a8 = 0; a8 < 8; ++a8) {
 					const float aa = a8 * kRingPi / 4.0f;
-					const float need = R + g.ringCheek + (std::cos(aa) * cx + std::sin(aa) * cz) - ri.cheekR[static_cast<std::size_t>(dpt * 8 + a8)];
+					const float need = R + cfg.ringCheek + (std::cos(aa) * cx + std::sin(aa) * cz) - ri.cheekR[static_cast<std::size_t>(dpt * 8 + a8)];
 					set(ri.iCheek[static_cast<std::size_t>(dpt * 8 + a8)], 100.0f * std::clamp(need / kRingCheekUnits, 0.0f, 1.0f));
 				}
-			set(ri.iFwd, ri.snout ? 0.0f : 100.0f * std::clamp(g.ringForward * (0.4f + 0.6f * jNow), 0.0f, 1.0f));   // (1.2.16z: not a snout's scaled lips)
+			set(ri.iFwd, ri.snout ? 0.0f : 100.0f * std::clamp(cfg.ringForward * (0.4f + 0.6f * jNow), 0.0f, 1.0f));   // (1.2.16z: not a snout's scaled lips)
 			// (1.2.16z: his upper lip turned out further the higher the ring lifts it - lifted straight up under his nose it folded in
 			// on itself and looked caved in; rolled out it lies forward over the top of the shaft)
 			float lift = 0.0f;
 			for (int e = 0; e < nE; ++e) if (ri.edge[e] == ri.upperMid) { lift = std::max(ez[e], 0.0f); break; }
-			set(ri.iRollU, ri.snout ? 0.0f : 100.0f * std::clamp(g.ringRoll + 0.35f * std::max(lift - 0.3f, 0.0f), 0.0f, 1.0f));
-			set(ri.iRollL, ri.snout ? 0.0f : 100.0f * g.ringRoll);
+			set(ri.iRollU, ri.snout ? 0.0f : 100.0f * std::clamp(cfg.ringRoll + 0.35f * std::max(lift - 0.3f, 0.0f), 0.0f, 1.0f));
+			set(ri.iRollL, ri.snout ? 0.0f : 100.0f * cfg.ringRoll);
 			// the inside of his mouth: each rim node as far as the lips' edge near it moves (the ring's shapes and the jaw's drop
 			// past its full swing - the maw's own jaw shape does the rest)
 			// (1.2.16z: in the same frame the ring is placed in - his mouth's across / forward / up, from his lip bones - and as far as
@@ -3366,6 +3381,9 @@ namespace
 				// back through his throat under his chin with a horse)
 				const NiPoint3 jm = ri.jawEdge[lm];
 				r.ringJawTo = nE ? toBone(NiPoint3(jm.x * jNow, jm.y * jNow * 0.33f, jm.z * jNow + jm.z * jzNow)) : NiPoint3();
+				for (int k = 0; k < 3; ++k)
+					r.ringJawN[k] = ri.jawNodeOk ? toBone(NiPoint3(ri.jawNode[k].x * jNow, ri.jawNode[k].y * jNow, ri.jawNode[k].z * (jNow + jzNow))) :
+					                               r.ringJawTo * (k == 0 ? 1.0f : k == 1 ? 0.75f : 0.45f);
 			}
 		}
 		if (!r.ringActive) {
@@ -5826,7 +5844,7 @@ namespace
 					d = r.bones[i].node->local.translate - r.bones[i].restLocal;
 					break;
 				}
-			setMouth(k, d + r.ringJaw * ((rigFace ? 2.0f : 1.0f) * (k == 0 ? 1.0f : k == 1 ? 0.75f : 0.45f)));   // (1.2.16z: + the ring's jaw move - less further back: his jaw swings from its hinge)
+			setMouth(k, d + (r.ringActive ? r.ringJawN[k] : r.ringJaw * (k == 0 ? 1.0f : k == 1 ? 0.75f : 0.45f)) * (rigFace ? 2.0f : 1.0f));   // (1.2.16z: + the ring's jaw move - less further back: his jaw swings from its hinge)
 		}
 		// 1.2.16z: the lip ring moves his lips by shapes (his lip bones stand down): the maw's rim nodes as far as it moves them
 		const float ringMul = rigFace ? 2.0f : 1.0f;   // (setMouth halves on a rigged face - the ring's shapes move his face all the way)
@@ -6194,6 +6212,38 @@ namespace
 			if (nb >= static_cast<std::uint32_t>(8 + kMouthRimN)) {   // 1.2.16z: (the ring moves its rim nodes in his head bone's space)
 				r.mawS2B = si->skinData->boneData[0].skinToBone;
 				r.mawS2BOk = true;
+				for (int k = 0; k < 3; ++k) r.mawJawNodeRest[k] = si->skinData->boneData[2 + k].skinToBone.Invert().translate;
+				r.mawJawNodeOk = true;
+				// 1.2.16z: the lining's own share on his jaw nodes, vertex by vertex - its ring shapes copy his face's jaw drop only
+				// for what the jaw nodes don't already carry (both, and its floor, gums and teeth went down twice, out under his chin)
+				std::string gn = geo->name.c_str() ? geo->name.c_str() : "";
+				for (auto& ch : gn) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+				if (gn.find("maw") != std::string::npos && gn.find("teeth") == std::string::npos && gn.find("tongue") == std::string::npos)
+					if (auto* sp = si->skinPartition.get(); sp && sp->numPartitions >= 1 && sp->partitions[0].buffData && sp->partitions[0].buffData->rawVertexData) {
+						auto& part = sp->partitions[0];
+						if ((part.vertexDesc.GetFlags() & BSGraphics::Vertex::VF_SKINNED)) {
+							const std::uint32_t vSize = part.vertexDesc.GetSize(), skinOff = part.vertexDesc.GetAttributeOffset(BSGraphics::Vertex::VA_SKINNING);
+							const std::uint8_t* data = part.buffData->rawVertexData;
+							std::vector<float> jw(sp->vertexCount, 0.0f);
+							for (std::uint32_t j = 0; j < sp->vertexCount; ++j) {
+								const std::uint8_t*  v = data + static_cast<std::size_t>(j) * vSize;
+								const std::uint16_t* hw = reinterpret_cast<const std::uint16_t*>(v + skinOff);
+								const std::uint8_t*  bi = reinterpret_cast<const std::uint8_t*>(hw + 4);
+								float tot = 0.0f, jaw = 0.0f;
+								for (int k = 0; k < 4; ++k) {
+									const float w = half2float(hw[k]);
+									if (!(w > 0.0f)) continue;
+									tot += w;
+									if ((bi[k] >= 2 && bi[k] <= 4) || bi[k] == kTeethLowerSlot) jaw += w;
+								}
+								jw[j] = tot > 0.0f ? jaw / tot : 0.0f;
+							}
+							if (r.mawJawW.size() != jw.size() && Config::get().debugLog)
+								logs::info("DeepFit: {} - {} of its {} vertices on his jaw nodes", geo->name.c_str() ? geo->name.c_str() : "?",
+									std::count_if(jw.begin(), jw.end(), [](float x) { return x > 0.5f; }), jw.size());
+							r.mawJawW.swap(jw);
+						}
+					}
 			}
 			for (std::uint32_t i = 1; i < nb; ++i) {
 				// 0.5.9: its teeth: the upper ones (bone 1) on his head - the snout's own morph moves them with it; on the
@@ -7058,6 +7108,78 @@ namespace
 		h->local.rotate = par->world.rotate.Transpose() * (R * world);
 		NiUpdateData ud{};
 		h->Update(ud);
+	}
+
+	// 1.2.16: his head turned so his mouth faces along the shaft. Some animations tip the head off the line PPA aims along
+	// (Billyy's horse facefuck, stages 2-3: the shaft came down onto his nose and upper lip at a steep angle, while 4-5 went
+	// straight in). The fitting works out how far (headAimFor), the animation update turns his neck and head by it, right
+	// after the game poses him (as the test page's tilt) - a rotation about the same axis, shared between the two bones.
+	struct HeadTurnNow
+	{
+		NiPoint3 rv{};          // rotation vector in his upper spine's (the neck's parent's) frame
+		float    neck = 0.35f;  // share his neck takes
+		double   at = -1e9;     // when the fitting last set it
+	};
+	std::mutex                                        g_headTurnLock;
+	std::unordered_map<RE::FormID, HeadTurnNow>       g_headTurn;
+
+	NiMatrix3 axisAngle(NiPoint3 u, float a)
+	{
+		const float c = std::cos(a), s = std::sin(a), t = 1.0f - c;
+		NiMatrix3   R;
+		R.entry[0][0] = c + u.x * u.x * t;       R.entry[0][1] = u.x * u.y * t - u.z * s; R.entry[0][2] = u.x * u.z * t + u.y * s;
+		R.entry[1][0] = u.y * u.x * t + u.z * s; R.entry[1][1] = c + u.y * u.y * t;       R.entry[1][2] = u.y * u.z * t - u.x * s;
+		R.entry[2][0] = u.z * u.x * t - u.y * s; R.entry[2][1] = u.z * u.y * t + u.x * s; R.entry[2][2] = c + u.z * u.z * t;
+		return R;
+	}
+
+	// turn a node's world rotation by W (world frame) about its own origin
+	void turnNodeWorld(NiAVObject* n, const NiMatrix3& W)
+	{
+		auto* par = n ? n->parent : nullptr;
+		if (!par)
+			return;
+		const NiMatrix3& P = par->world.rotate;
+		n->local.rotate = P.Transpose() * (W * (P * n->local.rotate));
+		NiUpdateData ud{};
+		n->Update(ud);
+	}
+
+	void headTurnNow(Actor* a)
+	{
+		if (!a)
+			return;
+		HeadTurnNow t;
+		{
+			std::lock_guard lk(g_headTurnLock);
+			auto it = g_headTurn.find(a->GetFormID());
+			if (it == g_headTurn.end())
+				return;
+			if (g_clock - it->second.at > 0.5) {   // not set for a while (out of the fitting): let go
+				g_headTurn.erase(it);
+				return;
+			}
+			t = it->second;
+		}
+		const float ang = len(t.rv);
+		if (ang < 0.002f)
+			return;
+		auto* root = a->Get3D(false);
+		auto* h = root ? root->GetObjectByName("NPC Head [Head]") : nullptr;
+		auto* neck = h ? h->parent : nullptr;
+		auto* spine = neck ? neck->parent : nullptr;
+		if (!spine)
+			return;
+		NiPoint3 u = spine->world.rotate * (t.rv * (1.0f / ang));
+		const float lu = len(u);
+		if (lu < 1e-4f)
+			return;
+		u = u * (1.0f / lu);
+		const float sn = std::clamp(t.neck, 0.0f, 1.0f);
+		if (sn > 0.01f)
+			turnNodeWorld(neck, axisAngle(u, ang * sn));
+		if (sn < 0.99f)
+			turnNodeWorld(h, axisAngle(u, ang * (1.0f - sn)));
 	}
 
 	// ------------------------------------------------------------------ 0.5.0: beards follow the mouth
@@ -8745,6 +8867,7 @@ namespace
 		{
 			g_playerAnim(a, dt);
 			const float deg = g_tiltDeg.load(std::memory_order_relaxed);
+			headTurnNow(a);   // 1.2.16 (before the test page's tilt, which goes on top)
 			if (a && deg > 0.01f)
 				tiltNow(a, deg);
 			applyFace(a);   // 0.4.2
@@ -8752,6 +8875,7 @@ namespace
 		static void Char(Character* a, float dt)
 		{
 			g_charAnim(a, dt);
+			headTurnNow(a);   // 1.2.16
 			applyFace(a);   // 0.4.2: men other than the player
 		}
 		static inline REL::Relocation<decltype(Player)> g_playerAnim;
@@ -8815,6 +8939,91 @@ namespace
 			const NiPoint3 r = q - B;
 			const NiPoint3 k(ax.y * r.z - ax.z * r.y, ax.z * r.x - ax.x * r.z, ax.x * r.y - ax.y * r.x);
 			q = B + r * cs + k * sn + ax * (dot(ax, r) * (1.0f - cs));
+		}
+	}
+
+	// 1.2.16: how far to turn his head so his mouth faces along the shaft - the line from a point just behind his lips (the
+	// lips, or the middle of his mouth) back to the base of the shaft, which is where PPA aims it from. Measured on his head as
+	// last frame left it (already turned), so the turn is what it has plus what is still missing; with "strength" below 1 it
+	// stops at that share of the whole miss. Only while the shaft is at his lips; eased back to none when it is not.
+	void headAimFor(Receiver& r, Actor* recv, Partner* p, const std::vector<NiPoint3>& shaft, float dt, bool preview)
+	{
+		const auto& cfg = cfgOf(r);
+		NiAVObject* neck = r.head ? r.head->parent : nullptr;
+		NiAVObject* spine = neck ? neck->parent : nullptr;
+		NiPoint3    target{};
+		float       missDeg = 0.0f;
+		const char* why = nullptr;
+		bool        active = false;
+		if (!cfg.headAim) why = "off";
+		else if (preview) why = "the test page";
+		else if (!spine || !r.axesOk) why = "no neck";
+		else if (!p || p->chain.size() < 2 || !p->chain.front()) why = "no shaft";
+		else {
+			float nearD = 1e9f;
+			for (auto& q : shaft)
+				nearD = std::min(nearD, len(q - r.mouthC));
+			if (nearD > cfg.headAimNear)
+				why = "not at his lips";
+			else {
+				const NiPoint3 B = wP(*p, p->chain.front().get()).translate;
+				const NiPoint3 P = r.mouthC - r.fy * cfg.headAimInset;
+				const NiPoint3 toB = B - P;
+				if (len(toB) < 3.0f || dot(toB, r.fy) <= 0.0f)
+					why = "the shaft's base is behind his face";
+				else {
+					const NiPoint3 g = norm(toB), Y = r.fy;
+					NiPoint3       ax(Y.y * g.z - Y.z * g.y, Y.z * g.x - Y.x * g.z, Y.x * g.y - Y.y * g.x);
+					const float    sAx = len(ax), e = std::atan2(sAx, dot(Y, g));
+					const NiMatrix3& S = spine->world.rotate;
+					const NiPoint3 cur = S * r.headRv;   // what it has (world)
+					NiPoint3 raw = cur;
+					if (sAx > 1e-5f)
+						raw = raw + ax * (e / sAx);   // the whole miss, as the animation has his head
+					missDeg = len(raw) * 57.29578f;
+					NiPoint3 t = raw * std::clamp(cfg.headAimStrength, 0.0f, 1.0f);
+					{   // a few degrees off is left as the animation has it (faded in from 2 to 6 degrees)
+						const float x = std::clamp((missDeg - 2.0f) / 4.0f, 0.0f, 1.0f);
+						t = t * (x * x * (3.0f - 2.0f * x));
+					}
+					const float mx = std::clamp(cfg.headAimMaxDeg, 0.0f, 90.0f) * 0.01745329f, lt = len(t);
+					if (lt > mx && lt > 1e-5f)
+						t = t * (mx / lt);
+					target = S.Transpose() * t;
+					active = true;
+				}
+			}
+		}
+		if (active) {
+			r.headHold = target;
+			r.headHoldAt = g_clock;
+		} else if (cfg.headAim && !preview && g_clock - r.headHoldAt < 0.8)   // a stroke out past "within": kept, not bobbing
+			target = r.headHold;
+		const float k = std::min(1.0f, dt * std::max(cfg.headAimSpeed, 0.1f));
+		r.headRv = r.headRv + (target - r.headRv) * k;
+		if (!active && len(r.headRv) < 0.003f)
+			r.headRv = {};
+		{
+			std::lock_guard lk(g_headTurnLock);
+			if (len(r.headRv) > 0.0f) {
+				auto& h = g_headTurn[recv->GetFormID()];
+				h.rv = r.headRv;
+				h.neck = cfg.headAimNeck;
+				h.at = g_clock;
+			} else
+				g_headTurn.erase(recv->GetFormID());
+		}
+		if (cfg.debugLog) {
+			const bool on = len(r.headRv) > 0.01f;
+			if (active && g_clock - r.headToldAt > 2.0) {
+				r.headToldAt = g_clock;
+				r.headOn = true;
+				logs::info("DeepFit: head aim - {:08X}'s head turned {:.0f} degrees to face along the shaft (as the animation has it, {:.0f} off; at most {:.0f}, strength {:.2f}, aimed {:.1f} behind his lips, neck {:.0f}%)",
+					recv->GetFormID(), len(r.headRv) * 57.29578f, missDeg, cfg.headAimMaxDeg, cfg.headAimStrength, cfg.headAimInset, cfg.headAimNeck * 100.0f);
+			} else if (!active && r.headOn && !on) {
+				r.headOn = false;
+				logs::info("DeepFit: head aim - {:08X}'s head let go ({})", recv->GetFormID(), why ? why : "?");
+			}
 		}
 	}
 
@@ -11782,7 +11991,7 @@ namespace
 		return gotTri && gotLm;
 	}
 	bool buildLipShapes(const std::string& tri, const int lm[4], std::string& extOut, float& widthOut);   // (below)
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw = nullptr);   // (below)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw = nullptr, const std::vector<float>* mawJawW = nullptr, const NiPoint3* jawNodeRest = nullptr);   // (below)
 	// 1.2.16z: DeepFit's maw lining on him now (its .tri; "" none) - not its teeth or tongue
 	std::string mawTriOf(Actor* act)
 	{
@@ -11804,7 +12013,11 @@ namespace
 		if (act && r.ringTried && !r.beardHead.tri.empty() && g_clock > r.ringMawCheck) {
 			r.ringMawCheck = g_clock + 3.0;
 			const std::string t0 = lowerPath(r.beardHead.tri);
-			if (auto it = g_ringInfo.find(t0); it != g_ringInfo.end() && it->second.mawExt.empty()) {
+			if (auto it = g_ringInfo.find(t0); it != g_ringInfo.end() && !it->second.mawExt.empty() && !it->second.mawWeighted && !r.mawJawW.empty()) {
+				logs::info("DeepFit: lip ring - {}: the inside of his mouth's jaw weights are read now - his ring made again with them", t0);
+				g_ringInfo.erase(it);
+				r.ringTried = false; r.ringKey.clear(); r.ringTries = 0; r.ringNext = 0.0;
+			} else if (it != g_ringInfo.end() && it->second.mawExt.empty()) {
 				if (const std::string mt = mawTriOf(act); !mt.empty() && mt != it->second.mawTried) {
 					logs::info("DeepFit: lip ring - {}: DeepFit's maw is on him now ({}) - his ring made again with it", t0, mt);
 					g_ringInfo.erase(it);
@@ -11857,11 +12070,12 @@ namespace
 						if (lm2.find("maw") != std::string::npos && lm2.find("teeth") == std::string::npos && lm2.find("tongue") == std::string::npos)
 							mawTri = lm2;
 					}
-		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri);
+		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri, nullptr, r.mawJawW.empty() ? nullptr : &r.mawJawW, r.mawJawNodeOk ? r.mawJawNodeRest : nullptr);
 		const bool byWidth = mouthType < 0;
 		if (byWidth) mouthType = info.halfWidth * 2.0f > 7.0f ? 2 : info.halfWidth * 2.0f > 4.5f ? 1 : 0;
 		info.snout = mouthType == 2;
 		info.mawTried = mawTri;
+		info.mawWeighted = !r.mawJawW.empty();
 		logs::info("DeepFit: lip ring - {}: {}{}", tri, mouthType == 2 ? "a long snout - its upper jaw stays, only the front of the mouth closes round the shaft" : mouthType == 1 ? "a muzzle" : "a person's mouth",
 			byWidth ? std::format(" (by its width, {:.1f})", info.halfWidth * 2.0f) : std::string());
 		// (1.2.16z: only a face whose inside of the mouth has ring shapes of its own - the game's own low-poly heads have no DeepFit
@@ -12404,7 +12618,7 @@ namespace
 	constexpr int   kRingVersion = 1;
 	const char*     kRingDir = "Data\\meshes\\DeepFit\\Generated\\RingShapes";
 
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw, const std::vector<float>* mawJawW, const NiPoint3* jawNodeRest)
 	{
 		TriFull t;
 		static const std::vector<std::string> none;
@@ -12900,6 +13114,7 @@ namespace
 		if (!mawTri.empty()) {
 			TriFull mt;
 			if (readTriFull(mawTri, mt, &none) && mt.nv > 0) {
+				const bool jawFree = mawJawW && static_cast<int>(mawJawW->size()) == mt.nv;   // (1.2.16z: its jaw-node weights, vertex for vertex)
 				std::vector<int> cand;
 				for (int v = 0; v < nv; ++v)
 					if ((P[v] - M).Length() < 8.0f) cand.push_back(v);
@@ -13009,6 +13224,31 @@ namespace
 					onLips += bd < 0.3f;
 				}
 				if (onLips >= 12) {
+					// (1.2.16z: his face's jaw shape where each of the maw's jaw nodes sits - the nodes went down as far as his lower
+					// lip's front: on a muzzle that is far more than its gums and teeth further back go, and they hung out under his chin)
+					if (jawNodeRest) {
+						bool okAll = true;
+						for (int k = 0; k < 3; ++k) {
+							float bd = 1e9f;
+							for (int v : cand) bd = std::min(bd, (jawNodeRest[k] - Pm[v]).Length());
+							NiPoint3 acc;
+							float    ws = 0.0f;
+							for (int v : cand) {
+								const float d = (jawNodeRest[k] - Pm[v]).Length();
+								if (d > bd + 0.8f) continue;
+								const float w = std::exp(-((d - bd) / 0.4f) * ((d - bd) / 0.4f));
+								acc += (*jaw)[v] * w;
+								ws += w;
+							}
+							if (ws <= 0.0f || bd > 6.0f) { okAll = false; break; }
+							acc = acc * (1.0f / ws);
+							info.jawNode[k] = NiPoint3(acc.Dot(X), acc.Dot(Y), acc.Dot(Z));
+						}
+						info.jawNodeOk = okAll;
+						if (okAll)
+							logs::info("DeepFit: lip ring - the inside of his mouth's jaw nodes go down {:.2f} / {:.2f} / {:.2f} with his jaw (front / middle / back)",
+								-info.jawNode[0].z, -info.jawNode[1].z, -info.jawNode[2].z);
+					}
 					std::vector<std::pair<std::string, std::vector<NiPoint3>>> ms;
 					for (auto& [name, d] : shapes) {
 						// (1.2.16z: his lip shapes - fullness, press, drag, roll - move his lips alone: only the lining right at them
@@ -13026,8 +13266,9 @@ namespace
 								// (1.2.16z: the jaw's own drop a little further in - full to half a unit, none past two: the lining just
 								// behind his lower lip hangs on the rim, not the jaw nodes, and stayed up as his lip went down)
 								const bool jawish = name == "DF_RingJawDrop";
-								const float t = jawish ? std::clamp((bd - 0.5f) / 1.5f, 0.0f, 1.0f) : std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
+								const float t = jawish ? (jawFree ? 0.0f : std::clamp((bd - 0.4f) / 0.8f, 0.0f, 1.0f)) : std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
 								fd = 1.0f - t * t * (3.0f - 2.0f * t);
+								if (jawish && jawFree) fd = fade[i] * (1.0f - (*mawJawW)[i]);
 							}
 							for (auto& [v, w] : nearW[i]) md[i] += toMaw(d[v]) * (w * fd);
 						}
@@ -13042,8 +13283,9 @@ namespace
 							if (nearV[i] >= 0) {
 								// (1.2.16z: right at his lips only - deeper in, the jaw nodes take it down; both, and it dropped twice as far)
 								const float bd = (mt.base[i] - Pm[nearV[i]]).Length();
-								const float t = std::clamp((bd - 0.5f) / 1.5f, 0.0f, 1.0f);   // (as the jaw's drop above)
-								const float fd = 1.0f - t * t * (3.0f - 2.0f * t);
+								const float t = std::clamp((bd - 0.4f) / 0.8f, 0.0f, 1.0f);   // (as the jaw's drop above - 1.2.16z: to 1.2, not 2: his lower gums ride the jaw nodes and floated up off them with both)
+								// (1.2.16z: with the lining's own jaw weights known - what the jaw nodes don't carry, as far as the ring's own reach)
+								const float fd = jawFree ? fade[i] * (1.0f - (*mawJawW)[i]) : 1.0f - t * t * (3.0f - 2.0f * t);
 								for (auto& [v, w] : nearW[i]) md[i] += toMaw((*jaw)[v]) * (w * fd);
 							}
 						ms.emplace_back("PPA_JawWide", std::move(md));
@@ -13705,6 +13947,7 @@ void DeepFit::OnFrame(float delta)
 			solve(*r, shaft, step);
 		sendMouth(*r, delta);
 		turnJaw(*r);   // 0.5.5
+		headAimFor(*r, recv, mainP, shaft, step, g_preview.on && recv->IsPlayerRef());   // 1.2.16
 		soundsFor(*r, recv);   // 0.4.4
 		if (!shaft.empty()) {   // 0.6.9i: the shaft's point nearest his lips (its tip once it is out)
 			float best = 1e9f;
