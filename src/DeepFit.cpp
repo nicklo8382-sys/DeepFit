@@ -2108,6 +2108,7 @@ namespace
 		float                 upperZ = 0.0f, lowerZ = 0.0f;   // his upper / lower lip's middle, up from his mouth's middle (rest)
 		std::array<float, 24> cheekR{};   // his cheek's own distance from the shaft's line at each cheek shape (rest)
 		std::vector<std::string> names;   // the shapes, in order (P / N pairs for the ring points)
+		bool                  snout = false;    // 1.2.16z: an Argonian's long snout - its upper jaw stays, only the front of its mouth closes round the shaft
 		std::string           mawTri, mawExt;   // 1.2.16z: the inside of his mouth's own ring shapes (its .tri, the file made for it)
 		// (each shape's place in names, worked out once - not looked up by name every frame)
 		std::array<std::array<std::array<int, 2>, 2>, kRingK> iN{}, iF{};   // [ring point][X / Z][out / back]
@@ -3220,11 +3221,24 @@ namespace
 				// (1.2.16z: pressed onto it - his upper lip's edge a little inside the shaft's top (its middle most), his lower lip's
 				// a touch: laid exactly on the outline, his upper lip turned out and full stood off a horse's shaft with a gap)
 				tz -= (up ? 0.45f : -0.15f) * sa * sa;
+				// 1.2.16z: a long snout - only the front of the mouth, across the shaft's width, closes round it (its edge over the
+				// shaft's top or under its bottom, where it is at that point across), the rest of its line stays as the jaw puts it;
+				// and the upper jaw is never drawn down (bone under the scales)
+				if (ri.snout) {
+					const float dx = ri.edgeRest[e].x - cx, half = Rx + 0.3f;
+					const float u = std::fabs(dx) / half;
+					const float fade = u <= 1.0f ? 1.0f : std::clamp(1.0f - (u - 1.0f) * half / 1.2f, 0.0f, 1.0f);
+					const float arc = std::sqrt(std::max(0.0f, 1.0f - std::min(u, 1.0f) * std::min(u, 1.0f)));
+					float sz = up ? cz + Rz * arc - 0.3f * arc : cz - Rz * arc + 0.1f * arc;
+					tx = cur.x;
+					tz = cur.z + (sz - cur.z) * fade;
+					if (up && tz < cur.z) tz = cur.z;
+				}
 				ex[e] = tx - cur.x; ez[e] = tz - cur.z;
 				txs[e] = tx; tzs[e] = tz;
 			}
 			// his corners out to the shaft's sides with his widening shape (as far as it goes - the ring does the rest)
-			if (ri.widenPart > 0.05f && ri.cornerL >= 0 && ri.cornerR >= 0) {
+			if (!ri.snout && ri.widenPart > 0.05f && ri.cornerL >= 0 && ri.cornerR >= 0) {
 				const float needR = txs[ri.cornerR] - ri.edgeRest[ri.cornerR].x, needL = ri.edgeRest[ri.cornerL].x - txs[ri.cornerL];
 				want[2] = 100.0f * std::clamp(0.5f * (needR + needL) / ri.widenPart, 0.0f, 1.0f);
 			}
@@ -3242,6 +3256,16 @@ namespace
 				auto at = [&](int e) { return (e >= 0 && e < nE) ? std::format("{:+.2f}/{:+.2f}", ex[e], ez[e]) : std::string("-"); };
 				logs::info("DeepFit: lip ring -   the ring moves (across/up): upper lip middle {}, lower lip middle {}, left corner {}, right corner {}",
 					at(eOf(ri.upperMid)), at(eOf(ri.lowerMid)), at(ri.cornerL), at(ri.cornerR));
+				// (1.2.16z: every point of his lips' line, left to right - where it is across, where it rests (up), and how far the
+				// ring moves it (across / up): the horns at a woman's upper lip ends)
+				for (int side = 0; side < 2; ++side) {
+					std::vector<int> es;
+					for (int e = 0; e < nE; ++e) if ((ri.ang[e] <= kRingPi + 1e-4f) == (side == 0)) es.push_back(e);
+					std::sort(es.begin(), es.end(), [&](int a, int b) { return ri.edgeRest[a].x < ri.edgeRest[b].x; });
+					std::string line;
+					for (int e : es) line += std::format(" {:+.1f}@{:+.2f}:{:+.2f}/{:+.2f}", ri.edgeRest[e].x, ri.edgeRest[e].z, ex[e], ez[e]);
+					logs::info("DeepFit: lip ring -   {} lip line (across@rest up: moves across/up):{}", side == 0 ? "upper" : "lower", line);
+				}
 			}
 			// his cheeks: out where the shaft would be inside them (and their thickness)
 			const float R = 0.5f * (Rx + Rz);
@@ -3251,13 +3275,13 @@ namespace
 					const float need = R + g.ringCheek + (std::cos(aa) * cx + std::sin(aa) * cz) - ri.cheekR[static_cast<std::size_t>(dpt * 8 + a8)];
 					set(ri.iCheek[static_cast<std::size_t>(dpt * 8 + a8)], 100.0f * std::clamp(need / kRingCheekUnits, 0.0f, 1.0f));
 				}
-			set(ri.iFwd, 100.0f * std::clamp(g.ringForward * (0.4f + 0.6f * jNow), 0.0f, 1.0f));
+			set(ri.iFwd, ri.snout ? 0.0f : 100.0f * std::clamp(g.ringForward * (0.4f + 0.6f * jNow), 0.0f, 1.0f));   // (1.2.16z: not a snout's scaled lips)
 			// (1.2.16z: his upper lip turned out further the higher the ring lifts it - lifted straight up under his nose it folded in
 			// on itself and looked caved in; rolled out it lies forward over the top of the shaft)
 			float lift = 0.0f;
 			for (int e = 0; e < nE; ++e) if (ri.edge[e] == ri.upperMid) { lift = std::max(ez[e], 0.0f); break; }
-			set(ri.iRollU, 100.0f * std::clamp(g.ringRoll + 0.35f * std::max(lift - 0.3f, 0.0f), 0.0f, 1.0f));
-			set(ri.iRollL, 100.0f * g.ringRoll);
+			set(ri.iRollU, ri.snout ? 0.0f : 100.0f * std::clamp(g.ringRoll + 0.35f * std::max(lift - 0.3f, 0.0f), 0.0f, 1.0f));
+			set(ri.iRollL, ri.snout ? 0.0f : 100.0f * g.ringRoll);
 			// the inside of his mouth: each rim node as far as the lips' edge near it moves (the ring's shapes and the jaw's drop
 			// past its full swing - the maw's own jaw shape does the rest)
 			// (1.2.16z: in the same frame the ring is placed in - his mouth's across / forward / up, from his lip bones - and as far as
@@ -11751,15 +11775,19 @@ namespace
 			if (it->second.ok) r.ringKey = tri;
 			return;
 		}
-		// 1.2.16z: an Argonian's long snout keeps the old way - the lip ring is made for a person's lips round a shaft; on a
-		// snout it drew the bony upper jaw down onto the shaft and tore the inside of the mouth out past the scales
+		// 1.2.16z: an Argonian's long snout: the ring in its snout way (see ringSolve) - the full ring drew the bony upper jaw
+		// down onto the shaft and pulled the back of the mouth, 10 units long, forward round it
+		// (1.2.16z: his mouth's type - a person's mouth, a muzzle (Khajiit) or a long snout (Argonian): from DeepFit's maw for his
+		// face, else his head's name, else - a custom race - from his mouth's own width once it is measured: up to 4.5 units a
+		// person's, up to 7 a muzzle's, past that a snout's)
+		int mouthType = -1;   // 0 a person's, 1 a muzzle, 2 a snout
 		{
 			const int mk = mawKind(act->GetActorBase());
-			if (mk == 0 || tri.find("argonian") != std::string::npos) {   // (a Khajiit's short muzzle takes the ring well - tested)
-				g_ringInfo[tri] = RingInfo{};
-				logs::info("DeepFit: lip ring - {} ({}): a long snout - fitted the old way (the lip ring is for lips round a shaft)", nameOf(act), tri);
-				return;
-			}
+			if (mk == 0) mouthType = 2;
+			else if (mk == 3 || mk == 4) mouthType = 1;
+			else if (mk == 1 || mk == 2) mouthType = 0;
+			else if (tri.find("argonian") != std::string::npos) mouthType = 2;
+			else if (tri.find("khajiit") != std::string::npos) mouthType = 1;
 		}
 		int lm[4];
 		if (!boneLandmarks(r, lm)) {
@@ -11781,22 +11809,12 @@ namespace
 						if (lm2.find("maw") != std::string::npos && lm2.find("teeth") == std::string::npos && lm2.find("tongue") == std::string::npos)
 							mawTri = lm2;
 					}
-		// (1.2.16z: his face's mesh and the inside of his mouth's, each through its own bind to his head bone - they are built
-		// in different places on some heads; the maw's bind is read once it is drawn: waited for a few seconds)
-		NiTransform f2m;
-		const NiTransform* f2mP = nullptr;
-		if (!mawTri.empty()) {
-			NiTransform fb;
-			if (r.mawS2BOk && r.beardHead.geo && headBind(r.beardHead.geo.get(), fb)) {
-				f2m = r.mawS2B.Invert() * fb;
-				f2mP = &f2m;
-			} else if (++r.ringTries <= 6) {
-				r.ringTried = false;
-				r.ringNext = g_clock + 2.0;
-				return;
-			}
-		}
-		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri, f2mP);
+		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri);
+		const bool byWidth = mouthType < 0;
+		if (byWidth) mouthType = info.halfWidth * 2.0f > 7.0f ? 2 : info.halfWidth * 2.0f > 4.5f ? 1 : 0;
+		info.snout = mouthType == 2;
+		logs::info("DeepFit: lip ring - {}: {}{}", tri, mouthType == 2 ? "a long snout - its upper jaw stays, only the front of the mouth closes round the shaft" : mouthType == 1 ? "a muzzle" : "a person's mouth",
+			byWidth ? std::format(" (by its width, {:.1f})", info.halfWidth * 2.0f) : std::string());
 		g_ringInfo[tri] = info;
 		if (!ok)
 			return;
@@ -12825,12 +12843,73 @@ namespace
 				std::vector<int> cand;
 				for (int v = 0; v < nv; ++v)
 					if ((P[v] - M).Length() < 8.0f) cand.push_back(v);
-				// (1.2.16z: his face's points as the inside of his mouth's .tri has them - a woman's High Poly Head is built about 120
-				// units up (her head bone's height), the maws at their head bone: read as they were, the two never met and the
-				// inside of her mouth had no ring shapes. Through each one's own bind to his head bone)
+				// (1.2.16z: his face's points where the inside of his mouth's .tri has them - a woman's High Poly Head .tri is built
+				// about 120 units up, the maws at their head bone: read as they were, the two never met and the inside of her mouth
+				// had no ring shapes. When they don't meet as they are, the shift between them is found: every pair of a point at
+				// the front of the inside of his mouth and a point round his lips votes for the shift that would lay one on the
+				// other, and the shift most of them agree on is taken - then checked: enough of it has to meet his lips)
+				(void)faceToMaw;
 				std::vector<NiPoint3> Pm(P.begin(), P.end());
-				if (faceToMaw) for (auto& q : Pm) q = (*faceToMaw) * q;
-				auto toMaw = [&](const NiPoint3& dv) { return faceToMaw ? (faceToMaw->rotate * dv) * faceToMaw->scale : dv; };
+				auto toMaw = [](const NiPoint3& dv) { return dv; };
+				{
+					// (the face's points round his lips in a grid of 0.3-unit cells: how many of the inside of his mouth's points sit
+					// within 0.3 of one of them, shifted by sh)
+					std::unordered_map<std::int64_t, std::vector<int>> cells;
+					auto ck = [](int x, int y, int z) { return (static_cast<std::int64_t>(x) & 0x1FFFFF) | ((static_cast<std::int64_t>(y) & 0x1FFFFF) << 21) | ((static_cast<std::int64_t>(z) & 0x1FFFFF) << 42); };
+					for (int v : cand) cells[ck(static_cast<int>(std::floor(P[v].x / 0.3f)), static_cast<int>(std::floor(P[v].y / 0.3f)), static_cast<int>(std::floor(P[v].z / 0.3f)))].push_back(v);
+					auto meets = [&](const NiPoint3& sh) {
+						int c = 0;
+						for (int i = 0; i < mt.nv; i += 3) {
+							const NiPoint3 q = mt.base[i] - sh;
+							const int cx = static_cast<int>(std::floor(q.x / 0.3f)), cy = static_cast<int>(std::floor(q.y / 0.3f)), cz = static_cast<int>(std::floor(q.z / 0.3f));
+							bool hit = false;
+							for (int dx = -1; dx <= 1 && !hit; ++dx)
+								for (int dy = -1; dy <= 1 && !hit; ++dy)
+									for (int dz = -1; dz <= 1 && !hit; ++dz)
+										if (auto it = cells.find(ck(cx + dx, cy + dy, cz + dz)); it != cells.end())
+											for (int v : it->second)
+												if (const NiPoint3 dd = q - P[v]; dd.Dot(dd) < 0.09f) { hit = true; break; }
+							c += hit;
+						}
+						return c;
+					};
+					if (meets(NiPoint3(0, 0, 0)) < 6 && !cand.empty()) {
+						float yMax = -1e9f;
+						for (int i = 0; i < mt.nv; ++i) yMax = std::max(yMax, mt.base[i].y);
+						std::vector<int> front;
+						for (int i = 0; i < mt.nv; ++i) if (mt.base[i].y > yMax - 1.0f) front.push_back(i);
+						if (front.size() > 80) { std::vector<int> f2; for (std::size_t k = 0; k < front.size(); k += front.size() / 80 + 1) f2.push_back(front[k]); front.swap(f2); }
+						std::unordered_map<std::int64_t, int> votes;
+						int      bestN = 0;
+						NiPoint3 bestT;
+						for (int i : front)
+							for (int v : cand) {
+								const NiPoint3 t = mt.base[i] - P[v];
+								const int qx = static_cast<int>(std::lround(t.x * 5.0f)), qy = static_cast<int>(std::lround(t.y * 5.0f)), qz = static_cast<int>(std::lround(t.z * 5.0f));
+								if (const int n = ++votes[ck(qx, qy, qz)]; n > bestN) { bestN = n; bestT = NiPoint3(qx / 5.0f, qy / 5.0f, qz / 5.0f); }
+							}
+						// searched round the winner (two units each way, then a twentieth of a unit)
+						NiPoint3 sh = bestT;
+						int      shN = meets(sh);
+						for (int dx = -2; dx <= 2; ++dx)
+							for (int dy = -10; dy <= 10; ++dy)
+								for (int dz = -10; dz <= 10; ++dz) {
+									const NiPoint3 t = bestT + NiPoint3(dx * 0.2f, dy * 0.2f, dz * 0.2f);
+									if (const int n = meets(t); n > shN) { shN = n; sh = t; }
+								}
+						const NiPoint3 s1 = sh;
+						for (int dx = -2; dx <= 2; ++dx)
+							for (int dy = -2; dy <= 2; ++dy)
+								for (int dz = -2; dz <= 2; ++dz) {
+									const NiPoint3 t = s1 + NiPoint3(dx * 0.05f, dy * 0.05f, dz * 0.05f);
+									if (const int n = meets(t); n > shN) { shN = n; sh = t; }
+								}
+						if (shN >= 20) {
+							for (auto& q : Pm) q = q + sh;
+							logs::info("DeepFit: lip ring - the inside of his mouth ({}) sits {:.2f}, {:.2f}, {:.2f} off his face's .tri - laid onto it ({} points meet)", mawTri, sh.x, sh.y, sh.z, shN);
+						}
+					}
+				}
 				std::vector<int>   nearV(static_cast<std::size_t>(mt.nv), -1);
 				std::vector<float> fade(static_cast<std::size_t>(mt.nv), 0.0f);
 				// (1.2.16z: each one follows every face point about as near as the nearest, blended - on the nearest alone, the lining
