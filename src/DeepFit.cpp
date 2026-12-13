@@ -336,6 +336,7 @@ namespace
 		int                   lipShapesTries = 0;
 		bool                  ringTried = false;   // 1.2.16z: the lip ring
 		double                ringNext = 0.0;
+		double                ringMawCheck = 0.0;   // 1.2.16z: when it was last looked whether DeepFit's maw has been put on him since his ring was made
 		int                   ringTries = 0;
 		std::string           ringKey;             // his face's .tri (g_ringInfo) - empty: no ring for him
 		std::vector<float>    ringVal;             // each ring shape's value now (0 - 100), in RingInfo::names order
@@ -2108,6 +2109,7 @@ namespace
 		float                 upperZ = 0.0f, lowerZ = 0.0f;   // his upper / lower lip's middle, up from his mouth's middle (rest)
 		std::array<float, 24> cheekR{};   // his cheek's own distance from the shaft's line at each cheek shape (rest)
 		std::vector<std::string> names;   // the shapes, in order (P / N pairs for the ring points)
+		std::string           mawTried;         // 1.2.16z: the maw it was made with ("" none)
 		bool                  snout = false;    // 1.2.16z: an Argonian's long snout - its upper jaw stays, only the front of its mouth closes round the shaft
 		std::string           mawTri, mawExt;   // 1.2.16z: the inside of his mouth's own ring shapes (its .tri, the file made for it)
 		// (each shape's place in names, worked out once - not looked up by name every frame)
@@ -3143,6 +3145,17 @@ namespace
 					}
 				}
 			}
+			// (1.2.16z: its top and bottom straight across the middle of his lips, where his lips' middles close on it - the
+			// cuts read a slanted or ridged shaft taller there by half a unit and more, its middle low: his lower lip hung under it)
+			{
+				float mT = -1e9f, mB = 1e9f;
+				for (auto& p : hs)
+					if (std::fabs(p.x - cx * sc) < 0.75f * sc && std::fabs(p.y) < 0.75f * sc) { mT = std::max(mT, p.z / sc); mB = std::min(mB, p.z / sc); }
+				if (mT > mB + 0.5f && mT - mB < 2.0f * Rz + 1.0f) {
+					Rz = 0.5f * (mT - mB) + margin;
+					cz = 0.5f * (mT + mB);
+				}
+			}
 			// (1.2.16z: never taller or wider than the mouth's own reading, and its middle within that reading's top and bottom)
 			if (r.measOk && r.measH > 0.2f * sc) {
 				Rz = std::min(Rz, 0.5f * r.measH / sc + margin);
@@ -3217,7 +3230,13 @@ namespace
 				if (e < static_cast<int>(ri.widenEdge.size())) cur += ri.widenEdge[e] * wNow;
 				// (his upper teeth hold his upper lip: past "upper lip rises at most" it gives only a third as much - a hard stop left
 				// a thick shaft deep in going straight through his upper lip)
-				if (up) { const float cap = ri.edgeRest[e].z + g.ringUplift; if (tz > cap) tz = cap + (tz - cap) * 0.35f; }
+				// (1.2.16z: "upper lip rises at most" grows with the shaft - set for a man's, a horse's 7.5 units tall at his lips
+				// and riding high left his upper lip two units short of it, the shaft through it)
+				if (up) {
+					const float kS = std::clamp(Rz / 2.3f, 1.0f, 2.2f);
+					const float cap = ri.edgeRest[e].z + g.ringUplift * kS;
+					if (tz > cap) tz = cap + (tz - cap) * (0.35f + 0.25f * (kS - 1.0f) / 1.2f);
+				}
 				// (1.2.16z: pressed onto it - his upper lip's edge a little inside the shaft's top (its middle most), his lower lip's
 				// a touch: laid exactly on the outline, his upper lip turned out and full stood off a horse's shaft with a gap)
 				tz -= (up ? 0.45f : -0.15f) * sa * sa;
@@ -11764,9 +11783,38 @@ namespace
 	}
 	bool buildLipShapes(const std::string& tri, const int lm[4], std::string& extOut, float& widthOut);   // (below)
 	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw = nullptr);   // (below)
+	// 1.2.16z: DeepFit's maw lining on him now (its .tri; "" none) - not its teeth or tongue
+	std::string mawTriOf(Actor* act)
+	{
+		if (auto* base = act ? act->GetActorBase() : nullptr; base && base->headParts)
+			for (std::uint8_t i = 0; i < base->numHeadParts; ++i)
+				if (auto* hp = base->headParts[i]; hp && isMawPart(hp))
+					if (const char* m = hp->morphs[BGSHeadPart::MorphIndex::kDefaultMorph].GetModel(); m && *m) {
+						const std::string lm2 = lowerPath(m);
+						if (lm2.find("maw") != std::string::npos && lm2.find("teeth") == std::string::npos && lm2.find("tongue") == std::string::npos)
+							return lm2;
+					}
+		return {};
+	}
 	// 1.2.16z: the lip ring's shapes for his face - made (or their numbers worked out again) the first time he is in a scene
 	void makeRingShapes(Receiver& r, Actor* act)
 	{
+		// (1.2.16z: made before DeepFit's maw was put on him - an Argonian's maw went on 40 seconds into the scene, her ring was
+		// made without it and the inside of her mouth never followed: made again once the maw is there)
+		if (act && r.ringTried && !r.beardHead.tri.empty() && g_clock > r.ringMawCheck) {
+			r.ringMawCheck = g_clock + 3.0;
+			const std::string t0 = lowerPath(r.beardHead.tri);
+			if (auto it = g_ringInfo.find(t0); it != g_ringInfo.end() && it->second.mawExt.empty()) {
+				if (const std::string mt = mawTriOf(act); !mt.empty() && mt != it->second.mawTried) {
+					logs::info("DeepFit: lip ring - {}: DeepFit's maw is on him now ({}) - his ring made again with it", t0, mt);
+					g_ringInfo.erase(it);
+					r.ringTried = false;
+					r.ringKey.clear();
+					r.ringTries = 0;
+					r.ringNext = 0.0;
+				}
+			}
+		}
 		if (!act || r.ringTried || !Config::get().ringOn || r.beardHead.tri.empty() || !r.beardHead.geo || g_clock < r.ringNext)
 			return;
 		r.ringTried = true;
@@ -11813,10 +11861,17 @@ namespace
 		const bool byWidth = mouthType < 0;
 		if (byWidth) mouthType = info.halfWidth * 2.0f > 7.0f ? 2 : info.halfWidth * 2.0f > 4.5f ? 1 : 0;
 		info.snout = mouthType == 2;
+		info.mawTried = mawTri;
 		logs::info("DeepFit: lip ring - {}: {}{}", tri, mouthType == 2 ? "a long snout - its upper jaw stays, only the front of the mouth closes round the shaft" : mouthType == 1 ? "a muzzle" : "a person's mouth",
 			byWidth ? std::format(" (by its width, {:.1f})", info.halfWidth * 2.0f) : std::string());
+		// (1.2.16z: only a face whose inside of the mouth has ring shapes of its own - the game's own low-poly heads have no DeepFit
+		// maw: their teeth and mouth stayed put while the ring opened the lips round the shaft, and tore)
+		if (ok && info.mawExt.empty()) {
+			info.ok = false;
+			logs::info("DeepFit: lip ring - {}: no inside of the mouth that follows the ring - fitted the old way", tri);
+		}
 		g_ringInfo[tri] = info;
-		if (!ok)
+		if (!ok || !info.ok)
 			return;
 		r.ringKey = tri;
 		if (!info.mawExt.empty()) {   // 1.2.16z: the inside of his mouth's ring shapes - its own line, handed to MFEE now
@@ -12525,7 +12580,12 @@ namespace
 				Bh.push_back(best[0]);
 				std::reverse(Bh.begin(), Bh.end());
 				auto meanZ = [&](const std::vector<int>& h) { float sz = 0; for (int v : h) sz += loc(P[v]).z; return sz / h.size(); };
-				const bool aUp = meanZ(A) > meanZ(Bh);
+				// (1.2.16z: which half is which by the jaw shape - the lower lip's half goes down with it. By height alone a woman's
+				// closed lips, both halves at the same height, came out the wrong way round: the inside of her upper lip was laid on
+				// the shaft's underside and her lower lip's on its top - her mouth didn't open, her lips spiked)
+				auto meanJ = [&](const std::vector<int>& h) { float sj = 0; for (int v : h) sj += jz[v]; return sj / h.size(); };
+				const bool aUp = std::fabs(meanJ(A) - meanJ(Bh)) > 0.3f ? meanJ(A) > meanJ(Bh) : meanZ(A) > meanZ(Bh);
+				(void)meanZ;
 				const std::vector<int>& hu = aUp ? A : Bh;
 				const std::vector<int>& hl = aUp ? Bh : A;
 				auto arc2 = [&](const std::vector<int>& h) {
@@ -12963,7 +13023,10 @@ namespace
 							float fd = fade[i];
 							if (lipOnly) {
 								const float bd = (mt.base[i] - Pm[nearV[i]]).Length();
-								const float t = std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
+								// (1.2.16z: the jaw's own drop a little further in - full to half a unit, none past two: the lining just
+								// behind his lower lip hangs on the rim, not the jaw nodes, and stayed up as his lip went down)
+								const bool jawish = name == "DF_RingJawDrop";
+								const float t = jawish ? std::clamp((bd - 0.5f) / 1.5f, 0.0f, 1.0f) : std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
 								fd = 1.0f - t * t * (3.0f - 2.0f * t);
 							}
 							for (auto& [v, w] : nearW[i]) md[i] += toMaw(d[v]) * (w * fd);
@@ -12979,7 +13042,7 @@ namespace
 							if (nearV[i] >= 0) {
 								// (1.2.16z: right at his lips only - deeper in, the jaw nodes take it down; both, and it dropped twice as far)
 								const float bd = (mt.base[i] - Pm[nearV[i]]).Length();
-								const float t = std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
+								const float t = std::clamp((bd - 0.5f) / 1.5f, 0.0f, 1.0f);   // (as the jaw's drop above)
 								const float fd = 1.0f - t * t * (3.0f - 2.0f * t);
 								for (auto& [v, w] : nearW[i]) md[i] += toMaw((*jaw)[v]) * (w * fd);
 							}
