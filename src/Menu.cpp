@@ -957,6 +957,9 @@ namespace DeepFit::Menu
 			}
 			Section("Head alignment");   // 1.2.16
 			ch |= Check("Turn his head to meet the shaft", &c.headAim);
+			ImGuiMCP::SameLine();
+			if (ImGuiMCP::Button(T("Put his head back")))
+				DeepFit::ResetHeadTurn();
 			Help("Some animations tip his head off the line PPA aims the shaft along, so it comes down onto his nose or chin at a steep angle instead of going straight in. On: while the shaft is at his lips, his head (and some of his neck) turns so his mouth faces along it - from the point below back to the base of the shaft. A few degrees off is left as the animation has it.");
 			if (c.headAim) {
 				ch |= Slider("Turn at most", &c.headAimMaxDeg, 5.0f, 90.0f, "%.0f degrees");

@@ -7133,14 +7133,58 @@ namespace
 		return R;
 	}
 
-	// turn a node's world rotation by W (world frame) about its own origin
-	void turnNodeWorld(NiAVObject* n, const NiMatrix3& W)
+	// 1.2.16 (z30): the turn is put on top of the bone's pose AS THE ANIMATION LEFT IT, never on top of last frame's turn. In
+	// OStim scenes the game does not set his neck and head bones again every frame, so turning what was there piled the turn
+	// up frame after frame (his head went round a full 180). What was written is remembered: a bone still holding it was
+	// not posed again, and gets its remembered pose plus this frame's turn; when the turn ends it is given its pose back.
+	struct HeadWrite
+	{
+		NiMatrix3 baseH, wroteH, baseN, wroteN;
+		bool      haveH = false, haveN = false;
+		int       gen = 0;   // the reset count it was made under
+	};
+	std::atomic<int>    g_headResetGen{ 0 };      // 1.2.16: "Put his head back" (the menu) / the safety stop
+	std::atomic<double> g_headResetUntil{ -1e9 }; // ... no turning until then
+	std::unordered_map<RE::FormID, HeadWrite> g_headWrite;   // (the animation update only - the main thread)
+
+	bool sameM(const NiMatrix3& a, const NiMatrix3& b)
+	{
+		for (int i = 0; i < 3; ++i)
+			for (int j = 0; j < 3; ++j)
+				if (std::fabs(a.entry[i][j] - b.entry[i][j]) > 1e-5f)
+					return false;
+		return true;
+	}
+
+	// the bone's pose this frame (the animation's), remembering it
+	const NiMatrix3& poseOf(NiAVObject* n, NiMatrix3& base, const NiMatrix3& wrote, bool& have)
+	{
+		if (!have || !sameM(n->local.rotate, wrote))
+			base = n->local.rotate;   // posed again (or first time): that is the animation's
+		have = true;
+		return base;
+	}
+
+	// give the bone its pose back if it still holds what was written
+	void restorePose(NiAVObject* n, const NiMatrix3& base, const NiMatrix3& wrote, bool& have)
+	{
+		if (have && n && sameM(n->local.rotate, wrote)) {
+			n->local.rotate = base;
+			NiUpdateData ud{};
+			n->Update(ud);
+		}
+		have = false;
+	}
+
+	// set a node to its pose turned by W (world frame) about its own origin
+	void turnNodeWorld(NiAVObject* n, const NiMatrix3& pose, const NiMatrix3& W, NiMatrix3& wrote)
 	{
 		auto* par = n ? n->parent : nullptr;
 		if (!par)
 			return;
 		const NiMatrix3& P = par->world.rotate;
-		n->local.rotate = P.Transpose() * (W * (P * n->local.rotate));
+		n->local.rotate = P.Transpose() * (W * (P * pose));
+		wrote = n->local.rotate;
 		NiUpdateData ud{};
 		n->Update(ud);
 	}
@@ -7149,37 +7193,67 @@ namespace
 	{
 		if (!a)
 			return;
-		HeadTurnNow t;
+		const RE::FormID id = a->GetFormID();
+		auto*            root = a->Get3D(false);
+		auto*            h = root ? root->GetObjectByName("NPC Head [Head]") : nullptr;
+		auto*            neck = h ? h->parent : nullptr;
+		auto*            spine = neck ? neck->parent : nullptr;
+		HeadTurnNow      t;
+		bool             on = false;
 		{
 			std::lock_guard lk(g_headTurnLock);
-			auto it = g_headTurn.find(a->GetFormID());
-			if (it == g_headTurn.end())
-				return;
-			if (g_clock - it->second.at > 0.5) {   // not set for a while (out of the fitting): let go
-				g_headTurn.erase(it);
-				return;
+			if (auto it = g_headTurn.find(id); it != g_headTurn.end()) {
+				if (g_clock - it->second.at > 0.5)   // not set for a while (out of the fitting): let go
+					g_headTurn.erase(it);
+				else {
+					t = it->second;
+					on = true;
+				}
 			}
-			t = it->second;
 		}
-		const float ang = len(t.rv);
-		if (ang < 0.002f)
+		auto wit = g_headWrite.find(id);
+		const int gen = g_headResetGen.load();
+		if (wit != g_headWrite.end() && wit->second.gen != gen) {   // reset: his pose back whatever the bones hold now
+			auto& w = wit->second;
+			if (spine) {
+				if (w.haveN) { neck->local.rotate = w.baseN; NiUpdateData ud{}; neck->Update(ud); }
+				if (w.haveH) { h->local.rotate = w.baseH; NiUpdateData ud{}; h->Update(ud); }
+			}
+			g_headWrite.erase(wit);
+			wit = g_headWrite.end();
+			std::lock_guard lk(g_headTurnLock);
+			g_headTurn.erase(id);
+			on = false;
+		}
+		if (g_clock < g_headResetUntil.load())
+			on = false;
+		const float ang = on ? len(t.rv) : 0.0f;
+		if (!spine || ang < 0.002f) {   // nothing to turn: his pose back, if a bone still holds the turn
+			if (wit != g_headWrite.end()) {
+				if (spine) {
+					restorePose(neck, wit->second.baseN, wit->second.wroteN, wit->second.haveN);
+					restorePose(h, wit->second.baseH, wit->second.wroteH, wit->second.haveH);
+				}
+				g_headWrite.erase(wit);
+			}
 			return;
-		auto* root = a->Get3D(false);
-		auto* h = root ? root->GetObjectByName("NPC Head [Head]") : nullptr;
-		auto* neck = h ? h->parent : nullptr;
-		auto* spine = neck ? neck->parent : nullptr;
-		if (!spine)
-			return;
+		}
+		auto& w = g_headWrite[id];
+		w.gen = gen;
 		NiPoint3 u = spine->world.rotate * (t.rv * (1.0f / ang));
 		const float lu = len(u);
 		if (lu < 1e-4f)
 			return;
 		u = u * (1.0f / lu);
 		const float sn = std::clamp(t.neck, 0.0f, 1.0f);
-		if (sn > 0.01f)
-			turnNodeWorld(neck, axisAngle(u, ang * sn));
-		if (sn < 0.99f)
-			turnNodeWorld(h, axisAngle(u, ang * (1.0f - sn)));
+		{   // neck first (the head hangs on it)
+			const NiMatrix3 pose = poseOf(neck, w.baseN, w.wroteN, w.haveN);
+			turnNodeWorld(neck, pose, axisAngle(u, ang * sn), w.wroteN);
+		}
+		{
+			const NiMatrix3 pose = poseOf(h, w.baseH, w.wroteH, w.haveH);
+			turnNodeWorld(h, pose, axisAngle(u, ang * (1.0f - sn)), w.wroteH);
+		}
 	}
 
 	// ------------------------------------------------------------------ 0.5.0: beards follow the mouth
@@ -8981,6 +9055,14 @@ namespace
 					if (sAx > 1e-5f)
 						raw = raw + ax * (e / sAx);   // the whole miss, as the animation has his head
 					missDeg = len(raw) * 57.29578f;
+					if (missDeg > std::clamp(cfg.headAimMaxDeg, 0.0f, 90.0f) + 60.0f) {   // safety: his head far round from the shaft - stop, pose back
+						logs::info("DeepFit: head aim - {:08X}'s head reads {:.0f} degrees off the shaft - stopped and his head put back (safety)", recv->GetFormID(), missDeg);
+						r.headRv = {};
+						r.headHoldAt = -1e9;
+						g_headResetUntil = g_clock + 3.0;
+						++g_headResetGen;
+						return;
+					}
 					NiPoint3 t = raw * std::clamp(cfg.headAimStrength, 0.0f, 1.0f);
 					{   // a few degrees off is left as the animation has it (faded in from 2 to 6 degrees)
 						const float x = std::clamp((missDeg - 2.0f) / 4.0f, 0.0f, 1.0f);
@@ -9311,6 +9393,13 @@ namespace
 }
 
 // ---------------------------------------------------------------------------------------------
+
+void DeepFit::ResetHeadTurn()   // 1.2.16: the menu's "Put his head back"
+{
+	g_headResetUntil = g_clock + 3.0;
+	++g_headResetGen;
+	logs::info("DeepFit: head aim - reset from the menu: every turned head put back (no turning for 3 seconds)");
+}
 
 bool DeepFit::MegaMouthNow()
 {

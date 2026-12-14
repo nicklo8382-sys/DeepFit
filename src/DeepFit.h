@@ -94,6 +94,7 @@ namespace DeepFit
 	void     AskTng();          // asks TNG again (on the game's thread, next frame)
 	Preview& GetPreview();
 	void     RequestHeadReload();
+	void     ResetHeadTurn();   // 1.2.16: head alignment - every turned head put back
 	// 1.2.4: High Poly Head copies (another mod's copy of High Poly Head's heads, without the mouth bones)
 	void     RequestHphScan(bool a_add = false);   // the menu's look for supported head copies (a_add: "Check now" - new ones added too); game thread, next frame
 	bool     HphScanning();
