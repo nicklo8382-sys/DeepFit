@@ -198,6 +198,7 @@ struct Config
 	float headAimInset = 1.5f;     // the point aimed along the shaft: this far behind his lips (0 = the lips, ~2-3 = the middle of his mouth)
 	float headAimNear = 4.0f;      // only while the shaft is within this many units of his lips
 	float headAimSpeed = 1.5f;     // how fast it turns (1 / seconds)
+	float headAimThickLift = 2.0f; // z34: ... and this many more a unit the shaft is over 4 units tall at his lips
 	float headAimLipLift = 3.0f;   // z31: his chin up this many degrees more while the shaft is in (his upper lip off a thick one)
 	float headAimNeck = 0.35f;     // share of the turn his neck takes (the rest his head)
 	float upperLipClose = 1.0f;    // 0.4.5: the upper lip comes down onto a shaft lower than it this many times harder (its bones are

@@ -973,6 +973,8 @@ namespace DeepFit::Menu
 				ch |= Slider("Turn speed", &c.headAimSpeed, 0.5f, 10.0f, "%.1f");
 				ch |= Slider("Lift his upper lip off it", &c.headAimLipLift, 0.0f, 15.0f, "%.1f degrees");
 				Help("While the shaft is in, his chin goes up this much more, so his upper lip rides higher on a thick one instead of clipping through its top on a thrust. 0 = off.");
+				ch |= Slider("More for a thick one", &c.headAimThickLift, 0.0f, 10.0f, "%.1f degrees a unit");
+				Help("His chin goes up this much more for every unit the shaft is over 4 units tall at his lips - a big one sits lower in his mouth, under his upper lip, and his jaw opens round it. 0 = the same lift for every size.");
 			}
 			Section("Cheeks");
 			ch |= Slider("Cheek bulge", &c.cheekGain, 0.0f, 3.0f, "x%.1f");

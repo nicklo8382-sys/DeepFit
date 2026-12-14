@@ -341,6 +341,7 @@ namespace
 		std::vector<float>    mawJawW;
 		NiPoint3              mawJawNodeRest[3];   // 1.2.16z: its three jaw nodes where they rest, in its own (skin) space
 		bool                  mawJawNodeOk = false;
+		bool                  mawJawNodeFromMesh = false;   // z33: the nodes' places from the lining's own vertices
 		NiPoint3              ringJawN[3];         // 1.2.16z: each jaw node's move with the ring - his face's jaw shape where that node sits              // 1.2.16z: each of the maw lining's vertices - how much of it his jaw nodes carry (its skin)   // 1.2.16z: when it was last looked whether DeepFit's maw has been put on him since his ring was made
 		int                   ringTries = 0;
 		std::string           ringKey;             // his face's .tri (g_ringInfo) - empty: no ring for him
@@ -3250,9 +3251,9 @@ namespace
 				// (1.2.16z: "upper lip rises at most" grows with the shaft - set for a man's, a horse's 7.5 units tall at his lips
 				// and riding high left his upper lip two units short of it, the shaft through it)
 				if (up) {
-					const float kS = std::clamp(Rz / 2.3f, 1.0f, 2.2f);
+					const float kS = std::clamp(Rz / 2.3f, 1.0f, 3.0f);   // (z34: up to 3x - a very thick one still clipped at 2.2)
 					const float cap = ri.edgeRest[e].z + cfg.ringUplift * kS;
-					if (tz > cap) tz = cap + (tz - cap) * (0.35f + 0.25f * (kS - 1.0f) / 1.2f);
+					if (tz > cap) tz = cap + (tz - cap) * std::min(0.35f + 0.25f * (kS - 1.0f) / 1.2f, 0.8f);
 				}
 				// (1.2.16z: pressed onto it - his upper lip's edge a little inside the shaft's top (its middle most), his lower lip's
 				// a touch: laid exactly on the outline, his upper lip turned out and full stood off a horse's shaft with a gap)
@@ -6223,7 +6224,8 @@ namespace
 			if (nb >= static_cast<std::uint32_t>(8 + kMouthRimN)) {   // 1.2.16z: (the ring moves its rim nodes in his head bone's space)
 				r.mawS2B = si->skinData->boneData[0].skinToBone;
 				r.mawS2BOk = true;
-				for (int k = 0; k < 3; ++k) r.mawJawNodeRest[k] = si->skinData->boneData[2 + k].skinToBone.Invert().translate;
+				if (!r.mawJawNodeFromMesh)   // (z33: not over the lining's own places - its teeth and tongue came after it and put the bind back)
+					for (int k = 0; k < 3; ++k) r.mawJawNodeRest[k] = si->skinData->boneData[2 + k].skinToBone.Invert().translate;
 				r.mawJawNodeOk = true;
 				// 1.2.16z: the lining's own share on his jaw nodes, vertex by vertex - its ring shapes copy his face's jaw drop only
 				// for what the jaw nodes don't already carry (both, and its floor, gums and teeth went down twice, out under his chin)
@@ -6259,8 +6261,14 @@ namespace
 								}
 								jw[j] = tot > 0.0f ? jaw / tot : 0.0f;
 							}
+							int got = 0;
 							for (int k = 0; k < 3; ++k)
-								if (cw[k] > 1.0f) r.mawJawNodeRest[k] = cs[k] * (1.0f / cw[k]);
+								if (cw[k] > 1.0f) { r.mawJawNodeRest[k] = cs[k] * (1.0f / cw[k]); ++got; }
+							r.mawJawNodeFromMesh = got > 0;
+							if (Config::get().debugLog)
+								logs::info("DeepFit: {} - its jaw nodes' parts sit at {:.1f},{:.1f},{:.1f} / {:.1f},{:.1f},{:.1f} / {:.1f},{:.1f},{:.1f} ({:.0f} / {:.0f} / {:.0f} weight)",
+									geo->name.c_str() ? geo->name.c_str() : "?", r.mawJawNodeRest[0].x, r.mawJawNodeRest[0].y, r.mawJawNodeRest[0].z,
+									r.mawJawNodeRest[1].x, r.mawJawNodeRest[1].y, r.mawJawNodeRest[1].z, r.mawJawNodeRest[2].x, r.mawJawNodeRest[2].y, r.mawJawNodeRest[2].z, cw[0], cw[1], cw[2]);
 							if (r.mawJawW.size() != jw.size() && Config::get().debugLog)
 								logs::info("DeepFit: {} - {} of its {} vertices on his jaw nodes", geo->name.c_str() ? geo->name.c_str() : "?",
 									std::count_if(jw.begin(), jw.end(), [](float x) { return x > 0.5f; }), jw.size());
@@ -9084,7 +9092,28 @@ namespace
 						heldDeg = ang * 57.29578f;
 					}
 				}
-				const NiPoint3 B = wP(*p, p->chain.front().get()).translate;
+				// z33: along the shaft where it goes in - the line of its own piece nearest his lips (as PPA bends it), not the
+				// line back to its base: an Argonian's long snout read 65-90 degrees off that way, and his head was dragged
+				// down to the limit and set at a wrong angle
+				NiPoint3 B = wP(*p, p->chain.front().get()).translate;
+				{
+					float best = 1e9f;
+					int   bi = -1;
+					for (std::size_t i = 0; i + 1 < p->chain.size(); ++i) {
+						if (!p->chain[i] || !p->chain[i + 1]) continue;
+						const NiPoint3 a = wP(*p, p->chain[i].get()).translate, b = wP(*p, p->chain[i + 1].get()).translate;
+						const NiPoint3 ab = b - a;
+						const float    l2 = ab.Dot(ab);
+						if (l2 < 1e-4f) continue;
+						const float    t = std::clamp((C - a).Dot(ab) / l2, 0.0f, 1.0f);
+						const float    d = len(a + ab * t - C);
+						if (d < best) { best = d; bi = static_cast<int>(i); }
+					}
+					if (bi >= 0) {   // a point back along that piece's line, as far as the base is
+						const NiPoint3 a = wP(*p, p->chain[bi].get()).translate, b = wP(*p, p->chain[bi + 1].get()).translate;
+						B = C + norm(a - b) * std::max(len(B - C), 6.0f);
+					}
+				}
 				const NiPoint3 P = C - Y * cfg.headAimInset;
 				const NiPoint3 toB = B - P;
 				if (len(toB) < 3.0f || dot(toB, Y) <= 0.0f)
@@ -9113,8 +9142,13 @@ namespace
 					}
 					// z31: his chin up a little more while the shaft is in - his upper lip lifted off its top (a thick one clipped
 					// through it on a thrust): about his face's right axis, forward turned towards up
-					if (cfg.headAimLipLift > 0.0f)
-						t = t + X * (std::clamp(cfg.headAimLipLift, 0.0f, 15.0f) * 0.01745329f);
+					{   // z34: and more for a thick one - past 4 units tall at his lips, this many degrees a unit (a big one went
+						// through his upper lip on deep strokes; chin up, his upper lip rides over it and the shaft sits lower in his mouth)
+						const float thick = std::max(0.0f, r.lastH - 4.0f);
+						const float lift = std::clamp(cfg.headAimLipLift, 0.0f, 15.0f) + std::clamp(cfg.headAimThickLift, 0.0f, 10.0f) * thick;
+						if (lift > 0.0f)
+							t = t + X * (std::min(lift, 25.0f) * 0.01745329f);
+					}
 					const float mx = std::clamp(cfg.headAimMaxDeg, 0.0f, 90.0f) * 0.01745329f, lt = len(t);
 					if (lt > mx && lt > 1e-5f)
 						t = t * (mx / lt);
