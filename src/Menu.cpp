@@ -971,6 +971,8 @@ namespace DeepFit::Menu
 				ch |= Slider("Neck share", &c.headAimNeck, 0.0f, 1.0f, "%.2f");
 				Help("How much of the turn his neck takes - the rest his head. More looks softer; 0 turns only the head.");
 				ch |= Slider("Turn speed", &c.headAimSpeed, 0.5f, 10.0f, "%.1f");
+				ch |= Slider("Lift his upper lip off it", &c.headAimLipLift, 0.0f, 15.0f, "%.1f degrees");
+				Help("While the shaft is in, his chin goes up this much more, so his upper lip rides higher on a thick one instead of clipping through its top on a thrust. 0 = off.");
 			}
 			Section("Cheeks");
 			ch |= Slider("Cheek bulge", &c.cheekGain, 0.0f, 3.0f, "x%.1f");
