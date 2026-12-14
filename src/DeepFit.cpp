@@ -341,7 +341,10 @@ namespace
 		std::vector<float>    mawJawW;
 		NiPoint3              mawJawNodeRest[3];   // 1.2.16z: its three jaw nodes where they rest, in its own (skin) space
 		bool                  mawJawNodeOk = false;
-		bool                  mawJawNodeFromMesh = false;   // z33: the nodes' places from the lining's own vertices
+		bool                  mawJawNodeFromMesh = false;
+		float                 jawHold = 0.0f;       // z36: the jaw's drop, held near its widest through a stroke
+		double                jawHoldAt = -1.0;
+		float                 headThick = 0.0f;     // z36: the shaft's height at his lips for the head's chin-up, held the same way   // z33: the nodes' places from the lining's own vertices
 		NiPoint3              ringJawN[3];         // 1.2.16z: each jaw node's move with the ring - his face's jaw shape where that node sits              // 1.2.16z: each of the maw lining's vertices - how much of it his jaw nodes carry (its skin)   // 1.2.16z: when it was last looked whether DeepFit's maw has been put on him since his ring was made
 		int                   ringTries = 0;
 		std::string           ringKey;             // his face's .tri (g_ringInfo) - empty: no ring for him
@@ -3165,8 +3168,8 @@ namespace
 			}
 			// (1.2.16z: its top and bottom straight across the middle of his lips, where his lips' middles close on it - the
 			// cuts read a slanted or ridged shaft taller there by half a unit and more, its middle low: his lower lip hung under it)
+			float mT = -1e9f, mB = 1e9f;   // (z36: kept - the outline is made to cover them after the mouth's reading below)
 			{
-				float mT = -1e9f, mB = 1e9f;
 				for (auto& p : hs)
 					if (std::fabs(p.x - cx * sc) < 0.75f * sc && std::fabs(p.y) < 0.75f * sc) { mT = std::max(mT, p.z / sc); mB = std::min(mB, p.z / sc); }
 				if (mT > mB + 0.5f && mT - mB < 2.0f * Rz + 1.0f) {
@@ -3181,6 +3184,13 @@ namespace
 				const float top = r.measZT / sc, bot = r.measZB / sc;
 				const float lo = bot + Rz - margin, hi = top - Rz + margin;
 				if (top > bot) cz = lo <= hi ? std::clamp(cz, lo, hi) : 0.5f * (lo + hi);
+			}
+			// z36: ... but never inside the shaft's own top and bottom straight across the middle of his lips: the mouth's reading
+			// lagged a big one by 0.3-0.7 at the bottom (a horse's), and his lower lip sat inside it while his jaw went down
+			if (mT > mB + 0.5f && mT - mB < 2.0f * Rz + 3.0f) {
+				const float t = std::max(cz + Rz, mT + 0.5f * margin), b = std::min(cz - Rz, mB - 0.5f * margin);
+				cz = 0.5f * (t + b);
+				Rz = 0.5f * (t - b);
 			}
 			// 1.2.16z: the outline smoothed over time - read fresh each frame it jumped about as the shaft slid and his head bobbed
 			// (its middle up to a unit and a half between readings) and his jaw jittered on the way in. It widens quickly and
@@ -3201,7 +3211,16 @@ namespace
 				cx = r.ringSec[0]; cz = r.ringSec[1]; Rx = r.ringSec[2]; Rz = r.ringSec[3];
 			}
 			// the jaw: his lower lip down to the shaft's underside (its share), its own swing kept to its full range
-			const float drop = std::max(0.0f, ri.lowerZ - (cz - Rz));
+			float drop = std::max(0.0f, ri.lowerZ - (cz - Rz));
+			{   // z36: his jaw (and chin) held near its widest through a stroke - it rose and fell with the shaft's thickness at his
+				// lips on every stroke and his chin wobbled like jelly. It opens at once and closes over about a second; his lips
+				// still close tight on the thinner part (the ring moves them from wherever the jaw puts them)
+				const float dt = static_cast<float>(std::clamp(g_clock - r.jawHoldAt, 0.0, 0.25));
+				r.jawHoldAt = g_clock;
+				if (drop >= r.jawHold) r.jawHold = drop;
+				else r.jawHold += (drop - r.jawHold) * (1.0f - std::exp(-dt / 0.9f));
+				drop = r.jawHold;
+			}
 			const float jaw = ri.jawPart > 0.05f ? std::clamp(cfg.ringJawShare * drop / ri.jawPart, 0.0f, cfg.ringJawCap) : 0.0f;
 			const float j1 = std::min(jaw, 1.0f), jz = std::max(jaw - 1.0f, 0.0f);
 			want[0] = 100.0f * j1;
@@ -6241,7 +6260,13 @@ namespace
 							// z32: where each jaw node's own part of the lining is (the middle of the vertices it carries) - its
 							// nodes are all bound at his head's pivot, so their own rest place said nothing (z31 read all three
 							// 8 units behind his lips, and his lower teeth and gums barely went down)
-							const bool fullP = (part.vertexDesc.GetFlags() & BSGraphics::Vertex::VF_FULLPREC) != 0;
+							// (z35: full or half precision by the size of the position block, as the shaft reading does - the flag
+							// test read half floats as floats: every place came out NaN)
+							std::uint32_t posBytes = vSize;
+							for (std::uint8_t at = BSGraphics::Vertex::VA_TEXCOORD0; at < BSGraphics::Vertex::VA_COUNT; ++at)
+								if (part.vertexDesc.HasFlag(static_cast<BSGraphics::Vertex::Flags>(1u << at)))
+									posBytes = std::min(posBytes, part.vertexDesc.GetAttributeOffset(static_cast<BSGraphics::Vertex::Attribute>(at)));
+							const bool fullP = posBytes >= 12;
 							NiPoint3   cs[3];
 							float      cw[3] = { 0.0f, 0.0f, 0.0f };
 							for (std::uint32_t j = 0; j < sp->vertexCount; ++j) {
@@ -6257,13 +6282,13 @@ namespace
 									if (!(w > 0.0f)) continue;
 									tot += w;
 									if ((bi[k] >= 2 && bi[k] <= 4) || bi[k] == kTeethLowerSlot) jaw += w;
-									if (bi[k] >= 2 && bi[k] <= 4) { cs[bi[k] - 2] += pos * w; cw[bi[k] - 2] += w; }
+									if (bi[k] >= 2 && bi[k] <= 4 && std::isfinite(pos.x) && std::isfinite(pos.y) && std::isfinite(pos.z)) { cs[bi[k] - 2] += pos * w; cw[bi[k] - 2] += w; }
 								}
 								jw[j] = tot > 0.0f ? jaw / tot : 0.0f;
 							}
 							int got = 0;
 							for (int k = 0; k < 3; ++k)
-								if (cw[k] > 1.0f) { r.mawJawNodeRest[k] = cs[k] * (1.0f / cw[k]); ++got; }
+								if (cw[k] > 1.0f) { const NiPoint3 c = cs[k] * (1.0f / cw[k]); if (std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z)) { r.mawJawNodeRest[k] = c; ++got; } }
 							r.mawJawNodeFromMesh = got > 0;
 							if (Config::get().debugLog)
 								logs::info("DeepFit: {} - its jaw nodes' parts sit at {:.1f},{:.1f},{:.1f} / {:.1f},{:.1f},{:.1f} / {:.1f},{:.1f},{:.1f} ({:.0f} / {:.0f} / {:.0f} weight)",
@@ -9114,7 +9139,19 @@ namespace
 						B = C + norm(a - b) * std::max(len(B - C), 6.0f);
 					}
 				}
-				const NiPoint3 P = C - Y * cfg.headAimInset;
+				// z35: aimed through the middle of his mouth - the middle of his four lip points (upper, lower, both corners) -
+				// then "aim point behind his lips" further in. On a snout the corners sit far back, so it is well inside the
+				// snout, not at its tip
+				NiPoint3 mid = C;
+				{
+					const int spec[4] = { kUpperCenter, kBottomCenter, 6, 7 };
+					NiPoint3  acc;
+					int       n = 0;
+					for (int q : spec)
+						if (q < r.nspecs() && r.bones[q].valid && r.bones[q].parent) { acc += r.bones[q].parent->world * r.bones[q].restLocal; ++n; }
+					if (n == 4) mid = acc * 0.25f;
+				}
+				const NiPoint3 P = mid - Y * cfg.headAimInset;
 				const NiPoint3 toB = B - P;
 				if (len(toB) < 3.0f || dot(toB, Y) <= 0.0f)
 					why = "the shaft's base is behind his face";
@@ -9144,7 +9181,10 @@ namespace
 					// through it on a thrust): about his face's right axis, forward turned towards up
 					{   // z34: and more for a thick one - past 4 units tall at his lips, this many degrees a unit (a big one went
 						// through his upper lip on deep strokes; chin up, his upper lip rides over it and the shaft sits lower in his mouth)
-						const float thick = std::max(0.0f, r.lastH - 4.0f);
+						// (z36: held near its largest for a couple of seconds - read stroke by stroke it nodded his head with every one)
+						r.headThick = r.lastH >= r.headThick ? r.headThick + (r.lastH - r.headThick) * std::min(1.0f, dt * 4.0f)
+						                                     : r.headThick + (r.lastH - r.headThick) * std::min(1.0f, dt * 0.4f);
+						const float thick = std::max(0.0f, r.headThick - 4.0f);
 						const float lift = std::clamp(cfg.headAimLipLift, 0.0f, 15.0f) + std::clamp(cfg.headAimThickLift, 0.0f, 10.0f) * thick;
 						if (lift > 0.0f)
 							t = t + X * (std::min(lift, 25.0f) * 0.01745329f);

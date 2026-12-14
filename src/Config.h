@@ -195,7 +195,7 @@ struct Config
 	bool  headAim = true;          // on / off
 	float headAimMaxDeg = 45.0f;   // turned at most this far
 	float headAimStrength = 1.0f;  // share of the miss taken out (1 = all of it, up to the limit)
-	float headAimInset = 1.5f;     // the point aimed along the shaft: this far behind his lips (0 = the lips, ~2-3 = the middle of his mouth)
+	float headAimInset = 0.0f;     // the point aimed along the shaft: this far behind his lips (0 = the lips, ~2-3 = the middle of his mouth)
 	float headAimNear = 4.0f;      // only while the shaft is within this many units of his lips
 	float headAimSpeed = 1.5f;     // how fast it turns (1 / seconds)
 	float headAimThickLift = 2.0f; // z34: ... and this many more a unit the shaft is over 4 units tall at his lips

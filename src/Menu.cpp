@@ -966,7 +966,7 @@ namespace DeepFit::Menu
 				ch |= Slider("Strength", &c.headAimStrength, 0.0f, 1.0f, "%.2f");
 				Help("Share of the miss taken out: 1 = all of it (up to the limit above), 0.5 = half way.");
 				ch |= Slider("Aim point behind his lips", &c.headAimInset, 0.0f, 4.0f, "%.1f units");
-				Help("The point his mouth lines up along the shaft through: 0 = his lips, about 2-3 = the middle of his mouth.");
+				Help("His mouth lines up along the shaft through the middle of his four lip points (upper, lower and both corners - well inside a snout); this moves that point further in. 0 = that middle.");
 				ch |= Slider("Only when the shaft is within", &c.headAimNear, 1.0f, 15.0f, "%.1f units of his lips");
 				ch |= Slider("Neck share", &c.headAimNeck, 0.0f, 1.0f, "%.2f");
 				Help("How much of the turn his neck takes - the rest his head. More looks softer; 0 turns only the head.");
