@@ -281,6 +281,7 @@ namespace
 		NiPointer<NiAVObject> hmag;          // 0.1.3: "NPC Head MagicNode [Hmag]" - in front of his face
 		NiPoint3              fx{ 1, 0, 0 }, fy{ 0, 1, 0 }, fz{ 0, 0, 1 };   // 0.1.3: his face's right / forward / up, this frame
 		bool                  toldFrame = false;
+		std::string           toldMouthAt;          // z32: his mouth's place in his head bone's space logged (for this face)
 		DrivenBone            bones[kMaxSpecs];
 		std::vector<HeadSpec> specs;              // 0.4.6: this head's bones (DeepFit's list + its head profile)
 		int                   profile = -1;       // 0.4.6: its head profile (-1 none)
@@ -3457,6 +3458,14 @@ namespace
 		const NiPoint3 X = r.fx, Y = r.fy, Z = r.fz;
 		const NiPoint3 C = (rest[kUpperCenter] + rest[kBottomCenter]) * 0.5f;
 		r.mouthC = C;
+		if (cfg.debugLog && r.head && r.toldMouthAt != r.beardHead.tri) {   // z32: for a PPA mouth override per race (PPA's own is a man's)
+			r.toldMouthAt = r.beardHead.tri;
+			const NiTransform& Hh = r.head->world;
+			const float        hs = Hh.scale > 1e-6f ? Hh.scale : 1.0f;
+			const NiPoint3     loc = Hh.rotate.Transpose() * ((C - Hh.translate) * (1.0f / hs));
+			logs::info("DeepFit: his mouth sits at {:.2f}, {:.2f}, {:.2f} in his head bone's space ({}) - PPA's [Mouth.Position] Offset for this head",
+				loc.x, loc.y, loc.z, r.beardHead.tri.empty() ? std::string("?") : r.beardHead.tri);
+		}
 
 		// shaft vertices in head space, relative to the mouth centre
 		std::vector<NiPoint3> hs;
@@ -6227,19 +6236,31 @@ namespace
 							const std::uint32_t vSize = part.vertexDesc.GetSize(), skinOff = part.vertexDesc.GetAttributeOffset(BSGraphics::Vertex::VA_SKINNING);
 							const std::uint8_t* data = part.buffData->rawVertexData;
 							std::vector<float> jw(sp->vertexCount, 0.0f);
+							// z32: where each jaw node's own part of the lining is (the middle of the vertices it carries) - its
+							// nodes are all bound at his head's pivot, so their own rest place said nothing (z31 read all three
+							// 8 units behind his lips, and his lower teeth and gums barely went down)
+							const bool fullP = (part.vertexDesc.GetFlags() & BSGraphics::Vertex::VF_FULLPREC) != 0;
+							NiPoint3   cs[3];
+							float      cw[3] = { 0.0f, 0.0f, 0.0f };
 							for (std::uint32_t j = 0; j < sp->vertexCount; ++j) {
 								const std::uint8_t*  v = data + static_cast<std::size_t>(j) * vSize;
 								const std::uint16_t* hw = reinterpret_cast<const std::uint16_t*>(v + skinOff);
 								const std::uint8_t*  bi = reinterpret_cast<const std::uint8_t*>(hw + 4);
+								NiPoint3 pos;
+								if (fullP) { const float* f = reinterpret_cast<const float*>(v); pos = NiPoint3(f[0], f[1], f[2]); }
+								else { const std::uint16_t* h = reinterpret_cast<const std::uint16_t*>(v); pos = NiPoint3(half2float(h[0]), half2float(h[1]), half2float(h[2])); }
 								float tot = 0.0f, jaw = 0.0f;
 								for (int k = 0; k < 4; ++k) {
 									const float w = half2float(hw[k]);
 									if (!(w > 0.0f)) continue;
 									tot += w;
 									if ((bi[k] >= 2 && bi[k] <= 4) || bi[k] == kTeethLowerSlot) jaw += w;
+									if (bi[k] >= 2 && bi[k] <= 4) { cs[bi[k] - 2] += pos * w; cw[bi[k] - 2] += w; }
 								}
 								jw[j] = tot > 0.0f ? jaw / tot : 0.0f;
 							}
+							for (int k = 0; k < 3; ++k)
+								if (cw[k] > 1.0f) r.mawJawNodeRest[k] = cs[k] * (1.0f / cw[k]);
 							if (r.mawJawW.size() != jw.size() && Config::get().debugLog)
 								logs::info("DeepFit: {} - {} of its {} vertices on his jaw nodes", geo->name.c_str() ? geo->name.c_str() : "?",
 									std::count_if(jw.begin(), jw.end(), [](float x) { return x > 0.5f; }), jw.size());
@@ -13385,10 +13406,10 @@ namespace
 						// and an Argonian's were never found - their lower teeth, gums and tongue stayed up or went the old way
 						const NiPoint3 lipF = Pm[lm[1]];
 						const NiPoint3 dF = (*jaw)[lm[1]];
-						const float    hinge = std::max(6.0f, 2.0f * (Pm[lm[3]] - Pm[lm[2]]).Length());
+						const float    hinge = std::max(8.0f, 2.2f * (Pm[lm[3]] - Pm[lm[2]]).Length());
 						std::string    told;
 						for (int k = 0; k < 3; ++k) {
-							const float back = std::max(0.0f, (lipF - jawNodeRest[k]).Dot(Y));   // how far behind his lower lip's front
+							const float back = std::max(0.0f, (lipF - jawNodeRest[k]).Dot(Y) - 1.0f);   // how far behind his lower lip's front (past its first unit)
 							const float sk = std::clamp(1.0f - back / hinge, 0.15f, 1.0f);
 							const NiPoint3 d = dF * sk;
 							info.jawNode[k] = NiPoint3(d.Dot(X), d.Dot(Y), d.Dot(Z));
@@ -14096,6 +14117,7 @@ void DeepFit::OnFrame(float delta)
 		sendMouth(*r, delta);
 		turnJaw(*r);   // 0.5.5
 		headAimFor(*r, recv, mainP, shaft, step, g_preview.on && recv->IsPlayerRef());   // 1.2.16
+		headTurnNow(recv);   // z32: also here, at the frame's start - a frame the animation update skipped kept the turn (it flickered without)
 		soundsFor(*r, recv);   // 0.4.4
 		if (!shaft.empty()) {   // 0.6.9i: the shaft's point nearest his lips (its tip once it is out)
 			float best = 1e9f;
