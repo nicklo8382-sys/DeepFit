@@ -339,6 +339,7 @@ namespace
 		double                ringNext = 0.0;
 		double                ringMawCheck = 0.0;
 		std::vector<float>    mawJawW;
+		std::vector<float>    mawNodeW;   // z37: each lining vertex's weight on jaw nodes front / middle / back (3 a vertex)
 		NiPoint3              mawJawNodeRest[3];   // 1.2.16z: its three jaw nodes where they rest, in its own (skin) space
 		bool                  mawJawNodeOk = false;
 		bool                  mawJawNodeFromMesh = false;
@@ -3209,6 +3210,14 @@ namespace
 				}
 				r.ringSecAt = g_clock;
 				cx = r.ringSec[0]; cz = r.ringSec[1]; Rx = r.ringSec[2]; Rz = r.ringSec[3];
+			}
+			// z37: and after the smoothing, the top and bottom kept on the shaft straight across the middle of his lips - not inside
+			// it, and not more than half a unit off it (the outline read 2 units over a shaft going in at a slant: his upper lip
+			// stood off it and his lips never closed round it)
+			if (mT > mB + 0.5f && mT - mB < 2.0f * Rz + 3.0f) {
+				const float t = std::clamp(cz + Rz, mT + 0.05f, mT + 0.5f), b = std::clamp(cz - Rz, mB - 0.5f, mB - 0.05f);
+				cz = 0.5f * (t + b);
+				Rz = 0.5f * (t - b);
 			}
 			// the jaw: his lower lip down to the shaft's underside (its share), its own swing kept to its full range
 			float drop = std::max(0.0f, ri.lowerZ - (cz - Rz));
@@ -6257,6 +6266,7 @@ namespace
 							const std::uint32_t vSize = part.vertexDesc.GetSize(), skinOff = part.vertexDesc.GetAttributeOffset(BSGraphics::Vertex::VA_SKINNING);
 							const std::uint8_t* data = part.buffData->rawVertexData;
 							std::vector<float> jw(sp->vertexCount, 0.0f);
+							std::vector<float> nw(static_cast<std::size_t>(sp->vertexCount) * 3, 0.0f);
 							// z32: where each jaw node's own part of the lining is (the middle of the vertices it carries) - its
 							// nodes are all bound at his head's pivot, so their own rest place said nothing (z31 read all three
 							// 8 units behind his lips, and his lower teeth and gums barely went down)
@@ -6282,14 +6292,15 @@ namespace
 									if (!(w > 0.0f)) continue;
 									tot += w;
 									if ((bi[k] >= 2 && bi[k] <= 4) || bi[k] == kTeethLowerSlot) jaw += w;
+									if (bi[k] >= 2 && bi[k] <= 4) nw[static_cast<std::size_t>(j) * 3 + (bi[k] - 2)] += w;
 									if (bi[k] >= 2 && bi[k] <= 4 && std::isfinite(pos.x) && std::isfinite(pos.y) && std::isfinite(pos.z)) { cs[bi[k] - 2] += pos * w; cw[bi[k] - 2] += w; }
 								}
 								jw[j] = tot > 0.0f ? jaw / tot : 0.0f;
 							}
 							int got = 0;
 							for (int k = 0; k < 3; ++k)
-								if (cw[k] > 1.0f) { const NiPoint3 c = cs[k] * (1.0f / cw[k]); if (std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z)) { r.mawJawNodeRest[k] = c; ++got; } }
-							r.mawJawNodeFromMesh = got > 0;
+								if (cw[k] > 1.0f) { const NiPoint3 c = cs[k] * (1.0f / cw[k]); if (std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && c.Length() < 300.0f) ++got; }   // (z37: logged only - the places come from its .tri now)
+							r.mawJawNodeFromMesh = false; (void)got;
 							if (Config::get().debugLog)
 								logs::info("DeepFit: {} - its jaw nodes' parts sit at {:.1f},{:.1f},{:.1f} / {:.1f},{:.1f},{:.1f} / {:.1f},{:.1f},{:.1f} ({:.0f} / {:.0f} / {:.0f} weight)",
 									geo->name.c_str() ? geo->name.c_str() : "?", r.mawJawNodeRest[0].x, r.mawJawNodeRest[0].y, r.mawJawNodeRest[0].z,
@@ -6298,6 +6309,7 @@ namespace
 								logs::info("DeepFit: {} - {} of its {} vertices on his jaw nodes", geo->name.c_str() ? geo->name.c_str() : "?",
 									std::count_if(jw.begin(), jw.end(), [](float x) { return x > 0.5f; }), jw.size());
 							r.mawJawW.swap(jw);
+							r.mawNodeW.swap(nw);
 						}
 					}
 			}
@@ -12237,7 +12249,7 @@ namespace
 		return found;
 	}
 	bool buildLipShapes(const std::string& tri, const int lm[4], std::string& extOut, float& widthOut);   // (below)
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw = nullptr, const std::vector<float>* mawJawW = nullptr, const NiPoint3* jawNodeRest = nullptr);   // (below)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw = nullptr, const std::vector<float>* mawJawW = nullptr, const NiPoint3* jawNodeRest = nullptr, const std::vector<float>* mawNodeW = nullptr);   // (below)
 	// 1.2.16z: DeepFit's maw lining on him now (its .tri; "" none) - not its teeth or tongue
 	std::string mawTriOf(Actor* act)
 	{
@@ -12316,7 +12328,7 @@ namespace
 						if (lm2.find("maw") != std::string::npos && lm2.find("teeth") == std::string::npos && lm2.find("tongue") == std::string::npos)
 							mawTri = lm2;
 					}
-		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri, nullptr, r.mawJawW.empty() ? nullptr : &r.mawJawW, r.mawJawNodeOk ? r.mawJawNodeRest : nullptr);
+		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri, nullptr, r.mawJawW.empty() ? nullptr : &r.mawJawW, r.mawJawNodeOk ? r.mawJawNodeRest : nullptr, r.mawNodeW.empty() ? nullptr : &r.mawNodeW);
 		const bool byWidth = mouthType < 0;
 		if (byWidth) mouthType = info.halfWidth * 2.0f > 7.0f ? 2 : info.halfWidth * 2.0f > 4.5f ? 1 : 0;
 		info.snout = mouthType == 2;
@@ -12864,7 +12876,9 @@ namespace
 	constexpr int   kRingVersion = 1;
 	const char*     kRingDir = "Data\\meshes\\DeepFit\\Generated\\RingShapes";
 
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw, const std::vector<float>* mawJawW, const NiPoint3* jawNodeRest)
+	float yMaxAll(const TriFull& t) { float m = -1e9f; for (int i = 0; i < t.nv; ++i) m = std::max(m, t.base[i].y); return m; }
+
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw, const std::vector<float>* mawJawW, const NiPoint3* jawNodeRest, const std::vector<float>* mawNodeW)
 	{
 		TriFull t;
 		static const std::vector<std::string> none;
@@ -13472,6 +13486,22 @@ namespace
 				if (onLips >= 12) {
 					// (1.2.16z: his face's jaw shape where each of the maw's jaw nodes sits - the nodes went down as far as his lower
 					// lip's front: on a muzzle that is far more than its gums and teeth further back go, and they hung out under his chin)
+					NiPoint3 nodeAt[3];
+					bool     nodeAtOk = false;
+					if (mawNodeW && static_cast<int>(mawNodeW->size()) == 3 * mt.nv) {
+						// z37: each jaw node's part of the lining from the lining's own .tri (the shape the ring is made on) and its
+						// skin weights - z35 read the vertex places from the game's buffer and got nonsense (thousands of units)
+						float cw[3] = { 0, 0, 0 };
+						for (int i = 0; i < mt.nv; ++i)
+							for (int k = 0; k < 3; ++k)
+								if (const float w = (*mawNodeW)[static_cast<std::size_t>(i) * 3 + k]; w > 0.0f) { nodeAt[k] += mt.base[i] * w; cw[k] += w; }
+						nodeAtOk = cw[0] > 1.0f && cw[1] > 1.0f && cw[2] > 1.0f;
+						for (int k = 0; k < 3 && nodeAtOk; ++k) nodeAt[k] = nodeAt[k] * (1.0f / cw[k]);
+						if (nodeAtOk)
+							logs::info("DeepFit: lip ring - the inside of his mouth's jaw node parts (from its .tri) sit {:.1f} / {:.1f} / {:.1f} back from its front",
+								yMaxAll(mt) - nodeAt[0].y, yMaxAll(mt) - nodeAt[1].y, yMaxAll(mt) - nodeAt[2].y);
+					}
+					if (nodeAtOk) jawNodeRest = nodeAt;
 					if (jawNodeRest) {
 						// z31: each jaw node goes the way his jaw swings it - his lower lip's front as his face's jaw shape moves it,
 						// less the further back the node sits (his jaw turns about its hinge, far behind his lips: about twice his
