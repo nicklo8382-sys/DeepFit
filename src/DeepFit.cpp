@@ -3289,7 +3289,12 @@ namespace
 				}
 				// (1.2.16z: pressed onto it - his upper lip's edge a little inside the shaft's top (its middle most), his lower lip's
 				// a touch: laid exactly on the outline, his upper lip turned out and full stood off a horse's shaft with a gap)
-				tz -= (up ? 0.3f : -0.15f) * sa * sa;   // (1.2.16z: 0.45 into it showed the shaft over his upper lip)
+				{   // (z40: pressed in less on a thick one - none past 3 units half-height - and his upper lip never left under the
+					// shaft's top by "upper lip rises at most": near the base of a big one it went through his upper lip and corners)
+					const float press = up ? 0.3f * std::clamp((3.0f - Rz) / 0.7f, 0.0f, 1.0f) : -0.15f;
+					tz -= press * sa * sa;
+					if (up) tz = std::max(tz, cz + Rz * ss - press * sa * sa);
+				}
 				// 1.2.16z: a long snout - only the front of the mouth, across the shaft's width, closes round it (its edge over the
 				// shaft's top or under its bottom, where it is at that point across), the rest of its line stays as the jaw puts it;
 				// and the upper jaw is never drawn down (bone under the scales)
