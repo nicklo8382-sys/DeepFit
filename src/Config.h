@@ -239,6 +239,20 @@ struct Config
 	float ringJawShare = 0.8f;     // 1.2.16z: how much of the opening his jaw takes (the ring the rest)
 	float ringSquare = 2.6f;       // 1.2.16z: how square the opening is (2 round - 4 squarer: a flatter lower lip, fuller sides - not a V)
 	float ringCornerOut = 0.6f;
+	// z43: the shaft wrap - a last pass each frame, after MFEE and PPA: any of his face's mouth vertices inside the shaft (a smooth
+	// tube along its bones, its thickness learned from its mesh) are pushed out onto it, and his lips' meeting line held onto it
+	bool  wrapOn = true;
+	float wrapPad = 0.08f;      // kept this far off the shaft's surface (units)
+	float wrapReach = 5.0f;     // only his face within this of his mouth's middle (units)
+	float wrapMaxPush = 3.0f;   // pushed out at most (units) - further in, it fades off (a misfit, not a lip)
+	float wrapGrip = 0.6f;      // his lips' meeting line pulled onto the shaft (0 - 1)
+	float wrapGripDist = 0.8f;  // ... from this far off it (units)
+	float wrapShift = 0.0f;     // the shaft's shape slid along it (units; + towards the tip)
+	float wrapDrag = 0.4f;      // his lips dragged along with the shaft as it moves (0 - 1)
+	float wrapRipple = 0.3f;    // ... and how much they spring back past where they sit (0 - 1)
+	float wrapLead = 1.0f;      // the shaft read this share of a frame ahead (its motion since the last - it is read a frame old)
+	float wrapThick = 1.0f;     // the shaft's learned thickness x this
+	float ringUpperClear = 0.4f;   // z42: the upper lip's line kept this far over the shaft's top (its red hangs below the line)
 	float ringForward = 0.4f;      // 1.2.16z: his lips pushed forward onto the shaft (units) - his jaw and widening shapes pull them back, the upper lip caved in by its corners    // 1.2.16z: how far his corners stretch past the shaft's sides (units)
 	float ringJawCap = 1.5f;       // 1.2.16z: the most his jaw opens (x its own full range; past 1 only its drop)
 	float ringDistance = 1500.0f;  // 1.2.16z: the ring only for those this close to the camera (game units; you always)

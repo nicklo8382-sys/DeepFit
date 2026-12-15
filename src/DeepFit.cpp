@@ -3,6 +3,8 @@
 #include <functional>
 #include <cctype>
 #include <mutex>
+#include <chrono>
+#include <atomic>
 #include <queue>
 #include <map>
 #include <array>
@@ -638,6 +640,12 @@ namespace
 		int                     kind = -1;         // 0.4.4: his schlong's shape, found by DeepFit itself (-1 not looked yet)
 		std::string             kindWhy;
 		float                   kindAge = 0.0f;
+		// z43: the shaft wrap's tube - for each of his chain's bones (and his tip, in the last bone's space) the middle of his
+		// shaft there, in that bone's own space, and its thickness (half across) - learned from his mesh as it is read
+		std::vector<NiPoint3>   tubeLocal;
+		std::vector<float>      tubeR;
+		int                     tubeN = 0;
+		bool                    tubeTold = false;
 	};
 
 	// his schlong's bones, base to tip
@@ -3219,6 +3227,24 @@ namespace
 				cz = 0.5f * (t + b);
 				Rz = 0.5f * (t - b);
 			}
+			// z41: and as wide and as high as the shaft just inside his lips (a unit in) - near the base of a thick one it widens
+			// fast behind his lips, and his upper lip's sides and his corners, fitted at his lips, had it come through them
+			{
+				float dT = -1e9f, dW = 0.0f;
+				int   n = 0;
+				for (auto& p : hs) {
+					const float y = p.y / sc;
+					if (y > -1.7f && y < -0.7f && std::fabs(p.x / sc - cx) < Rx + 2.0f && p.z / sc > cz - Rz - 1.0f) {
+						dT = std::max(dT, p.z / sc);
+						if (std::fabs(p.z / sc - cz) < 0.5f * Rz) dW = std::max(dW, std::fabs(p.x / sc - cx));
+						++n;
+					}
+				}
+				if (n >= 8) {
+					if (dW > Rx && dW < Rx + 1.5f) Rx = dW;
+					if (dT > cz + Rz && dT < cz + Rz + 1.5f) { const float b = cz - Rz; cz = 0.5f * (dT + b); Rz = 0.5f * (dT - b); }
+				}
+			}
 			// the jaw: his lower lip down to the shaft's underside (its share), its own swing kept to its full range
 			float drop = std::max(0.0f, ri.lowerZ - (cz - Rz));
 			{   // z36: his jaw (and chin) held near its widest through a stroke - it rose and fell with the shaft's thickness at his
@@ -3226,7 +3252,7 @@ namespace
 				// still close tight on the thinner part (the ring moves them from wherever the jaw puts them)
 				const float dt = static_cast<float>(std::clamp(g_clock - r.jawHoldAt, 0.0, 0.25));
 				r.jawHoldAt = g_clock;
-				if (drop >= r.jawHold) r.jawHold = drop;
+				if (drop >= r.jawHold) r.jawHold += (drop - r.jawHold) * (1.0f - std::exp(-dt / 0.07f));   // (z41: eased over a few frames - it jumped open)
 				else r.jawHold += (drop - r.jawHold) * (1.0f - std::exp(-dt / 0.9f));
 				drop = std::min(r.jawHold, drop + 0.8f);   // (z38: at most 0.8 past what the shaft needs - held wider, his lower lip hung open under it)
 			}
@@ -3295,6 +3321,9 @@ namespace
 					tz -= press * sa * sa;
 					if (up) tz = std::max(tz, cz + Rz * ss - press * sa * sa);
 				}
+				// z42: "upper lip stands off the shaft" - the line his lips meet along is the bottom of his upper lip's red; set on the
+				// shaft's top, the red's fullness and roll hung below it into the shaft (it showed through at the top of the red)
+				if (up) tz += std::clamp(cfg.ringUpperClear, 0.0f, 2.0f) * sa * sa;
 				// 1.2.16z: a long snout - only the front of the mouth, across the shaft's width, closes round it (its edge over the
 				// shaft's top or under its bottom, where it is at that point across), the rest of its line stays as the jaw puts it;
 				// and the upper jaw is never drawn down (bone under the scales)
@@ -9469,6 +9498,584 @@ namespace
 		g_useSnap = true;
 	}
 
+	// ------------------------------------------------------------------ z43: the shaft wrap
+	// The lip ring and the lip shapes give his mouth its shape from morphs - a frame behind the shaft, and only as close as
+	// its shapes can reach. This last pass runs as his face's own update ends (after MFEE's and DeepFit's shapes are on it):
+	// any of his mouth's vertices inside the shaft are pushed out onto its surface, and his lips' meeting line is held onto
+	// it. The shaft is one smooth tube along its bones (no seams between its parts), its thickness learned from its mesh.
+
+	// the tube, learned from his shaft's points as they are read (eased: it settles in a second and follows a size change)
+	void learnTube(Partner& p)
+	{
+		const std::size_t m = p.chain.size();
+		if (m < 2 || p.world.size() < 20)
+			return;
+		std::vector<NiTransform> T(m);
+		std::vector<NiPoint3>    B(m);
+		for (std::size_t k = 0; k < m; ++k) {
+			if (!p.chain[k])
+				return;
+			T[k] = wP(p, p.chain[k].get());
+			B[k] = T[k].translate;
+		}
+		if (p.tubeR.size() != m + 1) {
+			p.tubeLocal.assign(m + 1, NiPoint3(0, 0, 0));
+			p.tubeR.assign(m + 1, p.radius);
+			p.tubeN = 0;
+			p.tubeTold = false;
+		}
+		const float                        farD = std::max(6.0f, p.radius * 4.0f);
+		std::vector<std::vector<NiPoint3>> bin(m + 1);
+		std::vector<float>                 beyond;
+		const std::size_t                  stride = std::max<std::size_t>(1, p.world.size() / 1500);
+		for (std::size_t i = 0; i < p.world.size(); i += stride) {
+			const NiPoint3& q = p.world[i];
+			float           bd = 1e30f, bt = 0.0f;
+			std::size_t     bk = 0;
+			for (std::size_t k = 0; k + 1 < m; ++k) {
+				const NiPoint3 ab = B[k + 1] - B[k];
+				const float    l2 = dot(ab, ab);
+				if (l2 < 1e-6f)
+					continue;
+				const float    t = dot(q - B[k], ab) / l2;
+				const NiPoint3 d = q - (B[k] + ab * std::clamp(t, 0.0f, 1.0f));
+				const float    dd = dot(d, d);
+				if (dd < bd) { bd = dd; bt = t; bk = k; }
+			}
+			if (bk + 2 == m && bt > 1.0f) {   // past his last bone: his tip
+				const NiPoint3 ab = B[m - 1] - B[m - 2];
+				const float    l = len(ab);
+				const float    out = (bt - 1.0f) * l;
+				const NiPoint3 d = q - B[m - 1];
+				const NiPoint3 perp = d - ab * (dot(d, ab) / std::max(1e-6f, l * l));
+				if (out > 25.0f || len(perp) > farD)
+					continue;
+				bin[m].push_back(q);
+				beyond.push_back(out);
+				continue;
+			}
+			if (bd > farD * farD || (bk == 0 && bt < -0.2f))   // (not his shaft - his body behind its base, or something else)
+				continue;
+			bin[bt < 0.5f ? bk : bk + 1].push_back(q);
+		}
+		const float a = std::max(0.04f, 1.0f / static_cast<float>(p.tubeN + 1));
+		const float thick = Config::get().boneShaftThick;
+		for (std::size_t b = 0; b <= m; ++b) {
+			auto& pts = bin[b];
+			if (pts.size() < 6) {
+				if (p.tubeN == 0) {
+					p.tubeLocal[b] = NiPoint3(0, 0, 0);
+					p.tubeR[b] = (p.method == 1 && thick > 0.1f) ? thick * 0.5f : p.radius;
+				}
+				continue;
+			}
+			const std::size_t kb = std::min(b, m - 1);
+			const NiPoint3    dir = norm(b + 1 < m ? B[b + 1] - B[b] : B[m - 1] - B[m - 2]);
+			NiPoint3          c(0, 0, 0);
+			for (auto& q : pts)
+				c += q;
+			c = c * (1.0f / static_cast<float>(pts.size()));
+			std::vector<float> rr;
+			rr.reserve(pts.size());
+			for (auto& q : pts) {
+				const NiPoint3 d = q - c;
+				rr.push_back(len(d - dir * dot(d, dir)));
+			}
+			const std::size_t at = rr.size() * 6 / 10;
+			std::nth_element(rr.begin(), rr.begin() + at, rr.end());
+			float          R = rr[at];
+			const NiPoint3 off = (c - B[kb]) - dir * dot(c - B[kb], dir);   // the middle of it, beside the bone (not along it)
+			if (b == m) {   // his tip: a round end, short of the furthest of it by its own thickness
+				const std::size_t f = beyond.size() * 9 / 10;
+				std::nth_element(beyond.begin(), beyond.begin() + f, beyond.end());
+				R = std::max(0.3f, R * 0.8f);
+				c = B[m - 1] + off + dir * std::max(0.0f, beyond[f] - R);
+			} else
+				c = B[b] + off;
+			const NiPoint3 loc = T[kb].Invert() * c;
+			p.tubeLocal[b] = p.tubeN == 0 ? loc : p.tubeLocal[b] + (loc - p.tubeLocal[b]) * a;
+			p.tubeR[b] = p.tubeN == 0 ? R : p.tubeR[b] + (R - p.tubeR[b]) * a;
+		}
+		if (p.tubeN < 1000000)
+			++p.tubeN;
+		if (!p.tubeTold && p.tubeN >= 60 && Config::get().debugLog) {
+			p.tubeTold = true;
+			std::string rs, os;
+			for (std::size_t b = 0; b <= m; ++b) {
+				rs += std::format("{}{:.2f}", b ? " / " : "", p.tubeR[b] * 2.0f);
+				os += std::format("{}{:.1f}", b ? " / " : "", len(p.tubeLocal[b]));
+			}
+			logs::info("DeepFit: shaft wrap - his shaft learned along its {} bones and tip: {} across (its middle {} off each bone)", m, rs, os);
+		}
+	}
+
+	struct WrapSel
+	{
+		std::uint32_t i = 0;
+		LmSkin        k;
+		float         grip = 0.0f;   // on his lips' meeting line (1) - off it (0)
+		NiPoint3      base, wrote;   // his face's own position (as FaceGen left it) and what the pass wrote
+		bool          have = false;
+	};
+	struct WrapState
+	{
+		NiPointer<BSGeometry>              geo;   // his face
+		std::vector<WrapSel>               sel;
+		float                              selReach = 0.0f;
+		// the tube (from the frame)
+		std::vector<NiPointer<NiAVObject>> bones;
+		std::vector<const NiAVObject*>     boneKey;
+		std::vector<const NiTransform*>    drawnKey;
+		std::vector<NiTransform>           fallback;
+		std::vector<NiPoint3>              local;
+		std::vector<float>                 rad;
+		NiPoint3                           mouthC;
+		float                              pad = 0, maxPush = 3, grip = 0, gripDist = 1, shift = 0, drag = 0, ripple = 0, lead = 1, thick = 1;
+		double                             published = 0.0;
+		bool                               on = false;
+		// the pass's own
+		std::vector<NiPoint3>              prevNode;
+		double                             prevAt = 0.0;
+		float                              prevS = 0.0f, sVel = 0.0f, dragX = 0.0f, dragV = 0.0f;
+		bool                               haveS = false;
+		// for the log
+		int                                passes = 0, rewrote = 0, pushed = 0, gripped = 0, fcChanged = 0, away = 0;
+		float                              deepest = 0.0f, mostDrag = 0.0f;
+		std::uint32_t                      lastFc = 0;
+		double                             toldAt = 0.0;
+	};
+	std::mutex                             g_wrapLock;
+	std::unordered_map<FormID, WrapState>  g_wrap;
+	std::atomic<int>                       g_wrapCount{ 0 };
+	double steadyNow() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+	inline bool samePt(const NiPoint3& a, const NiPoint3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+	bool inv3(const NiMatrix3& m, NiMatrix3& out)
+	{
+		const auto& e = m.entry;
+		const float c00 = e[1][1] * e[2][2] - e[1][2] * e[2][1], c01 = e[1][2] * e[2][0] - e[1][0] * e[2][2], c02 = e[1][0] * e[2][1] - e[1][1] * e[2][0];
+		const float det = e[0][0] * c00 + e[0][1] * c01 + e[0][2] * c02;
+		if (std::fabs(det) < 1e-8f)
+			return false;
+		const float k = 1.0f / det;
+		out.entry[0][0] = c00 * k;
+		out.entry[0][1] = (e[0][2] * e[2][1] - e[0][1] * e[2][2]) * k;
+		out.entry[0][2] = (e[0][1] * e[1][2] - e[0][2] * e[1][1]) * k;
+		out.entry[1][0] = c01 * k;
+		out.entry[1][1] = (e[0][0] * e[2][2] - e[0][2] * e[2][0]) * k;
+		out.entry[1][2] = (e[0][2] * e[1][0] - e[0][0] * e[1][2]) * k;
+		out.entry[2][0] = c02 * k;
+		out.entry[2][1] = (e[0][1] * e[2][0] - e[0][0] * e[2][1]) * k;
+		out.entry[2][2] = (e[0][0] * e[1][1] - e[0][1] * e[1][0]) * k;
+		return true;
+	}
+
+	// his face as FaceGen left it, where the pass's own positions are still on it
+	void wrapRestore(WrapState& w)
+	{
+		auto* d = w.geo ? w.geo->AsDynamicTriShape() : nullptr;
+		if (d) {
+			auto& rd = d->GetDynamicTrishapeRuntimeData();
+			if (rd.dynamicData && rd.dataSize >= 16) {
+				BSSpinLockGuard     lk(rd.lock);
+				const std::uint32_t n = rd.dataSize / 16;
+				float*              v = static_cast<float*>(rd.dynamicData);
+				for (auto& s : w.sel) {
+					if (!s.have || s.i >= n)
+						continue;
+					float* q = v + static_cast<std::size_t>(s.i) * 4;
+					if (samePt(NiPoint3(q[0], q[1], q[2]), s.wrote)) {
+						q[0] = s.base.x; q[1] = s.base.y; q[2] = s.base.z;
+					}
+				}
+			}
+		}
+		for (auto& s : w.sel)
+			s.have = false;
+		w.prevNode.clear();
+		w.haveS = false;
+		w.dragX = w.dragV = w.sVel = 0.0f;
+	}
+
+	// his face's vertices near his mouth (once a face), with their skin and how near his lips' meeting line each is
+	void wrapSelect(Receiver& r, WrapState& w, const Config& c)
+	{
+		std::vector<NiPoint3> v;
+		auto*                 g = r.beardHead.geo.get();
+		if (!g || !r.head || !dynVerts(g, v) || v.empty())
+			return;
+		const NiTransform&         H = r.head->world;
+		std::vector<std::uint32_t> idx;
+		for (std::uint32_t i = 0; i < v.size(); ++i)
+			if (len(H * (r.beardHead.bind * v[i]) - r.mouthC) < c.wrapReach)
+				idx.push_back(i);
+		if (idx.empty())
+			return;
+		// the skin read as one list, or per partition: the way that lands on his face as it is drawn
+		const std::uint32_t i0 = idx[idx.size() / 2];
+		LmSkin              ka, kb;
+		const bool          okA = vertSkin(g, i0, false, ka), okB = vertSkin(g, i0, true, kb);
+		auto                off = [&](const LmSkin& k) { return len(drawnAt(r, v[i0], k) - H * (r.beardHead.bind * v[i0])); };
+		const bool          local = okB && (!okA || off(kb) < off(ka) * 0.7f);
+		int                 lm[4]{ -1, -1, -1, -1 };
+		bool                haveLm = stableLandmarks(r, r.beardHead.tri, lm);
+		for (int q = 0; q < 4; ++q)
+			if (lm[q] < 0 || static_cast<std::size_t>(lm[q]) >= v.size())
+				haveLm = false;
+		auto segD = [](const NiPoint3& p, const NiPoint3& a, const NiPoint3& b) {
+			const NiPoint3 ab = b - a;
+			const float    l2 = dot(ab, ab);
+			const float    t = l2 > 1e-8f ? std::clamp(dot(p - a, ab) / l2, 0.0f, 1.0f) : 0.0f;
+			return len(p - (a + ab * t));
+		};
+		int onLine = 0;
+		for (auto i : idx) {
+			WrapSel s;
+			s.i = i;
+			if (!vertSkin(g, i, local, s.k))
+				continue;
+			if (haveLm) {
+				const NiPoint3 &U = v[lm[0]], &D = v[lm[1]], &A = v[lm[2]], &Bc = v[lm[3]];
+				const float    dl = std::min({ segD(v[i], A, U), segD(v[i], U, Bc), segD(v[i], A, D), segD(v[i], D, Bc) });
+				s.grip = std::clamp(1.0f - dl / 1.0f, 0.0f, 1.0f);
+				if (s.grip > 0.5f)
+					++onLine;
+			}
+			w.sel.push_back(s);
+		}
+		if (Config::get().debugLog)
+			logs::info("DeepFit: shaft wrap - his face ({}): {} vertices within {:.1f} of his mouth watched, {} along his lips' meeting line{} (skin read {})",
+				r.beardHead.tri, w.sel.size(), c.wrapReach, onLine, haveLm ? "" : " - his lip points were not found, so nothing is gripped", local ? "by part" : "as one list");
+	}
+
+	// the frame's part: the tube and settings handed to the pass (or it is told to put his face back)
+	void wrapPublish(Receiver& r, Actor* recv, Partner* p, bool inMouth)
+	{
+		if (!recv)
+			return;
+		const Config&   c = cfgOf(r);
+		const FormID    id = recv->GetFormID();
+		std::lock_guard lk(g_wrapLock);
+		auto            it = g_wrap.find(id);
+		if (!c.wrapOn || !p || !inMouth || !r.head || !r.beardHead.geo || p->chain.size() < 2 || p->tubeN < 3 || p->tubeR.size() != p->chain.size() + 1) {
+			if (it != g_wrap.end()) {
+				wrapRestore(it->second);
+				g_wrap.erase(it);
+				g_wrapCount = static_cast<int>(g_wrap.size());
+			}
+			return;
+		}
+		auto& w = g_wrap[id];
+		g_wrapCount = static_cast<int>(g_wrap.size());
+		if (w.geo.get() != r.beardHead.geo.get() || std::fabs(w.selReach - c.wrapReach) > 0.01f) {
+			wrapRestore(w);
+			w.geo = r.beardHead.geo;
+			w.sel.clear();
+			w.selReach = c.wrapReach;
+			wrapSelect(r, w, c);
+		}
+		const std::size_t m = p->chain.size();
+		w.bones.assign(p->chain.begin(), p->chain.end());
+		w.boneKey.resize(m);
+		w.drawnKey.assign(m, nullptr);
+		w.fallback.resize(m);
+		for (std::size_t k = 0; k < m; ++k) {
+			const NiAVObject* o = p->chain[k].get();
+			w.boneKey[k] = o;
+			if (auto d = p->drawnBy.find(o); d != p->drawnBy.end())
+				w.drawnKey[k] = d->second;
+			w.fallback[k] = o ? wP(*p, o) : NiTransform();
+		}
+		w.local = p->tubeLocal;
+		w.rad = p->tubeR;
+		w.mouthC = r.mouthC;
+		w.pad = c.wrapPad;
+		w.maxPush = c.wrapMaxPush;
+		w.grip = c.wrapGrip;
+		w.gripDist = c.wrapGripDist;
+		w.shift = c.wrapShift;
+		w.drag = c.wrapDrag;
+		w.ripple = c.wrapRipple;
+		w.lead = c.wrapLead;
+		w.thick = c.wrapThick;
+		w.published = steadyNow();
+		w.on = true;
+	}
+
+	// the pass itself: as his face's update ends
+	void wrapPass(BSFaceGenNiNode* n)
+	{
+		TESObjectREFR* ref = nullptr;
+		for (NiAVObject* o = n; o && !ref; o = o->parent)
+			ref = o->GetUserData();
+		if (!ref)
+			return;
+		std::lock_guard lk(g_wrapLock);
+		auto            it = g_wrap.find(ref->GetFormID());
+		if (it == g_wrap.end())
+			return;
+		auto& w = it->second;
+		if (!w.geo || w.sel.empty())
+			return;
+		bool mine = false;   // (his face is under this node - not his beard's or another face's)
+		for (NiAVObject* o = w.geo.get(); o && !mine; o = o->parent)
+			mine = o == n;
+		if (!mine)
+			return;
+		const double now = steadyNow();
+		if (!w.on || now - w.published > 0.5) {   // (not fitted for a while: his face back as FaceGen has it)
+			wrapRestore(w);
+			w.on = false;
+			return;
+		}
+		const std::size_t m = w.bones.size();
+		if (m < 2 || w.local.size() != m + 1 || w.rad.size() != m + 1)
+			return;
+		// his shaft's bones as the last frame ended (after PPA bent it - the snapshot), else as the frame had them
+		std::vector<NiTransform> T(w.fallback);
+		{
+			std::unique_lock sl(g_snapLock, std::try_to_lock);
+			if (sl.owns_lock() && g_useSnap)
+				for (std::size_t k = 0; k < m; ++k) {
+					if (w.drawnKey[k]) {
+						if (auto f = g_snapT.find(w.drawnKey[k]); f != g_snapT.end()) { T[k] = f->second; continue; }
+					} else if (auto f = g_snap.find(w.boneKey[k]); f != g_snap.end())
+						T[k] = f->second;
+				}
+			else if (!g_useSnap)
+				for (std::size_t k = 0; k < m; ++k)
+					if (!w.drawnKey[k] && w.bones[k])
+						T[k] = w.bones[k]->world;
+		}
+		std::vector<NiPoint3> P(m + 1);
+		std::vector<float>    R(m + 1);
+		for (std::size_t b = 0; b < m; ++b)
+			P[b] = T[b] * w.local[b];
+		P[m] = T[m - 1] * w.local[m];
+		for (std::size_t b = 0; b <= m; ++b)
+			R[b] = std::max(0.1f, w.rad[b] * w.thick);
+		// read ahead by its motion since the last pass (it is a frame old)
+		const float dt = static_cast<float>(std::clamp(now - w.prevAt, 0.0, 0.1));
+		const bool  moving = w.prevNode.size() == m + 1 && now - w.prevAt < 0.1;
+		std::vector<NiPoint3> raw = P;
+		if (moving && w.lead > 0.0f)
+			for (std::size_t b = 0; b <= m; ++b) {
+				NiPoint3    dv = (P[b] - w.prevNode[b]) * w.lead;
+				const float l = len(dv);
+				if (l > 3.0f)
+					dv = dv * (3.0f / l);
+				P[b] += dv;
+			}
+		w.prevNode = raw;
+		w.prevAt = now;
+		std::size_t nn = m + 1;
+		if (len(P[m] - P[m - 1]) < 0.05f)
+			nn = m;   // (no tip past his last bone)
+		// one smooth tube through them (a curve, its thickness eased between them - its parts never fight at a bend)
+		std::vector<NiPoint3> Q;
+		std::vector<float>    QR, QS;
+		constexpr int         kSub = 4;
+		for (std::size_t j = 0; j + 1 < nn; ++j) {
+			const NiPoint3& p0 = P[j ? j - 1 : 0];
+			const NiPoint3& p1 = P[j];
+			const NiPoint3& p2 = P[j + 1];
+			const NiPoint3& p3 = P[std::min(j + 2, nn - 1)];
+			for (int s = 0; s < kSub; ++s) {
+				const float t = static_cast<float>(s) / kSub, t2 = t * t, t3 = t2 * t;
+				Q.push_back((p1 * 2.0f + (p2 - p0) * t + (p0 * 2.0f - p1 * 5.0f + p2 * 4.0f - p3) * t2 + (p1 * 3.0f - p0 - p2 * 3.0f + p3) * t3) * 0.5f);
+				QR.push_back(R[j] + (R[j + 1] - R[j]) * t);
+			}
+		}
+		Q.push_back(P[nn - 1]);
+		QR.push_back(R[nn - 1]);
+		QS.assign(Q.size(), 0.0f);
+		for (std::size_t j = 1; j < Q.size(); ++j)
+			QS[j] = QS[j - 1] + len(Q[j] - Q[j - 1]);
+		if (std::fabs(w.shift) > 0.01f) {   // its shape slid along it
+			std::vector<float> R2(QR.size());
+			for (std::size_t j = 0; j < Q.size(); ++j) {
+				const float s = std::clamp(QS[j] - w.shift, 0.0f, QS.back());
+				std::size_t k = 0;
+				while (k + 2 < QS.size() && QS[k + 1] < s) ++k;
+				const float span = QS[k + 1] - QS[k];
+				const float t = span > 1e-5f ? std::clamp((s - QS[k]) / span, 0.0f, 1.0f) : 0.0f;
+				R2[j] = QR[k] + (QR[k + 1] - QR[k]) * t;
+			}
+			QR.swap(R2);
+		}
+		// the tube's surface nearest a point: how far from its middle, its thickness there, its middle and its line there
+		auto tube = [&](const NiPoint3& X, NiPoint3& at, NiPoint3& along, float& rad, float& sAt) {
+			float best = 1e30f, bestD = 0.0f;
+			for (std::size_t j = 0; j + 1 < Q.size(); ++j) {
+				const NiPoint3 ab = Q[j + 1] - Q[j];
+				const float    l2 = dot(ab, ab);
+				const float    t = l2 > 1e-8f ? std::clamp(dot(X - Q[j], ab) / l2, 0.0f, 1.0f) : 0.0f;
+				const NiPoint3 c = Q[j] + ab * t;
+				const float    d = len(X - c);
+				const float    r = QR[j] + (QR[j + 1] - QR[j]) * t;
+				if (d - r < best) {
+					best = d - r;
+					bestD = d;
+					at = c;
+					along = l2 > 1e-8f ? ab * (1.0f / std::sqrt(l2)) : NiPoint3(0, 0, 1);
+					rad = r;
+					sAt = QS[j] + (QS[j + 1] - QS[j]) * t;
+				}
+			}
+			return bestD;
+		};
+		++w.passes;
+		NiPoint3    mAt, mAlong;
+		float       mR = 0.0f, sM = 0.0f;
+		const float mD = tube(w.mouthC, mAt, mAlong, mR, sM);
+		const bool  nearM = mD - mR < w.gripDist + 4.0f;   // (the shaft at his mouth at all)
+		if (!nearM) {
+			++w.away;
+			w.haveS = false;
+		} else {
+			// his lips dragged along with it: its surface's speed through his lips, into a spring (the ripple: how far it overshoots)
+			if (w.haveS && dt > 1e-4f) {
+				const float v = std::clamp((sM - w.prevS) / dt, -300.0f, 300.0f);
+				w.sVel += (v - w.sVel) * std::min(1.0f, dt * 20.0f);
+			}
+			w.prevS = sM;
+			w.haveS = true;
+			const float most = 1.0f * w.drag;
+			const float target = std::clamp(-w.sVel * w.drag * 0.05f, -most, most);
+			const float kS = 250.0f, zeta = 1.0f - 0.85f * std::clamp(w.ripple, 0.0f, 1.0f), cS = 2.0f * zeta * std::sqrt(kS);
+			for (float left = dt; left > 1e-5f; left -= 1.0f / 240.0f) {
+				const float h = std::min(left, 1.0f / 240.0f);
+				w.dragV += (kS * (target - w.dragX) - cS * w.dragV) * h;
+				w.dragX += w.dragV * h;
+			}
+			w.dragX = std::clamp(w.dragX, -1.5f, 1.5f);
+			w.mostDrag = std::max(w.mostDrag, std::fabs(w.dragX));
+		}
+		auto* d = w.geo->AsDynamicTriShape();
+		auto* si = d ? d->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		auto* sd = si ? si->skinData.get() : nullptr;
+		if (!d || !sd || !si->bones || !sd->boneData)
+			return;
+		auto& rd = d->GetDynamicTrishapeRuntimeData();
+		if (!rd.dynamicData || rd.dataSize < 16)
+			return;
+		// each of his face's bones: its mesh -> world
+		const std::uint32_t      nb = sd->bones;
+		std::vector<NiTransform> M(nb);
+		std::vector<char>        okM(nb, 0);
+		for (std::uint32_t b = 0; b < nb; ++b) {
+			if (!si->bones[b])
+				continue;
+			const NiTransform& bw = (si->boneWorldTransforms && si->boneWorldTransforms[b]) ? *si->boneWorldTransforms[b] : si->bones[b]->world;
+			M[b] = bw * sd->boneData[b].skinToBone;
+			okM[b] = 1;
+		}
+		BSSpinLockGuard     dl(rd.lock);
+		const std::uint32_t nv = rd.dataSize / 16;
+		float*              v = static_cast<float*>(rd.dynamicData);
+		if (rd.frameCount != w.lastFc)
+			++w.fcChanged;
+		w.lastFc = rd.frameCount;
+		bool rewrote = false;
+		for (auto& s : w.sel) {
+			if (s.i >= nv || !s.k.ok)
+				continue;
+			float*         q = v + static_cast<std::size_t>(s.i) * 4;
+			const NiPoint3 cur(q[0], q[1], q[2]);
+			if (!(s.have && samePt(cur, s.wrote))) {
+				if (s.have)
+					rewrote = true;
+				s.base = cur;
+			}
+			NiPoint3 out = s.base;
+			if (nearM) {
+				// where it is drawn, and how a move in the world moves it in its mesh
+				NiPoint3  X(0, 0, 0);
+				NiMatrix3 A;
+				for (auto& row : A.entry)
+					for (float& e : row) e = 0.0f;
+				float wt = 0.0f;
+				for (int c = 0; c < 4; ++c) {
+					const std::uint16_t b = s.k.bone[c];
+					if (s.k.w[c] <= 0.0f || b >= nb || !okM[b])
+						continue;
+					const NiTransform& Mb = M[b];
+					X += (Mb * s.base) * s.k.w[c];
+					for (int i = 0; i < 3; ++i)
+						for (int j = 0; j < 3; ++j)
+							A.entry[i][j] += Mb.rotate.entry[i][j] * Mb.scale * s.k.w[c];
+					wt += s.k.w[c];
+				}
+				if (wt > 0.5f) {
+					NiPoint3    at, along;
+					float       rad = 0.0f, sAt = 0.0f;
+					const float dist = tube(X, at, along, rad, sAt);
+					NiPoint3    move(0, 0, 0);
+					float       contact = 0.0f;
+					if (dist > 1e-4f) {
+						const NiPoint3 outDir = (X - at) * (1.0f / dist);
+						const float    pen = rad + w.pad - dist;
+						if (pen > 0.0f) {   // inside it: out onto it
+							const float f = pen <= w.maxPush ? 1.0f : std::clamp(1.0f - (pen - w.maxPush) / w.maxPush, 0.0f, 1.0f);
+							move = outDir * (pen * f);
+							contact = f;
+							if (f > 0.0f) {
+								++w.pushed;
+								w.deepest = std::max(w.deepest, pen);
+							}
+						} else if (s.grip > 0.0f && w.grip > 0.0f && -pen < w.gripDist) {   // his lips' line just off it: onto it
+							const float gap = -pen;
+							const float k = w.grip * s.grip * (1.0f - gap / w.gripDist);
+							move = outDir * (-gap * k);
+							contact = k;
+							++w.gripped;
+						}
+					}
+					if (contact > 0.0f && std::fabs(w.dragX) > 1e-3f)
+						move += along * (w.dragX * contact * (0.4f + 0.6f * s.grip));
+					NiMatrix3 Ai;
+					if (len(move) > 1e-4f && inv3(A, Ai))
+						out = s.base + Ai * move;
+				}
+			}
+			if (!samePt(out, cur)) {
+				q[0] = out.x; q[1] = out.y; q[2] = out.z;
+			}
+			s.wrote = out;
+			s.have = true;
+		}
+		if (rewrote)
+			++w.rewrote;
+		if (Config::get().debugLog && now - w.toldAt > 5.0 && w.passes > 0) {
+			std::string rs;
+			for (std::size_t b = 0; b < nn; ++b)
+				rs += std::format("{}{:.2f}", b ? "/" : "", R[b] * 2.0f);
+			logs::info("DeepFit: shaft wrap - {:08X}: {} passes, his face rewritten by FaceGen on {:.0f}% of them (its frame mark changed on {:.0f}%); per pass {:.1f} vertices pushed out (deepest {:.2f}), {:.1f} gripped; drag at most {:.2f}; shaft away {} times; tube {} across",
+				ref->GetFormID(), w.passes, 100.0f * w.rewrote / w.passes, 100.0f * w.fcChanged / w.passes, static_cast<float>(w.pushed) / w.passes, w.deepest,
+				static_cast<float>(w.gripped) / w.passes, w.mostDrag, w.away, rs);
+			w.toldAt = now;
+			w.passes = w.rewrote = w.pushed = w.gripped = w.fcChanged = w.away = 0;
+			w.deepest = w.mostDrag = 0.0f;
+		}
+	}
+
+	struct FaceHook
+	{
+		static void Update(BSFaceGenNiNode* a, NiUpdateData& a_data, std::uint32_t a_arg2)
+		{
+			g_orig(a, a_data, a_arg2);
+			if (a && g_wrapCount.load(std::memory_order_relaxed) > 0)
+				wrapPass(a);
+		}
+		static inline REL::Relocation<decltype(Update)> g_orig;
+		static void Install()
+		{
+			REL::Relocation<std::uintptr_t> vt{ RE::VTABLE_BSFaceGenNiNode[0] };
+			g_orig = vt.write_vfunc(0x2C, Update);
+			logs::info("DeepFit: hooked faces' own update (the shaft wrap - z43)");
+		}
+	};
+
 	class FrameDriver : public BSTEventSink<InputEvent*>
 	{
 	public:
@@ -9585,6 +10192,7 @@ void DeepFit::Install()
 	if (!hooked) {
 		hooked = true;
 		AnimHook::Install();
+		FaceHook::Install();   // z43
 	}
 	static bool done = false;
 	if (done)
@@ -13557,7 +14165,7 @@ namespace
 								const bool jawish = name == "DF_RingJawDrop";
 								const float t = jawish ? (jawFree ? 0.0f : std::clamp((bd - 0.4f) / 0.8f, 0.0f, 1.0f)) : std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
 								fd = 1.0f - t * t * (3.0f - 2.0f * t);
-								if (jawish && jawFree) fd = fade[i] * (1.0f - (*mawJawW)[i]);
+								if (jawish && jawFree) fd = ((*mawJawW)[i] > 0.05f ? 1.0f : fade[i]) * (1.0f - (*mawJawW)[i]);   // (z41: a part on the jaw nodes gets the rest of the jaw's move wherever it is - the lower gums came off the teeth)
 							}
 							for (auto& [v, w] : nearW[i]) md[i] += toMaw(d[v]) * (w * fd);
 						}
@@ -13574,7 +14182,7 @@ namespace
 								const float bd = (mt.base[i] - Pm[nearV[i]]).Length();
 								const float t = std::clamp((bd - 0.4f) / 0.8f, 0.0f, 1.0f);   // (as the jaw's drop above - 1.2.16z: to 1.2, not 2: his lower gums ride the jaw nodes and floated up off them with both)
 								// (1.2.16z: with the lining's own jaw weights known - what the jaw nodes don't carry, as far as the ring's own reach)
-								const float fd = jawFree ? fade[i] * (1.0f - (*mawJawW)[i]) : 1.0f - t * t * (3.0f - 2.0f * t);
+								const float fd = jawFree ? ((*mawJawW)[i] > 0.05f ? 1.0f : fade[i]) * (1.0f - (*mawJawW)[i]) : 1.0f - t * t * (3.0f - 2.0f * t);   // (z41: as above)
 								for (auto& [v, w] : nearW[i]) md[i] += toMaw((*jaw)[v]) * (w * fd);
 							}
 						ms.emplace_back("PPA_JawWide", std::move(md));
@@ -14237,6 +14845,9 @@ void DeepFit::OnFrame(float delta)
 		sendMouth(*r, delta);
 		turnJaw(*r);   // 0.5.5
 		headAimFor(*r, recv, mainP, shaft, step, g_preview.on && recv->IsPlayerRef());   // 1.2.16
+		if (mainP)   // z43: the shaft wrap's tube, learned from his shaft's mesh, and handed to the pass at his face's update
+			learnTube(*mainP);
+		wrapPublish(*r, recv, mainP, !shaft.empty() && !(g_preview.on && recv->IsPlayerRef()));
 		headTurnNow(recv);   // z32: also here, at the frame's start - a frame the animation update skipped kept the turn (it flickered without)
 		soundsFor(*r, recv);   // 0.4.4
 		if (!shaft.empty()) {   // 0.6.9i: the shaft's point nearest his lips (its tip once it is out)

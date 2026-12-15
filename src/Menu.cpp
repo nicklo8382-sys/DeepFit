@@ -741,8 +741,31 @@ namespace DeepFit::Menu
 			Help("2 lays the lips round the shaft in a plain oval; higher squares it off - a flatter lower lip and fuller sides (not a V).");
 			ch |= Slider("Lip ring: corners stretch past the shaft", &c.ringCornerOut, 0.0f, 3.0f, "%.2f units");
 			Help("How far his lip corners reach out beyond the shaft's sides - a wider mouth round it.");
+			ch |= Slider("Lip ring: upper lip stands off the shaft", &c.ringUpperClear, 0.0f, 2.0f, "%.2f units");   // z42
+			Help("The line his lips meet along is the bottom of his upper lip's red - this keeps it that far over the shaft's top so the red itself rests on the shaft instead of sinking into it.");
 			ch |= Slider("Lip ring: lips pushed forward", &c.ringForward, 0.0f, 1.0f, "%.2f units");
 			Help("His lips pushed forward along the shaft - his jaw and widening shapes draw them back into his mouth, and his upper lip caved in by its corners.");
+			}
+			Section("Shaft wrap");   // z43
+			ch |= Check("Wrap his lips round the shaft", &c.wrapOn);
+			Help("The last step each frame, after MFEE and PPA: any part of his lips and mouth that has ended up inside the shaft is pushed out onto its surface, and the line his lips meet along is held onto it. The shaft is read as one smooth tube along its bones, its thickness learned from its mesh. The lip settings above still make the mouth's shape - this only stops what is left from clipping.");
+			if (c.wrapOn) {
+				ch |= Slider("Wrap: gap kept off the shaft", &c.wrapPad, -0.5f, 1.0f, "%.2f units");
+				ch |= Slider("Wrap: grip", &c.wrapGrip, 0.0f, 1.0f, "%.2f");
+				Help("How strongly his lips' meeting line is pulled onto the shaft when it sits just off it (within the distance below). 0 = only pushed out, never pulled in.");
+				ch |= Slider("Wrap: grip from", &c.wrapGripDist, 0.1f, 3.0f, "%.2f units off it");
+				ch |= Slider("Wrap: drag along the shaft", &c.wrapDrag, 0.0f, 1.0f, "%.2f");
+				Help("His lips are carried a little along with the shaft as it moves - drawn in on a thrust, pulled out after it as it withdraws.");
+				ch |= Slider("Wrap: ripple", &c.wrapRipple, 0.0f, 1.0f, "%.2f");
+				Help("How much the dragged lips spring back past where they sit when the shaft turns round. 0 = they settle without any bounce.");
+				ch |= Slider("Wrap: slide the shaft's shape", &c.wrapShift, -3.0f, 3.0f, "%.2f units");
+				Help("The shaft's learned thickness moved along it - forward (towards the tip) the lips meet a bulge or flare sooner, back later.");
+				ch |= Slider("Wrap: shaft thickness", &c.wrapThick, 0.5f, 1.5f, "x%.2f");
+				ch |= Slider("Wrap: reach from his mouth", &c.wrapReach, 1.0f, 15.0f, "%.1f units");
+				ch |= Slider("Wrap: pushed out at most", &c.wrapMaxPush, 0.2f, 8.0f, "%.1f units");
+				Help("Anything deeper inside the shaft than this is left alone (it fades off past it) - a shaft that is badly off his mouth would tear his face otherwise.");
+				ch |= Slider("Wrap: read the shaft ahead", &c.wrapLead, 0.0f, 1.5f, "%.2f frames");
+				Help("The shaft's position is read this share of a frame ahead from how it moved since the last one, so fast thrusts are not a frame behind.");
 			}
 			Section("Both lips");
 			ch |= Slider("Close in round a slim shaft", &c.lipCloseMax, 0.0f, 4.0f, "%.2f units");
