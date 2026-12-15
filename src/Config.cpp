@@ -279,7 +279,8 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "RingForward") { fl(ringForward); ringForward = std::clamp(ringForward, 0.0f, 1.0f); }
 		else if (k == "RingCornerOut") { fl(ringCornerOut); ringCornerOut = std::clamp(ringCornerOut, 0.0f, 3.0f); }
 		else if (k == "RingUpperClear") { fl(ringUpperClear); ringUpperClear = std::clamp(ringUpperClear, 0.0f, 2.0f); }
-		else if (k == "WrapOn") bl(wrapOn);
+		// (z43: a chain of its own - MSVC stops at 128 else-ifs in a row)
+		if (k == "WrapOn") bl(wrapOn);
 		else if (k == "WrapPad") { fl(wrapPad); wrapPad = std::clamp(wrapPad, -0.5f, 1.0f); }
 		else if (k == "WrapReach") { fl(wrapReach); wrapReach = std::clamp(wrapReach, 1.0f, 15.0f); }
 		else if (k == "WrapMaxPush") { fl(wrapMaxPush); wrapMaxPush = std::clamp(wrapMaxPush, 0.2f, 8.0f); }
