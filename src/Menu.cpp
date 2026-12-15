@@ -758,6 +758,8 @@ namespace DeepFit::Menu
 				Help("His lips are carried a little along with the shaft as it moves - drawn in on a thrust, pulled out after it as it withdraws.");
 				ch |= Slider("Wrap: ripple", &c.wrapRipple, 0.0f, 1.0f, "%.2f");
 				Help("How much the dragged lips spring back past where they sit when the shaft turns round. 0 = they settle without any bounce.");
+				ch |= Slider("Wrap: upper lip reaches out along it", &c.wrapUpperReach, 0.0f, 2.0f, "%.2f units");   // z45
+				Help("Where his upper lip touches the shaft it is drawn this far out of his mouth along it - a fuller upper lip over a thick one, most of all near its base. 0 = off.");
 				ch |= Slider("Wrap: slide the shaft's shape", &c.wrapShift, -3.0f, 3.0f, "%.2f units");
 				Help("The shaft's learned thickness moved along it - forward (towards the tip) the lips meet a bulge or flare sooner, back later.");
 				ch |= Slider("Wrap: shaft thickness", &c.wrapThick, 0.5f, 1.5f, "x%.2f");

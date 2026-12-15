@@ -9596,6 +9596,8 @@ namespace
 			p.tubeLocal[b] = p.tubeN == 0 ? loc : p.tubeLocal[b] + (loc - p.tubeLocal[b]) * a;
 			p.tubeR[b] = p.tubeN == 0 ? R : p.tubeR[b] + (R - p.tubeR[b]) * a;
 		}
+		if (m >= 2 && p.tubeR.size() > 1)   // z45: his base no thicker than just past it (his body / balls read as shaft swelled it - his nose was pushed off it)
+			p.tubeR[0] = std::min(p.tubeR[0], p.tubeR[1] * 1.15f);
 		if (p.tubeN < 1000000)
 			++p.tubeN;
 		if (!p.tubeTold && p.tubeN >= 60 && Config::get().debugLog) {
@@ -9614,6 +9616,7 @@ namespace
 		std::uint32_t i = 0;
 		LmSkin        k;
 		float         grip = 0.0f;   // on his lips' meeting line (1) - off it (0)
+		float         push = 1.0f;   // z44: pushed out (1) - his mouth's lining well behind his lips (0: pushed out, it came through his cheeks)
 		NiPoint3      base, wrote;   // his face's own position (as FaceGen left it) and what the pass wrote
 		bool          have = false;
 	};
@@ -9630,6 +9633,8 @@ namespace
 		std::vector<NiPoint3>              local;
 		std::vector<float>                 rad;
 		NiPoint3                           mouthC;
+		NiPoint3                           up{ 0, 0, 1 };   // z45: his face's up (world)
+		float                              upperReach = 0.0f;
 		float                              pad = 0, maxPush = 3, grip = 0, gripDist = 1, shift = 0, drag = 0, ripple = 0, lead = 1, thick = 1;
 		double                             published = 0.0;
 		bool                               on = false;
@@ -9722,30 +9727,45 @@ namespace
 		for (int q = 0; q < 4; ++q)
 			if (lm[q] < 0 || static_cast<std::size_t>(lm[q]) >= v.size())
 				haveLm = false;
-		auto segD = [](const NiPoint3& p, const NiPoint3& a, const NiPoint3& b) {
+		auto segP = [](const NiPoint3& p, const NiPoint3& a, const NiPoint3& b) {
 			const NiPoint3 ab = b - a;
 			const float    l2 = dot(ab, ab);
 			const float    t = l2 > 1e-8f ? std::clamp(dot(p - a, ab) / l2, 0.0f, 1.0f) : 0.0f;
-			return len(p - (a + ab * t));
+			return a + ab * t;
 		};
-		int onLine = 0;
+		// z44: his face's forward, in its mesh - how far behind his lips each vertex is
+		const NiTransform HB = H * r.beardHead.bind;
+		const NiPoint3    fwd = norm(HB.rotate.Transpose() * r.fy);
+		const NiPoint3    mid = HB.Invert() * r.mouthC;
+		int onLine = 0, lining = 0;
 		for (auto i : idx) {
 			WrapSel s;
 			s.i = i;
 			if (!vertSkin(g, i, local, s.k))
 				continue;
+			NiPoint3 nearL = mid;
+			float    dLine = len(v[i] - mid) - 1.5f;   // (no lip points: round his mouth's middle)
 			if (haveLm) {
 				const NiPoint3 &U = v[lm[0]], &D = v[lm[1]], &A = v[lm[2]], &Bc = v[lm[3]];
-				const float    dl = std::min({ segD(v[i], A, U), segD(v[i], U, Bc), segD(v[i], A, D), segD(v[i], D, Bc) });
-				s.grip = std::clamp(1.0f - dl / 1.0f, 0.0f, 1.0f);
+				float           dl = 1e30f;
+				for (const NiPoint3& c : { segP(v[i], A, U), segP(v[i], U, Bc), segP(v[i], A, D), segP(v[i], D, Bc) })
+					if (const float e = len(v[i] - c); e < dl) { dl = e; nearL = c; dLine = e; }
+				s.grip = std::clamp(1.0f - dl / 0.45f, 0.0f, 1.0f);   // (z44: the line itself - 1.0 took the whole upper lip's red and pulled it in)
 				if (s.grip > 0.5f)
 					++onLine;
 			}
+			// z44: behind his lips' line (into his mouth) more than 0.8: his mouth's own lining - left to the lip ring
+			const float behind = -dot(v[i] - nearL, fwd);
+			s.push = std::clamp(1.0f - (behind - 0.8f) / 0.8f, 0.0f, 1.0f);
+			// z45: only his lips and round them - his nose and chin are not pushed (it looked unnatural, his nose moving)
+			s.push *= std::clamp(1.0f - (dLine - 1.2f) / 1.0f, 0.0f, 1.0f);
+			if (s.push < 0.5f)
+				++lining;
 			w.sel.push_back(s);
 		}
 		if (Config::get().debugLog)
-			logs::info("DeepFit: shaft wrap - his face ({}): {} vertices within {:.1f} of his mouth watched, {} along his lips' meeting line{} (skin read {})",
-				r.beardHead.tri, w.sel.size(), c.wrapReach, onLine, haveLm ? "" : " - his lip points were not found, so nothing is gripped", local ? "by part" : "as one list");
+			logs::info("DeepFit: shaft wrap - his face ({}): {} vertices within {:.1f} of his mouth watched, {} along his lips' meeting line, {} his mouth's lining (not pushed){} (skin read {})",
+				r.beardHead.tri, w.sel.size(), c.wrapReach, onLine, lining, haveLm ? "" : " - his lip points were not found, so nothing is gripped", local ? "by part" : "as one list");
 	}
 
 	// the frame's part: the tube and settings handed to the pass (or it is told to put his face back)
@@ -9798,6 +9818,8 @@ namespace
 		w.ripple = c.wrapRipple;
 		w.lead = c.wrapLead;
 		w.thick = c.wrapThick;
+		w.upperReach = c.wrapUpperReach;
+		w.up = r.fz;
 		w.published = steadyNow();
 		w.on = true;
 	}
@@ -10015,15 +10037,15 @@ namespace
 					if (dist > 1e-4f) {
 						const NiPoint3 outDir = (X - at) * (1.0f / dist);
 						const float    pen = rad + w.pad - dist;
-						if (pen > 0.0f) {   // inside it: out onto it
-							const float f = pen <= w.maxPush ? 1.0f : std::clamp(1.0f - (pen - w.maxPush) / w.maxPush, 0.0f, 1.0f);
+						if (pen > 0.0f && s.push > 0.0f) {   // inside it: out onto it
+							const float f = s.push * (pen <= w.maxPush ? 1.0f : std::clamp(1.0f - (pen - w.maxPush) / w.maxPush, 0.0f, 1.0f));
 							move = outDir * (pen * f);
 							contact = f;
 							if (f > 0.0f) {
 								++w.pushed;
 								w.deepest = std::max(w.deepest, pen);
 							}
-						} else if (s.grip > 0.0f && w.grip > 0.0f && -pen < w.gripDist) {   // his lips' line just off it: onto it
+						} else if (pen <= 0.0f && s.grip > 0.0f && w.grip > 0.0f && -pen < w.gripDist) {   // his lips' line just off it: onto it
 							const float gap = -pen;
 							const float k = w.grip * s.grip * (1.0f - gap / w.gripDist);
 							move = outDir * (-gap * k);
@@ -10031,6 +10053,10 @@ namespace
 							++w.gripped;
 						}
 					}
+					// z45: his upper lip reaches out along the shaft (out of his mouth), the line most
+					if (contact > 0.0f && w.upperReach > 0.0f && dist > 1e-4f)
+						if (const float upK = std::clamp((dot((X - at) * (1.0f / dist), w.up) - 0.2f) / 0.4f, 0.0f, 1.0f); upK > 0.0f)
+							move += along * (-w.upperReach * contact * upK * (0.4f + 0.6f * s.grip));
 					if (contact > 0.0f && std::fabs(w.dragX) > 1e-3f)
 						move += along * (w.dragX * contact * (0.4f + 0.6f * s.grip));
 					NiMatrix3 Ai;
