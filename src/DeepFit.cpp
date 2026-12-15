@@ -3228,7 +3228,7 @@ namespace
 				r.jawHoldAt = g_clock;
 				if (drop >= r.jawHold) r.jawHold = drop;
 				else r.jawHold += (drop - r.jawHold) * (1.0f - std::exp(-dt / 0.9f));
-				drop = r.jawHold;
+				drop = std::min(r.jawHold, drop + 0.8f);   // (z38: at most 0.8 past what the shaft needs - held wider, his lower lip hung open under it)
 			}
 			const float jaw = ri.jawPart > 0.05f ? std::clamp(cfg.ringJawShare * drop / ri.jawPart, 0.0f, cfg.ringJawCap) : 0.0f;
 			const float j1 = std::min(jaw, 1.0f), jz = std::max(jaw - 1.0f, 0.0f);
@@ -3274,6 +3274,10 @@ namespace
 				float tx = cx + (Rx + cfg.ringCornerOut * c4) * cc, tz = cz + Rz * ss;
 				NiPoint3 cur = ri.edgeRest[e] + ri.jawEdge[e] * jNow + NiPoint3(0, 0, ri.jawEdge[e].z) * jzNow;
 				if (e < static_cast<int>(ri.widenEdge.size())) cur += ri.widenEdge[e] * wNow;
+				// z39: his lips' sides and corners never drawn in narrower than they are - pulled in to the shaft's width at his lips,
+				// his corners cut into a shaft that is wider just behind them (a thick one's base), and it showed through his cheek
+				if (std::fabs(ca) > 0.5f && std::fabs(tx - cx) < std::fabs(cur.x - cx))
+					tx = cur.x;
 				// (his upper teeth hold his upper lip: past "upper lip rises at most" it gives only a third as much - a hard stop left
 				// a thick shaft deep in going straight through his upper lip)
 				// (1.2.16z: "upper lip rises at most" grows with the shaft - set for a man's, a horse's 7.5 units tall at his lips
@@ -3416,6 +3420,13 @@ namespace
 				for (int k = 0; k < 3; ++k)
 					r.ringJawN[k] = ri.jawNodeOk ? toBone(NiPoint3(ri.jawNode[k].x * jNow, ri.jawNode[k].y * jNow, ri.jawNode[k].z * (jNow + jzNow))) :
 					                               r.ringJawTo * (k == 0 ? 1.0f : k == 1 ? 0.75f : 0.45f);
+				// z38: and the ring's own pull on his lower lip past the jaw's (down onto the shaft's underside) - his lower teeth and
+				// the front of the floor of his mouth hung in the middle of his open mouth while his lower lip went on down
+				if (nE && lm < static_cast<int>(ez.size())) {
+					const float extra = std::min(0.0f, ez[lm]);
+					static const float kShare[3] = { 0.85f, 0.4f, 0.15f };
+					for (int k = 0; k < 3; ++k) r.ringJawN[k] += toBone(NiPoint3(0.0f, 0.0f, extra * kShare[k]));
+				}
 			}
 		}
 		if (!r.ringActive) {
