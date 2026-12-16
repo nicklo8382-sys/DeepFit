@@ -342,6 +342,7 @@ namespace
 		double                ringMawCheck = 0.0;
 		std::vector<float>    mawJawW;
 		std::vector<float>    mawNodeW;   // z37: each lining vertex's weight on jaw nodes front / middle / back (3 a vertex)
+		std::vector<float>    mawTeethW;  // z51: ... and on its upper / lower teeth bones (2 a vertex) - its gums
 		NiPoint3              mawJawNodeRest[3];   // 1.2.16z: its three jaw nodes where they rest, in its own (skin) space
 		bool                  mawJawNodeOk = false;
 		bool                  mawJawNodeFromMesh = false;
@@ -3242,7 +3243,10 @@ namespace
 				}
 				if (n >= 8) {
 					if (dW > Rx && dW < Rx + 1.5f) Rx = dW;
-					if (dT > cz + Rz && dT < cz + Rz + 1.5f) { const float b = cz - Rz; cz = 0.5f * (dT + b); Rz = 0.5f * (dT - b); }
+					// (z50: its width only - not its height. The shaft rising behind his lips (angled up to the roof of his mouth)
+					// lifted his upper lip up to 1.5 over the shaft at his lips, up into his nose with the shaft below his teeth:
+					// his upper lip stays as low as the shaft at his lips lets it)
+					(void)dT;
 				}
 			}
 			// the jaw: his lower lip down to the shaft's underside (its share), its own swing kept to its full range
@@ -3302,8 +3306,11 @@ namespace
 				if (e < static_cast<int>(ri.widenEdge.size())) cur += ri.widenEdge[e] * wNow;
 				// z39: his lips' sides and corners never drawn in narrower than they are - pulled in to the shaft's width at his lips,
 				// his corners cut into a shaft that is wider just behind them (a thick one's base), and it showed through his cheek
-				if (std::fabs(ca) > 0.5f && std::fabs(tx - cx) < std::fabs(cur.x - cx))
-					tx = cur.x;
+				// (z50: eased in from the sides, not switched on past a point - the switch left a kink in his upper lip's line)
+				if (std::fabs(tx - cx) < std::fabs(cur.x - cx) && (tx - cx) * (cur.x - cx) >= 0.0f) {
+					const float u = std::clamp((std::fabs(ca) - 0.3f) / 0.4f, 0.0f, 1.0f);
+					tx += (cur.x - tx) * u * u * (3.0f - 2.0f * u);
+				}
 				// (his upper teeth hold his upper lip: past "upper lip rises at most" it gives only a third as much - a hard stop left
 				// a thick shaft deep in going straight through his upper lip)
 				// (1.2.16z: "upper lip rises at most" grows with the shaft - set for a man's, a horse's 7.5 units tall at his lips
@@ -6312,6 +6319,7 @@ namespace
 							const std::uint8_t* data = part.buffData->rawVertexData;
 							std::vector<float> jw(sp->vertexCount, 0.0f);
 							std::vector<float> nw(static_cast<std::size_t>(sp->vertexCount) * 3, 0.0f);
+							std::vector<float> tw(static_cast<std::size_t>(sp->vertexCount) * 2, 0.0f);
 							// z32: where each jaw node's own part of the lining is (the middle of the vertices it carries) - its
 							// nodes are all bound at his head's pivot, so their own rest place said nothing (z31 read all three
 							// 8 units behind his lips, and his lower teeth and gums barely went down)
@@ -6338,9 +6346,12 @@ namespace
 									tot += w;
 									if ((bi[k] >= 2 && bi[k] <= 4) || bi[k] == kTeethLowerSlot) jaw += w;
 									if (bi[k] >= 2 && bi[k] <= 4) nw[static_cast<std::size_t>(j) * 3 + (bi[k] - 2)] += w;
+									if (bi[k] == 1) tw[static_cast<std::size_t>(j) * 2] += w;
+									if (bi[k] == kTeethLowerSlot) tw[static_cast<std::size_t>(j) * 2 + 1] += w;
 									if (bi[k] >= 2 && bi[k] <= 4 && std::isfinite(pos.x) && std::isfinite(pos.y) && std::isfinite(pos.z)) { cs[bi[k] - 2] += pos * w; cw[bi[k] - 2] += w; }
 								}
 								jw[j] = tot > 0.0f ? jaw / tot : 0.0f;
+								if (tot > 0.0f) { tw[static_cast<std::size_t>(j) * 2] /= tot; tw[static_cast<std::size_t>(j) * 2 + 1] /= tot; }
 							}
 							int got = 0;
 							for (int k = 0; k < 3; ++k)
@@ -6353,8 +6364,14 @@ namespace
 							if (r.mawJawW.size() != jw.size() && Config::get().debugLog)
 								logs::info("DeepFit: {} - {} of its {} vertices on his jaw nodes", geo->name.c_str() ? geo->name.c_str() : "?",
 									std::count_if(jw.begin(), jw.end(), [](float x) { return x > 0.5f; }), jw.size());
+							if (Config::get().debugLog) {
+								int up = 0, low = 0;
+								for (std::size_t j = 0; j + 1 < tw.size(); j += 2) { up += tw[j] > 0.05f; low += tw[j + 1] > 0.05f; }
+								logs::info("DeepFit: {} - {} of its vertices on its upper teeth, {} on its lower teeth (its gums)", geo->name.c_str() ? geo->name.c_str() : "?", up, low);
+							}
 							r.mawJawW.swap(jw);
 							r.mawNodeW.swap(nw);
+							r.mawTeethW.swap(tw);
 						}
 					}
 			}
@@ -12996,7 +13013,7 @@ namespace
 		return found;
 	}
 	bool buildLipShapes(const std::string& tri, const int lm[4], std::string& extOut, float& widthOut);   // (below)
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw = nullptr, const std::vector<float>* mawJawW = nullptr, const NiPoint3* jawNodeRest = nullptr, const std::vector<float>* mawNodeW = nullptr);   // (below)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw = nullptr, const std::vector<float>* mawJawW = nullptr, const NiPoint3* jawNodeRest = nullptr, const std::vector<float>* mawNodeW = nullptr, const std::vector<float>* mawTeethW = nullptr);   // (below)
 	// 1.2.16z: DeepFit's maw lining on him now (its .tri; "" none) - not its teeth or tongue
 	std::string mawTriOf(Actor* act)
 	{
@@ -13075,7 +13092,7 @@ namespace
 						if (lm2.find("maw") != std::string::npos && lm2.find("teeth") == std::string::npos && lm2.find("tongue") == std::string::npos)
 							mawTri = lm2;
 					}
-		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri, nullptr, r.mawJawW.empty() ? nullptr : &r.mawJawW, r.mawJawNodeOk ? r.mawJawNodeRest : nullptr, r.mawNodeW.empty() ? nullptr : &r.mawNodeW);
+		const bool  ok = buildRingShapes(tri, lm, made, info, rigTri, mawTri, nullptr, r.mawJawW.empty() ? nullptr : &r.mawJawW, r.mawJawNodeOk ? r.mawJawNodeRest : nullptr, r.mawNodeW.empty() ? nullptr : &r.mawNodeW, r.mawTeethW.empty() ? nullptr : &r.mawTeethW);
 		const bool byWidth = mouthType < 0;
 		if (byWidth) mouthType = info.halfWidth * 2.0f > 7.0f ? 2 : info.halfWidth * 2.0f > 4.5f ? 1 : 0;
 		info.snout = mouthType == 2;
@@ -13625,7 +13642,7 @@ namespace
 
 	float yMaxAll(const TriFull& t) { float m = -1e9f; for (int i = 0; i < t.nv; ++i) m = std::max(m, t.base[i].y); return m; }
 
-	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw, const std::vector<float>* mawJawW, const NiPoint3* jawNodeRest, const std::vector<float>* mawNodeW)
+	bool buildRingShapes(const std::string& tri, const int lm[4], std::string& extOut, RingInfo& info, const std::string& rigTri, const std::string& mawTri, const NiTransform* faceToMaw, const std::vector<float>* mawJawW, const NiPoint3* jawNodeRest, const std::vector<float>* mawNodeW, const std::vector<float>* mawTeethW)
 	{
 		TriFull t;
 		static const std::vector<std::string> none;
@@ -13816,7 +13833,15 @@ namespace
 					return l;
 				};
 				(void)arc2;
-				const float hx0 = loc(P[hu.front()]).x, hx1 = loc(P[hu.back()]).x;   // (round the ring by how far across, as his lips' line)
+				// z50: across his lips' line's own span (corner to corner), not the hole's - the hole behind his lips is narrower, and
+				// its ends were laid at his corners: down at corner height at a unit and a half across, while his lips' line there
+				// rode the shaft's sides - his upper lip came out a C, its sides cut straight down to his corners through the shaft
+				float hx0 = loc(P[hu.front()]).x, hx1 = loc(P[hu.back()]).x;
+				if (!info.edge.empty()) {
+					float lx0 = 1e9f, lx1 = -1e9f;
+					for (int v : info.edge) { lx0 = std::min(lx0, loc(P[v]).x); lx1 = std::max(lx1, loc(P[v]).x); }
+					if (lx1 - lx0 > 0.5f) { hx0 = lx0; hx1 = lx1; }
+				}
 				auto across = [&](int v) { return std::clamp((loc(P[v]).x - hx0) / std::max(hx1 - hx0, 1e-3f), 0.0f, 1.0f); };
 				std::unordered_set<int> have(info.edge.begin(), info.edge.end());
 				for (std::size_t i = 0; i < hu.size(); ++i)
@@ -14286,7 +14311,21 @@ namespace
 					// his lower lip) - so it goes with them and the lower teeth as one piece. z41/z48 gave it his face's jaw move
 					// at the nearest face point instead: the lower gums came off the teeth
 					const NiPoint3 dFm = (*jaw)[lm[1]];
+					// z51: its gums - the parts on its upper / lower teeth bones. They go with the teeth and nothing else: given his
+					// lips' and face's moves as well, they were dragged out with his lips away from the teeth ("the jelly mouth")
+					const bool teethOk = mawTeethW && static_cast<int>(mawTeethW->size()) == 2 * mt.nv;
+					auto gumUp = [&](int i) { return teethOk ? std::clamp((*mawTeethW)[static_cast<std::size_t>(i) * 2] * 2.0f, 0.0f, 1.0f) : 0.0f; };
+					auto gumLow = [&](int i) { return teethOk ? std::clamp((*mawTeethW)[static_cast<std::size_t>(i) * 2 + 1] * 2.0f, 0.0f, 1.0f) : 0.0f; };
+					auto gumOf = [&](int i) { return std::min(1.0f, gumUp(i) + gumLow(i)); };
 					auto nodeK = [&](int i, float& k) {
+						if (skOk && teethOk && (*mawTeethW)[static_cast<std::size_t>(i) * 2 + 1] > 0.05f) {   // z51: on the lower teeth: as they go (the front node)
+							float ws = 0.0f, ks = 0.0f;
+							if (mawNodeW && static_cast<int>(mawNodeW->size()) == 3 * mt.nv)
+								for (int n = 0; n < 3; ++n) { const float wn = (*mawNodeW)[static_cast<std::size_t>(i) * 3 + n]; ws += wn; ks += wn * skN[n]; }
+							const float wt = (*mawTeethW)[static_cast<std::size_t>(i) * 2 + 1];
+							k = (ks + wt * skN[0]) / (ws + wt);
+							return true;
+						}
 						if (!skOk || !mawNodeW || static_cast<int>(mawNodeW->size()) != 3 * mt.nv)
 							return false;
 						float ws = 0.0f, ks = 0.0f;
@@ -14335,6 +14374,7 @@ namespace
 									fd = ((*mawJawW)[i] > 0.05f ? hingeK(i) : fade[i]) * (1.0f - (*mawJawW)[i]);
 								}   // (z41: a part on the jaw nodes gets the rest of the jaw's move wherever it is - the lower gums came off the teeth)
 							}
+							fd *= 1.0f - (name == "DF_RingJawDrop" ? gumUp(i) : gumOf(i));   // z51: (its gums: with their teeth only)
 							for (auto& [v, w] : nearW[i]) md[i] += toMaw(d[v]) * (w * fd);
 						}
 						ms.emplace_back(name, std::move(md));
@@ -14359,7 +14399,7 @@ namespace
 									md[i] += toMaw(dFm * nk) * (1.0f - (*mawJawW)[i]);
 									continue;
 								}
-								const float fd = jawFree ? ((*mawJawW)[i] > 0.05f ? hingeK(i) : fade[i]) * (1.0f - (*mawJawW)[i]) : 1.0f - t * t * (3.0f - 2.0f * t);   // (z41: as above)
+								const float fd = (jawFree ? ((*mawJawW)[i] > 0.05f ? hingeK(i) : fade[i]) * (1.0f - (*mawJawW)[i]) : 1.0f - t * t * (3.0f - 2.0f * t)) * (1.0f - gumUp(i));   // (z41: as above; z51: not its upper gums)
 								for (auto& [v, w] : nearW[i]) md[i] += toMaw((*jaw)[v]) * (w * fd);
 							}
 						}
@@ -14368,7 +14408,7 @@ namespace
 					if (static_cast<int>(widCopy.size()) == nv) {
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
 						for (int i = 0; i < mt.nv; ++i)
-							if (nearV[i] >= 0) for (auto& [v, w] : nearW[i]) md[i] += toMaw(widCopy[v]) * (w * fade[i]);
+							if (nearV[i] >= 0) for (auto& [v, w] : nearW[i]) md[i] += toMaw(widCopy[v]) * (w * fade[i] * (1.0f - gumOf(i)));   // (z51: not its gums)
 						ms.emplace_back("PPA_LipWiden", std::move(md));
 					}
 					std::vector<char> mb = mt.geo;
