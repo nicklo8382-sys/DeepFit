@@ -976,12 +976,8 @@ namespace DeepFit::Menu
 			}
 			ch |= Check("Open to the shaft's real thickness", &c.lipsAlongShaft);
 			Help("The mouth opens to the shaft measured straight across it. Off: measured straight up and down his face, so a shaft going in at an angle opens it wider (as before 0.4.1).");
-			ch |= Check("Follow PPA's aim into his mouth", &c.followAim);
-			Help("PPA bends the partner's schlong into his mouth after DeepFit has read where the animation put it. When an animation leaves it a few units off (under his chin), the mouth stayed shut although on screen it was in. On: a shaft whose line passes close by his lips is turned onto them, the way PPA aims it.");
-			if (c.followAim) {
-				ch |= Slider("Aim when it passes within", &c.aimRadius, 2.0f, 40.0f, "%.1f units of his lips");
-				ch |= Slider("Turn it at most", &c.aimMaxDeg, 5.0f, 90.0f, "%.0f degrees");
-			}
+			// (z53: "Follow PPA's aim into his mouth" removed - the shaft is read where PPA draws it; turned onto the middle of his lips
+			// as well, it was read too high and his lips stood off it)
 			Section("Head alignment");   // 1.2.16
 			ch |= Check("Turn his head to meet the shaft", &c.headAim);
 			ImGuiMCP::SameLine();
