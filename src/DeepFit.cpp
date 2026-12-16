@@ -9636,12 +9636,13 @@ namespace
 		std::vector<float>                 rad;
 		NiPoint3                           mouthC;
 		NiPoint3                           up{ 0, 0, 1 };   // z45: his face's up (world)
-		float                              upperReach = 0.0f;
+		float                              upperReach = 0.0f, upperClear = 0.0f;
 		float                              pad = 0, maxPush = 3, grip = 0, gripDist = 1, shift = 0, drag = 0, ripple = 0, lead = 1, thick = 1;
 		double                             published = 0.0;
 		bool                               on = false;
 		// the pass's own
 		std::vector<NiPoint3>              prevNode;
+		std::vector<NiPoint3>              leadV;   // z49: its motion per frame (from the last snapshot that changed)
 		double                             prevAt = 0.0;
 		float                              prevS = 0.0f, sVel = 0.0f, dragX = 0.0f, dragV = 0.0f;
 		bool                               haveS = false;
@@ -9853,6 +9854,7 @@ namespace
 		w.lead = c.wrapLead;
 		w.thick = c.wrapThick;
 		w.upperReach = c.wrapUpperReach;
+		w.upperClear = Config::get().ringOn ? std::clamp(c.ringUpperClear, 0.0f, 2.0f) + 0.3f : 0.0f;   // (no ring: nothing keeps it up)
 		w.up = r.fz;
 		w.published = steadyNow();
 		w.on = true;
@@ -9913,10 +9915,21 @@ namespace
 		// read ahead by its motion since the last pass (it is a frame old)
 		const float dt = static_cast<float>(std::clamp(now - w.prevAt, 0.0, 0.1));
 		const bool  moving = w.prevNode.size() == m + 1 && now - w.prevAt < 0.1;
+		// (z49: its motion kept from frame to frame - the pass runs twice a frame on the same snapshot, and the second pass read
+		// no motion at all and wrote his face with no read-ahead: that one is what was drawn)
+		bool changed = !moving;
+		if (moving)
+			for (std::size_t b = 0; b <= m && !changed; ++b)
+				changed = !samePt(P[b], w.prevNode[b]);
+		if (!moving || w.leadV.size() != m + 1)
+			w.leadV.assign(m + 1, NiPoint3(0, 0, 0));
+		else if (changed)
+			for (std::size_t b = 0; b <= m; ++b)
+				w.leadV[b] = P[b] - w.prevNode[b];
 		std::vector<NiPoint3> raw = P;
-		if (moving && w.lead > 0.0f)
+		if (w.lead > 0.0f)
 			for (std::size_t b = 0; b <= m; ++b) {
-				NiPoint3    dv = (P[b] - w.prevNode[b]) * w.lead;
+				NiPoint3    dv = w.leadV[b] * w.lead;
 				const float l = len(dv);
 				if (l > 3.0f)
 					dv = dv * (3.0f / l);
@@ -10095,7 +10108,10 @@ namespace
 					if (ml > 1e-6f) { outN[k] = mo * (1.0f / ml); outD[k] = pen * f * ml; }
 				}
 			} else if (pen <= 0.0f && s.grip > 0.0f && w.grip > 0.0f && -pen < w.gripDist) {   // his lips' line off it: onto it
-				const float gap = -pen;
+				// z49: his upper lip's line only down to where the ring keeps it (its red hangs below the line) - pulled right onto
+				// the shaft, the middle of his upper lip folded down over it
+				const float upK0 = std::clamp((dot(outDir, w.up) - 0.2f) / 0.4f, 0.0f, 1.0f);
+				const float gap = std::max(0.0f, -pen - w.upperClear * upK0);
 				const float kk = w.grip * s.grip * std::clamp((w.gripDist - gap) / 0.3f, 0.0f, 1.0f);
 				move = outDir * (-gap * kk);
 				contact = kk;
@@ -14233,6 +14249,8 @@ namespace
 								yMaxAll(mt) - nodeAt[0].y, yMaxAll(mt) - nodeAt[1].y, yMaxAll(mt) - nodeAt[2].y);
 					}
 					if (nodeAtOk) jawNodeRest = nodeAt;
+					float skN[3] = { 1.0f, 1.0f, 1.0f };   // z49: each jaw node's share of his jaw's move at his lower lip (kept for the lining below)
+					bool  skOk = false;
 					if (jawNodeRest) {
 						// z31: each jaw node goes the way his jaw swings it - his lower lip's front as his face's jaw shape moves it,
 						// less the further back the node sits (his jaw turns about its hinge, far behind his lips: about twice his
@@ -14246,6 +14264,8 @@ namespace
 						for (int k = 0; k < 3; ++k) {
 							const float back = std::max(0.0f, (lipF - jawNodeRest[k]).Dot(Y) - 1.0f);   // how far behind his lower lip's front (past its first unit)
 							const float sk = std::clamp(1.0f - back / hinge, 0.15f, 1.0f);
+							skN[k] = sk;
+							skOk = true;
 							const NiPoint3 d = dF * sk;
 							info.jawNode[k] = NiPoint3(d.Dot(X), d.Dot(Y), d.Dot(Z));
 							told += std::format("{}{:.2f} ({:.1f} back, x{:.2f})", k ? " / " : "", -info.jawNode[k].z, back, sk);
@@ -14262,6 +14282,24 @@ namespace
 						const float back = std::max(0.0f, (lipFm - mt.base[i]).Dot(Y) - 1.0f);
 						return std::clamp(1.0f - back / hingeM, 0.15f, 1.0f);
 					};
+					// z49: the part on the jaw nodes gets the rest of the very move its nodes make (their blend of his jaw's move at
+					// his lower lip) - so it goes with them and the lower teeth as one piece. z41/z48 gave it his face's jaw move
+					// at the nearest face point instead: the lower gums came off the teeth
+					const NiPoint3 dFm = (*jaw)[lm[1]];
+					auto nodeK = [&](int i, float& k) {
+						if (!skOk || !mawNodeW || static_cast<int>(mawNodeW->size()) != 3 * mt.nv)
+							return false;
+						float ws = 0.0f, ks = 0.0f;
+						for (int n = 0; n < 3; ++n) {
+							const float wn = (*mawNodeW)[static_cast<std::size_t>(i) * 3 + n];
+							ws += wn;
+							ks += wn * skN[n];
+						}
+						if (ws < 0.05f)
+							return false;
+						k = ks / ws;
+						return true;
+					};
 					std::vector<std::pair<std::string, std::vector<NiPoint3>>> ms;
 					for (auto& [name, d] : shapes) {
 						// (1.2.16z: his lip shapes - fullness, press, drag, roll - move his lips alone: only the lining right at them
@@ -14272,6 +14310,13 @@ namespace
 						const bool lipOnly = !name.starts_with("DF_Ring") || name == "DF_RingJawDrop";
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
 						for (int i = 0; i < mt.nv; ++i) {
+							if (name == "DF_RingJawDrop" && jawFree && (*mawJawW)[i] > 0.05f) {   // z49: (deep in as well - past 4 units from his face it got none, and tore off its neighbours)
+								float nk0 = 0.0f;
+								if (nodeK(i, nk0)) {
+									md[i] += toMaw(Z * (dFm * nk0).Dot(Z)) * (1.0f - (*mawJawW)[i]);
+									continue;
+								}
+							}
 							if (nearV[i] < 0) continue;
 							float fd = fade[i];
 							if (lipOnly) {
@@ -14281,7 +14326,14 @@ namespace
 								const bool jawish = name == "DF_RingJawDrop";
 								const float t = jawish ? (jawFree ? 0.0f : std::clamp((bd - 0.4f) / 0.8f, 0.0f, 1.0f)) : std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
 								fd = 1.0f - t * t * (3.0f - 2.0f * t);
-								if (jawish && jawFree) fd = ((*mawJawW)[i] > 0.05f ? hingeK(i) : fade[i]) * (1.0f - (*mawJawW)[i]);   // (z41: a part on the jaw nodes gets the rest of the jaw's move wherever it is - the lower gums came off the teeth)
+								if (jawish && jawFree) {
+									float nk = 0.0f;
+									if ((*mawJawW)[i] > 0.05f && nodeK(i, nk)) {   // z49: as its nodes drop past the full swing
+										md[i] += toMaw(Z * (dFm * nk).Dot(Z)) * (1.0f - (*mawJawW)[i]);
+										continue;
+									}
+									fd = ((*mawJawW)[i] > 0.05f ? hingeK(i) : fade[i]) * (1.0f - (*mawJawW)[i]);
+								}   // (z41: a part on the jaw nodes gets the rest of the jaw's move wherever it is - the lower gums came off the teeth)
 							}
 							for (auto& [v, w] : nearW[i]) md[i] += toMaw(d[v]) * (w * fd);
 						}
@@ -14292,15 +14344,25 @@ namespace
 					// (and his jaw shape near his lips - the inside of his lips went down with his jaw only as far as its rim nodes took it)
 					{
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
-						for (int i = 0; i < mt.nv; ++i)
+						for (int i = 0; i < mt.nv; ++i) {
+							if (float nk0 = 0.0f; jawFree && (*mawJawW)[i] > 0.05f && nodeK(i, nk0)) {   // z49: (deep in as well)
+								md[i] += toMaw(dFm * nk0) * (1.0f - (*mawJawW)[i]);
+								continue;
+							}
 							if (nearV[i] >= 0) {
 								// (1.2.16z: right at his lips only - deeper in, the jaw nodes take it down; both, and it dropped twice as far)
 								const float bd = (mt.base[i] - Pm[nearV[i]]).Length();
 								const float t = std::clamp((bd - 0.4f) / 0.8f, 0.0f, 1.0f);   // (as the jaw's drop above - 1.2.16z: to 1.2, not 2: his lower gums ride the jaw nodes and floated up off them with both)
 								// (1.2.16z: with the lining's own jaw weights known - what the jaw nodes don't carry, as far as the ring's own reach)
+								float nk = 0.0f;
+								if (jawFree && (*mawJawW)[i] > 0.05f && nodeK(i, nk)) {   // z49: as its nodes go
+									md[i] += toMaw(dFm * nk) * (1.0f - (*mawJawW)[i]);
+									continue;
+								}
 								const float fd = jawFree ? ((*mawJawW)[i] > 0.05f ? hingeK(i) : fade[i]) * (1.0f - (*mawJawW)[i]) : 1.0f - t * t * (3.0f - 2.0f * t);   // (z41: as above)
 								for (auto& [v, w] : nearW[i]) md[i] += toMaw((*jaw)[v]) * (w * fd);
 							}
+						}
 						ms.emplace_back("PPA_JawWide", std::move(md));
 					}
 					if (static_cast<int>(widCopy.size()) == nv) {
