@@ -3224,7 +3224,8 @@ namespace
 			// it, and not more than half a unit off it (the outline read 2 units over a shaft going in at a slant: his upper lip
 			// stood off it and his lips never closed round it)
 			if (mT > mB + 0.5f && mT - mB < 2.0f * Rz + 3.0f) {
-				const float t = std::clamp(cz + Rz, mT + 0.05f, mT + 0.5f), b = std::clamp(cz - Rz, mB - 0.5f, mB - 0.05f);
+				// (z54: his lower lip at most 0.15 under the shaft - 0.5 left it hanging under it with a gap; the log read 0.46 every time)
+				const float t = std::clamp(cz + Rz, mT + 0.05f, mT + 0.5f), b = std::clamp(cz - Rz, mB - 0.15f, mB - 0.02f);
 				cz = 0.5f * (t + b);
 				Rz = 0.5f * (t - b);
 			}
@@ -9674,6 +9675,7 @@ namespace
 		NiPointer<BSGeometry>              teeth;   // z53: its teeth - its gums welded to them
 		std::vector<GumLink>               gums;
 		int                                gumMoved = 0;
+		std::vector<float>                 binExcS;   // z54
 		float                              gumMost = 0.0f;
 		NiPointer<NiAVObject>              headNode;
 		NiPoint3                           mouthLocal, fwdLocal, upLocal;   // (his mouth's middle and axes in his head bone's space)
@@ -9790,6 +9792,27 @@ namespace
 
 	// his face's vertices near his mouth (once a face), with their skin and how near his lips' meeting line each is
 	std::string mawTriOf(Actor* act);   // (below)
+	// z54: where a vertex of a skinned mesh is drawn now, and how a move in its mesh moves it in the world (A)
+	bool skinnedNow(BSGeometry* g, const NiPoint3& meshP, const LmSkin& k, NiPoint3& X, NiMatrix3& A)
+	{
+		auto* si = g ? g->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		auto* sd = si ? si->skinData.get() : nullptr;
+		if (!sd || !si->bones || !sd->boneData || !k.ok)
+			return false;
+		X = NiPoint3(0, 0, 0);
+		for (auto& row : A.entry) for (float& e : row) e = 0.0f;
+		float wt = 0.0f;
+		for (int c = 0; c < 4; ++c) {
+			const std::uint16_t b = k.bone[c];
+			if (k.w[c] <= 0.0f || b >= sd->bones || !si->bones[b]) continue;
+			const NiTransform& bw = (si->boneWorldTransforms && si->boneWorldTransforms[b]) ? *si->boneWorldTransforms[b] : si->bones[b]->world;
+			const NiTransform  M = bw * sd->boneData[b].skinToBone;
+			X += (M * meshP) * k.w[c];
+			for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) A.entry[i][j] += M.rotate.entry[i][j] * M.scale * k.w[c];
+			wt += k.w[c];
+		}
+		return wt > 0.5f;
+	}
 	void wrapSelect(Receiver& r, WrapState& w, const Config& c)
 	{
 		std::vector<NiPoint3> v;
@@ -9997,9 +10020,35 @@ namespace
 						gl.g = std::clamp(1.0f - (bd - 0.35f) / 0.5f, 0.0f, 1.0f);
 						if (gl.g > 0.0f && vertSkin(tg, gl.t, tl, gl.tk)) w.gums.push_back(gl);
 					}
+					// z54: each gum's place by its tooth taken from where both are drawn now (as his mouth starts to open), in the
+					// tooth's own frame - from the .tri files it read 4 units off on this mouth (its files and the game's meshes do
+					// not sit in the same place), and the gums were thrown 4 units every frame
+					{
+						std::vector<NiPoint3> gv, tv2;
+						int bad = 0;
+						std::vector<float> errs;
+						if (dynVerts(w.maw.get(), gv) && dynVerts(tg, tv2)) {
+							std::vector<WrapState::GumLink> kept;
+							for (auto& gl : w.gums) {
+								const auto& ms = w.mawSel[static_cast<std::size_t>(gl.sel)];
+								if (ms.i >= gv.size() || gl.t >= tv2.size()) { ++bad; continue; }
+								NiPoint3 Xg, Xt; NiMatrix3 Ag, At, Ati;
+								if (!skinnedNow(w.maw.get(), gv[ms.i], ms.k, Xg, Ag) || !skinnedNow(tg, tv2[gl.t], gl.tk, Xt, At) || !inv3(At, Ati)) { ++bad; continue; }
+								const NiPoint3 offNow = Ati * (Xg - Xt);
+								errs.push_back(len(offNow - gl.off));
+								if (len(Xg - Xt) > 1.5f) { ++bad; continue; }   // (not right by its tooth now - left alone)
+								gl.off = offNow;
+								kept.push_back(gl);
+							}
+							w.gums.swap(kept);
+						} else
+							w.gums.clear();
+						float med = 0.0f;
+						if (!errs.empty()) { std::nth_element(errs.begin(), errs.begin() + errs.size() / 2, errs.end()); med = errs[errs.size() / 2]; }
+						if (Config::get().debugLog)
+							logs::info("DeepFit: shaft wrap - its gums: {} points welded to its teeth ({}; {} left alone; its files sat {:.2f} off the game's meshes)", w.gums.size(), tg->name.c_str(), bad, med);
+					}
 					w.teeth.reset(tg);
-					if (Config::get().debugLog)
-						logs::info("DeepFit: shaft wrap - its gums: {} points welded to its teeth ({})", w.gums.size(), tg->name.c_str());
 					break;
 				}
 	}
@@ -10405,6 +10454,7 @@ namespace
 				mawAi.resize(nM);
 				mawOk.assign(nM, 0);
 				std::vector<float> exc(nM, 0.0f), binExc(kA * kD, 0.0f);
+				if (w.binExcS.size() != static_cast<std::size_t>(kA * kD)) w.binExcS.assign(kA * kD, 0.0f);
 				std::vector<int>   mb(nM, -1);
 				std::vector<NiPoint3> mdir(nM);
 				{
@@ -10440,6 +10490,12 @@ namespace
 						exc[j] = e; mb[j] = b; mdir[j] = dir;
 						binExc[b] = std::max(binExc[b], e);
 					}
+				}
+				// (z54: eased over time - read frame by frame, his cheeks jiggled as the inside of his mouth moved past part edges)
+				for (int b = 0; b < kA * kD; ++b) {
+					const float tau = binExc[b] > w.binExcS[b] ? 0.08f : 0.4f;
+					w.binExcS[b] += (binExc[b] - w.binExcS[b]) * (1.0f - std::exp(-dt / tau));
+					binExc[b] = w.binExcS[b];
 				}
 				// his cheeks and jaw out over it (at most "cheeks cover ...")
 				const float cmax = std::clamp(w.cheekMax, 0.0f, 2.0f);
