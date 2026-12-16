@@ -760,6 +760,8 @@ namespace DeepFit::Menu
 				Help("How much the dragged lips spring back past where they sit when the shaft turns round. 0 = they settle without any bounce.");
 				ch |= Slider("Wrap: upper lip reaches out along it", &c.wrapUpperReach, 0.0f, 2.0f, "%.2f units");   // z45
 				Help("Where his upper lip touches the shaft it is drawn this far out of his mouth along it - a fuller upper lip over a thick one, most of all near its base. 0 = off.");
+				ch |= Slider("Wrap: cheeks cover the inside of his mouth", &c.wrapCheek, 0.0f, 2.0f, "%.2f units");   // z52
+				Help("Where the inside of his mouth would show through his cheeks or jaw, they swell out over it - this far at most (a filled cheek, not a swollen face); past it the inside of his mouth is pulled in instead. 0 = it is only pulled in.");
 				ch |= Slider("Wrap: slide the shaft's shape", &c.wrapShift, -3.0f, 3.0f, "%.2f units");
 				Help("The shaft's learned thickness moved along it - forward (towards the tip) the lips meet a bulge or flare sooner, back later.");
 				ch |= Slider("Wrap: shaft thickness", &c.wrapThick, 0.5f, 1.5f, "x%.2f");
