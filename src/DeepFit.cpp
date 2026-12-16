@@ -9625,6 +9625,7 @@ namespace
 	{
 		NiPointer<BSGeometry>              geo;   // his face
 		std::vector<WrapSel>               sel;
+		std::vector<std::vector<int>>      nbr;   // z47: each one's neighbours on his face (its triangles), in sel
 		float                              selReach = 0.0f;
 		// the tube (from the frame)
 		std::vector<NiPointer<NiAVObject>> bones;
@@ -9769,6 +9770,36 @@ namespace
 		if (Config::get().debugLog)
 			logs::info("DeepFit: shaft wrap - his face ({}): {} vertices within {:.1f} of his mouth watched, {} along his lips' meeting line, {} his mouth's lining (not pushed){} (skin read {})",
 				r.beardHead.tri, w.sel.size(), c.wrapReach, onLine, lining, haveLm ? "" : " - his lip points were not found, so nothing is gripped", local ? "by part" : "as one list");
+		// z47: his face's triangles between them - each move is smoothed with its neighbours' (moved one by one, his lips tore
+		// and single vertices shot out in spikes)
+		w.nbr.assign(w.sel.size(), {});
+		std::unordered_map<std::uint32_t, int> at;
+		for (std::size_t k = 0; k < w.sel.size(); ++k)
+			at[w.sel[k].i] = static_cast<int>(k);
+		int links = 0;
+		auto* si = g->GetGeometryRuntimeData().skinInstance.get();
+		auto* sp = si ? si->skinPartition.get() : nullptr;
+		if (sp)
+			for (std::uint32_t q = 0; q < sp->numPartitions; ++q) {
+				auto&                pp = sp->partitions[q];
+				const std::uint16_t* idx = (pp.buffData && pp.buffData->rawIndexData) ? pp.buffData->rawIndexData : pp.triList;
+				if (!idx)
+					continue;
+				for (std::uint32_t t = 0; t + 2 < static_cast<std::uint32_t>(pp.triangles) * 3u; t += 3)
+					for (int e = 0; e < 3; ++e) {
+						auto a = at.find(idx[t + e]), b = at.find(idx[t + (e + 1) % 3]);
+						if (a == at.end() || b == at.end())
+							continue;
+						auto& na = w.nbr[a->second];
+						if (std::find(na.begin(), na.end(), b->second) == na.end()) {
+							na.push_back(b->second);
+							w.nbr[b->second].push_back(a->second);
+							++links;
+						}
+					}
+			}
+		if (Config::get().debugLog)
+			logs::info("DeepFit: shaft wrap - his face: {} links between them (for smoothing){}", links, links ? "" : " - none found: each moves alone");
 	}
 
 	// the frame's part: the tube and settings handed to the pass (or it is told to put his face back)
@@ -10001,8 +10032,15 @@ namespace
 		if (rd.frameCount != w.lastFc)
 			++w.fcChanged;
 		w.lastFc = rd.frameCount;
-		bool rewrote = false;
-		for (auto& s : w.sel) {
+		bool              rewrote = false;
+		const std::size_t nS = w.sel.size();
+		std::vector<NiPoint3>  want(nS, NiPoint3(0, 0, 0));
+		std::vector<NiMatrix3> Ainv(nS);
+		std::vector<char>      okA(nS, 0), hard(nS, 0);
+		std::vector<NiPoint3>  outN(nS, NiPoint3(0, 0, 0));   // (a pushed one's way out, its mesh)
+		std::vector<float>     outD(nS, 0.0f);                 // (... and how far it must go)
+		for (std::size_t k = 0; k < nS; ++k) {
+			auto& s = w.sel[k];
 			if (s.i >= nv || !s.k.ok)
 				continue;
 			float*         q = v + static_cast<std::size_t>(s.i) * 4;
@@ -10012,70 +10050,100 @@ namespace
 					rewrote = true;
 				s.base = cur;
 			}
-			NiPoint3 out = s.base;
-			bool     eased = false;
-			if (nearM) {
-				// where it is drawn, and how a move in the world moves it in its mesh
-				NiPoint3  X(0, 0, 0);
-				NiMatrix3 A;
-				for (auto& row : A.entry)
-					for (float& e : row) e = 0.0f;
-				float wt = 0.0f;
-				for (int c = 0; c < 4; ++c) {
-					const std::uint16_t b = s.k.bone[c];
-					if (s.k.w[c] <= 0.0f || b >= nb || !okM[b])
-						continue;
-					const NiTransform& Mb = M[b];
-					X += (Mb * s.base) * s.k.w[c];
-					for (int i = 0; i < 3; ++i)
-						for (int j = 0; j < 3; ++j)
-							A.entry[i][j] += Mb.rotate.entry[i][j] * Mb.scale * s.k.w[c];
-					wt += s.k.w[c];
-				}
-				if (wt > 0.5f) {
-					NiPoint3    at, along;
-					float       rad = 0.0f, sAt = 0.0f;
-					const float dist = tube(X, at, along, rad, sAt);
-					NiPoint3    move(0, 0, 0);
-					float       contact = 0.0f;
-					if (dist > 1e-4f) {
-						const NiPoint3 outDir = (X - at) * (1.0f / dist);
-						const float    pen = rad + w.pad - dist;
-						if (pen > 0.0f && s.push > 0.0f) {   // inside it: out onto it
-							const float f = s.push * (pen <= w.maxPush ? 1.0f : std::clamp(1.0f - (pen - w.maxPush) / w.maxPush, 0.0f, 1.0f));
-							move = outDir * (pen * f);
-							contact = f;
-							if (f > 0.0f) {
-								++w.pushed;
-								w.deepest = std::max(w.deepest, pen);
-							}
-						} else if (pen <= 0.0f && s.grip > 0.0f && w.grip > 0.0f && -pen < w.gripDist) {   // his lips' line just off it: onto it
-							// z46: held right onto it (his lips never leave it) - a lip further off than the reach let go of gently
-							const float gap = -pen;
-							const float k = w.grip * s.grip * std::clamp((w.gripDist - gap) / 0.3f, 0.0f, 1.0f);
-							move = outDir * (-gap * k);
-							contact = k;
-							++w.gripped;
-						}
-					}
-					// z45: his upper lip reaches out along the shaft (out of his mouth), the line most
-					if (contact > 0.0f && w.upperReach > 0.0f && dist > 1e-4f)
-						if (const float upK = std::clamp((dot((X - at) * (1.0f / dist), w.up) - 0.2f) / 0.4f, 0.0f, 1.0f); upK > 0.0f)
-							move += along * (-w.upperReach * contact * upK * (0.4f + 0.6f * s.grip));
-					if (contact > 0.0f && std::fabs(w.dragX) > 1e-3f)
-						move += along * (w.dragX * contact * (0.4f + 0.6f * s.grip));
-					NiMatrix3 Ai;
-					NiPoint3  want(0, 0, 0);
-					if (len(move) > 1e-4f && inv3(A, Ai))
-						want = Ai * move;
-					// z46: eased onto it (out quickly, back slowly) - it jumped a frame at a time and the lips stretched too fast
-					const float tau = dot(want, want) > dot(s.disp, s.disp) ? 0.02f : 0.12f;
-					s.disp += (want - s.disp) * (1.0f - std::exp(-dt / tau));
-					out = s.base + s.disp;
-					eased = true;
-				}
+			if (!nearM)
+				continue;
+			// where it is drawn, and how a move in the world moves it in its mesh
+			NiPoint3  X(0, 0, 0);
+			NiMatrix3 A;
+			for (auto& row : A.entry)
+				for (float& e : row) e = 0.0f;
+			float wt = 0.0f;
+			for (int c = 0; c < 4; ++c) {
+				const std::uint16_t b = s.k.bone[c];
+				if (s.k.w[c] <= 0.0f || b >= nb || !okM[b])
+					continue;
+				const NiTransform& Mb = M[b];
+				X += (Mb * s.base) * s.k.w[c];
+				for (int i2 = 0; i2 < 3; ++i2)
+					for (int j2 = 0; j2 < 3; ++j2)
+						A.entry[i2][j2] += Mb.rotate.entry[i2][j2] * Mb.scale * s.k.w[c];
+				wt += s.k.w[c];
 			}
-			if (!eased)
+			if (wt <= 0.5f || !inv3(A, Ainv[k]))
+				continue;
+			okA[k] = 1;
+			NiPoint3    at, along;
+			float       rad = 0.0f, sAt = 0.0f;
+			const float dist = tube(X, at, along, rad, sAt);
+			// z47: only the shaft where it passes his lips (his base or tip further along it pulled single lip vertices out to it)
+			if (dist <= 1e-4f || std::fabs(sAt - sM) > 2.5f)
+				continue;
+			NiPoint3       move(0, 0, 0);
+			float          contact = 0.0f;
+			const NiPoint3 outDir = (X - at) * (1.0f / dist);
+			const float    pen = rad + w.pad - dist;
+			if (pen > 0.0f && s.push > 0.0f) {   // inside it: out onto it
+				const float f = s.push * (pen <= w.maxPush ? 1.0f : std::clamp(1.0f - (pen - w.maxPush) / w.maxPush, 0.0f, 1.0f));
+				move = outDir * (pen * f);
+				contact = f;
+				if (f > 0.0f) {
+					++w.pushed;
+					w.deepest = std::max(w.deepest, pen);
+					hard[k] = 1;
+					const NiPoint3 mo = Ainv[k] * outDir;
+					const float    ml = len(mo);
+					if (ml > 1e-6f) { outN[k] = mo * (1.0f / ml); outD[k] = pen * f * ml; }
+				}
+			} else if (pen <= 0.0f && s.grip > 0.0f && w.grip > 0.0f && -pen < w.gripDist) {   // his lips' line off it: onto it
+				const float gap = -pen;
+				const float kk = w.grip * s.grip * std::clamp((w.gripDist - gap) / 0.3f, 0.0f, 1.0f);
+				move = outDir * (-gap * kk);
+				contact = kk;
+				++w.gripped;
+			}
+			// z45: his upper lip reaches out along the shaft (out of his mouth)
+			if (contact > 0.0f && w.upperReach > 0.0f)
+				if (const float upK = std::clamp((dot(outDir, w.up) - 0.2f) / 0.4f, 0.0f, 1.0f); upK > 0.0f)
+					move += along * (-w.upperReach * contact * upK * (0.4f + 0.6f * s.grip));
+			if (contact > 0.0f && std::fabs(w.dragX) > 1e-3f)
+				move += along * (w.dragX * contact * (0.4f + 0.6f * s.grip));
+			want[k] = Ainv[k] * move;
+		}
+		// z47: smoothed with its neighbours (no tears, no spikes) - a pushed-out one still ends at least out of the shaft
+		if (nearM && w.nbr.size() == nS) {
+			std::vector<NiPoint3> sm2 = want, nx(nS);
+			for (int it2 = 0; it2 < 4; ++it2) {
+				for (std::size_t k = 0; k < nS; ++k) {
+					const auto& nb2 = w.nbr[k];
+					if (nb2.empty()) { nx[k] = sm2[k]; continue; }
+					NiPoint3 avg(0, 0, 0);
+					for (int o : nb2) avg += sm2[o];
+					avg = avg * (1.0f / static_cast<float>(nb2.size()));
+					nx[k] = want[k] * 0.4f + avg * 0.6f;
+				}
+				sm2.swap(nx);
+			}
+			for (std::size_t k = 0; k < nS; ++k)
+				if (hard[k]) {
+					const float d0 = dot(sm2[k], outN[k]);
+					if (d0 < outD[k])
+						sm2[k] += outN[k] * (outD[k] - d0);
+				}
+			want.swap(sm2);
+		}
+		for (std::size_t k = 0; k < nS; ++k) {
+			auto& s = w.sel[k];
+			if (s.i >= nv || !s.k.ok)
+				continue;
+			float*         q = v + static_cast<std::size_t>(s.i) * 4;
+			const NiPoint3 cur(q[0], q[1], q[2]);
+			NiPoint3       out = s.base;
+			if (nearM && okA[k]) {
+				// z46: eased onto it (out quickly, back slowly)
+				const float tau = dot(want[k], want[k]) > dot(s.disp, s.disp) ? 0.02f : 0.12f;
+				s.disp += (want[k] - s.disp) * (1.0f - std::exp(-dt / tau));
+				out = s.base + s.disp;
+			} else
 				s.disp = NiPoint3(0, 0, 0);
 			if (!samePt(out, cur)) {
 				q[0] = out.x; q[1] = out.y; q[2] = out.z;
@@ -14185,6 +14253,15 @@ namespace
 						info.jawNodeOk = true;
 						logs::info("DeepFit: lip ring - the inside of his mouth's jaw nodes go down {} with his jaw (front / middle / back; his jaw turns about a hinge {:.1f} back)", told, hinge);
 					}
+					// z48: the jaw's move given to the lining on the jaw nodes "wherever it is" (z41) - less the further back it sits,
+					// as his jaw turns about its hinge: deep in, the floor of his mouth took his lower lip's whole drop and came out
+					// under his chin and through his neck on a deep one
+					const NiPoint3 lipFm = Pm[lm[1]];
+					const float    hingeM = std::max(8.0f, 2.2f * (Pm[lm[3]] - Pm[lm[2]]).Length());
+					auto           hingeK = [&](int i) {
+						const float back = std::max(0.0f, (lipFm - mt.base[i]).Dot(Y) - 1.0f);
+						return std::clamp(1.0f - back / hingeM, 0.15f, 1.0f);
+					};
 					std::vector<std::pair<std::string, std::vector<NiPoint3>>> ms;
 					for (auto& [name, d] : shapes) {
 						// (1.2.16z: his lip shapes - fullness, press, drag, roll - move his lips alone: only the lining right at them
@@ -14204,7 +14281,7 @@ namespace
 								const bool jawish = name == "DF_RingJawDrop";
 								const float t = jawish ? (jawFree ? 0.0f : std::clamp((bd - 0.4f) / 0.8f, 0.0f, 1.0f)) : std::clamp((bd - 0.15f) / 0.85f, 0.0f, 1.0f);
 								fd = 1.0f - t * t * (3.0f - 2.0f * t);
-								if (jawish && jawFree) fd = ((*mawJawW)[i] > 0.05f ? 1.0f : fade[i]) * (1.0f - (*mawJawW)[i]);   // (z41: a part on the jaw nodes gets the rest of the jaw's move wherever it is - the lower gums came off the teeth)
+								if (jawish && jawFree) fd = ((*mawJawW)[i] > 0.05f ? hingeK(i) : fade[i]) * (1.0f - (*mawJawW)[i]);   // (z41: a part on the jaw nodes gets the rest of the jaw's move wherever it is - the lower gums came off the teeth)
 							}
 							for (auto& [v, w] : nearW[i]) md[i] += toMaw(d[v]) * (w * fd);
 						}
@@ -14221,7 +14298,7 @@ namespace
 								const float bd = (mt.base[i] - Pm[nearV[i]]).Length();
 								const float t = std::clamp((bd - 0.4f) / 0.8f, 0.0f, 1.0f);   // (as the jaw's drop above - 1.2.16z: to 1.2, not 2: his lower gums ride the jaw nodes and floated up off them with both)
 								// (1.2.16z: with the lining's own jaw weights known - what the jaw nodes don't carry, as far as the ring's own reach)
-								const float fd = jawFree ? ((*mawJawW)[i] > 0.05f ? 1.0f : fade[i]) * (1.0f - (*mawJawW)[i]) : 1.0f - t * t * (3.0f - 2.0f * t);   // (z41: as above)
+								const float fd = jawFree ? ((*mawJawW)[i] > 0.05f ? hingeK(i) : fade[i]) * (1.0f - (*mawJawW)[i]) : 1.0f - t * t * (3.0f - 2.0f * t);   // (z41: as above)
 								for (auto& [v, w] : nearW[i]) md[i] += toMaw((*jaw)[v]) * (w * fd);
 							}
 						ms.emplace_back("PPA_JawWide", std::move(md));

@@ -251,7 +251,7 @@ struct Config
 	float wrapDrag = 0.2f;      // his lips dragged along with the shaft as it moves (0 - 1)
 	float wrapRipple = 0.3f;    // ... and how much they spring back past where they sit (0 - 1)
 	float wrapLead = 1.0f;      // the shaft read this share of a frame ahead (its motion since the last - it is read a frame old)
-	float wrapUpperReach = 0.4f; // z45: his upper lip drawn out along the shaft where it touches it (units)
+	float wrapUpperReach = 0.15f; // z45: his upper lip drawn out along the shaft where it touches it (units)
 	float wrapThick = 1.0f;     // the shaft's learned thickness x this
 	float ringUpperClear = 0.4f;   // z42: the upper lip's line kept this far over the shaft's top (its red hangs below the line)
 	float ringForward = 0.4f;      // 1.2.16z: his lips pushed forward onto the shaft (units) - his jaw and widening shapes pull them back, the upper lip caved in by its corners    // 1.2.16z: how far his corners stretch past the shaft's sides (units)
