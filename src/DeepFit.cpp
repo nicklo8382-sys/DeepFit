@@ -9619,6 +9619,7 @@ namespace
 		float         push = 1.0f;   // z44: pushed out (1) - his mouth's lining well behind his lips (0: pushed out, it came through his cheeks)
 		NiPoint3      base, wrote;   // his face's own position (as FaceGen left it) and what the pass wrote
 		bool          have = false;
+		NiPoint3      disp{ 0, 0, 0 };   // z46: the move on it now (its mesh) - eased, not jumped
 	};
 	struct WrapState
 	{
@@ -9695,8 +9696,10 @@ namespace
 				}
 			}
 		}
-		for (auto& s : w.sel)
+		for (auto& s : w.sel) {
 			s.have = false;
+			s.disp = NiPoint3(0, 0, 0);
+		}
 		w.prevNode.clear();
 		w.haveS = false;
 		w.dragX = w.dragV = w.sVel = 0.0f;
@@ -9758,7 +9761,7 @@ namespace
 			const float behind = -dot(v[i] - nearL, fwd);
 			s.push = std::clamp(1.0f - (behind - 0.8f) / 0.8f, 0.0f, 1.0f);
 			// z45: only his lips and round them - his nose and chin are not pushed (it looked unnatural, his nose moving)
-			s.push *= std::clamp(1.0f - (dLine - 1.2f) / 1.0f, 0.0f, 1.0f);
+			s.push *= std::clamp(1.0f - (dLine - 0.6f) / 0.6f, 0.0f, 1.0f);   // (z46: his lips only - 1.2 + 1 stretched his chin)
 			if (s.push < 0.5f)
 				++lining;
 			w.sel.push_back(s);
@@ -10010,6 +10013,7 @@ namespace
 				s.base = cur;
 			}
 			NiPoint3 out = s.base;
+			bool     eased = false;
 			if (nearM) {
 				// where it is drawn, and how a move in the world moves it in its mesh
 				NiPoint3  X(0, 0, 0);
@@ -10046,8 +10050,9 @@ namespace
 								w.deepest = std::max(w.deepest, pen);
 							}
 						} else if (pen <= 0.0f && s.grip > 0.0f && w.grip > 0.0f && -pen < w.gripDist) {   // his lips' line just off it: onto it
+							// z46: held right onto it (his lips never leave it) - a lip further off than the reach let go of gently
 							const float gap = -pen;
-							const float k = w.grip * s.grip * (1.0f - gap / w.gripDist);
+							const float k = w.grip * s.grip * std::clamp((w.gripDist - gap) / 0.3f, 0.0f, 1.0f);
 							move = outDir * (-gap * k);
 							contact = k;
 							++w.gripped;
@@ -10060,10 +10065,18 @@ namespace
 					if (contact > 0.0f && std::fabs(w.dragX) > 1e-3f)
 						move += along * (w.dragX * contact * (0.4f + 0.6f * s.grip));
 					NiMatrix3 Ai;
+					NiPoint3  want(0, 0, 0);
 					if (len(move) > 1e-4f && inv3(A, Ai))
-						out = s.base + Ai * move;
+						want = Ai * move;
+					// z46: eased onto it (out quickly, back slowly) - it jumped a frame at a time and the lips stretched too fast
+					const float tau = dot(want, want) > dot(s.disp, s.disp) ? 0.02f : 0.12f;
+					s.disp += (want - s.disp) * (1.0f - std::exp(-dt / tau));
+					out = s.base + s.disp;
+					eased = true;
 				}
 			}
+			if (!eased)
+				s.disp = NiPoint3(0, 0, 0);
 			if (!samePt(out, cur)) {
 				q[0] = out.x; q[1] = out.y; q[2] = out.z;
 			}
