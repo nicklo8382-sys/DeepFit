@@ -912,8 +912,6 @@ namespace DeepFit::Menu
 			Help("The whole lower jaw drops (unhinges a little) this many times as far as the front of the lower lip has to go down, so the lip does not stretch on its own. Lower it if the jaw hangs open far below the shaft.");
 			ch |= Slider("Jaw drops at most", &c.jawFollowMax, 0.0f, 5.0f, "%.1f units");
 			Help("The furthest the jaw bones drop on top of the jaw-open shape.");
-			ch |= Check("Open the jaw only to the shaft's underside", &c.jawToUnderside);
-			Help("The jaw drops as far as the underside of the shaft is below the lower lip, not the shaft's whole height - a shaft riding high in the mouth (along the upper teeth) no longer leaves the jaw hanging open far below it.");
 			ch |= Slider("Jaw fits the shaft's slope", &c.jawFitShaft, 0.0f, 1.0f, "%.2f");
 			Help("Each lower jaw bone (front, middle, back) finds the underside of the shaft right above it and goes to it, so the front of the jaw bends up onto a shaft that slopes up out of the mouth while the back stays lower. 0 = they only follow the lower lip; 1 = they fit the shaft.");
 
@@ -952,6 +950,8 @@ namespace DeepFit::Menu
 			Help("The mouth opens this much more than the shaft is thick.");
 			ch |= Slider("Jaw (units per 100)", &c.jawUnits, 1.0f, 20.0f, "%.1f");
 			Help("How far the jaw morph at 100 opens the jaw. Lower = the jaw opens wider for the same shaft.");
+			ch |= Check("Open the jaw only to the shaft's underside", &c.jawToUnderside);   // z56: (every head - it was only shown for snouts)
+			Help("The jaw drops as far as the underside of the shaft is below the lower lip, not the shaft's whole height - a shaft riding high in the mouth (along the upper teeth) no longer leaves the jaw hanging open far below it.");
 			ch |= Slider("Lips round (units per 100)", &c.lipUnits, 1.0f, 16.0f, "%.1f");
 			ch |= Slider("Corners spread (units per 100)", &c.widenUnits, 0.5f, 10.0f, "%.1f");
 			ch |= Slider("Most a morph is set to", &c.morphMax, 0.0f, 300.0f, "%.0f");
