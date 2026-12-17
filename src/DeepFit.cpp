@@ -9671,7 +9671,10 @@ namespace
 		NiPointer<BSGeometry>              geo;   // his face
 		NiPointer<BSGeometry>              maw;   // z52: the inside of his mouth (DeepFit's lining) - kept inside his face
 		std::vector<WrapSel>               mawSel;
-		struct GumLink { int sel = -1; std::uint32_t t = 0; LmSkin tk; NiPoint3 off; float g = 0.0f; };
+		struct GumLink { int sel = -1; std::uint32_t t = 0; LmSkin tk; NiPoint3 off; float g = 0.0f; bool up = false; };
+		std::vector<std::vector<int>>      mawNbr;   // z55: the inside of his mouth's neighbours (in mawSel) - its gums' moves spread into the lining round them
+		NiPoint3                           gumSumU, gumSumL;   // z55: (for the log - the gums' pull, in his head's right / forward / up)
+		int                                gumNU = 0, gumNL = 0;
 		NiPointer<BSGeometry>              teeth;   // z53: its teeth - its gums welded to them
 		std::vector<GumLink>               gums;
 		int                                gumMoved = 0;
@@ -9706,6 +9709,8 @@ namespace
 		bool                               haveS = false;
 		// for the log
 		int                                passes = 0, rewrote = 0, pushed = 0, gripped = 0, fcChanged = 0, away = 0;
+		int                                lineOff = 0, lineIn = 0, lineNear = 0, lineFar = 0;   // z55: (for the log - his lips' line: past the shaft's part at his lips, in it, in grip reach, further)
+		float                              lineFarMin = 1e9f;
 		float                              deepest = 0.0f, mostDrag = 0.0f;
 		std::uint32_t                      lastFc = 0;
 		double                             toldAt = 0.0;
@@ -9813,6 +9818,48 @@ namespace
 		}
 		return wt > 0.5f;
 	}
+	// z55: a skinned mesh's bone list read as one list, or per partition - the way that puts it on his head bone (the inside
+	// of his mouth and its teeth were read as one list only: with more than one partition each vertex got another one's
+	// bones, the gums' weld aimed at teeth "drawn" 4 units off, and his upper gums were dragged into the middle of his mouth)
+	bool skinReadLocal(BSGeometry* g, const std::vector<NiPoint3>& mv, float& errG, float& errL, int& parts)
+	{
+		errG = errL = -1.0f;
+		parts = 0;
+		auto* si = g ? g->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		auto* sd = si ? si->skinData.get() : nullptr;
+		auto* sp = si ? si->skinPartition.get() : nullptr;
+		if (!sd || !sp || !si->bones || !sd->boneData || mv.empty())
+			return false;
+		parts = static_cast<int>(sp->numPartitions);
+		int hb = -1;
+		for (std::uint32_t b = 0; b < sd->bones && hb < 0; ++b)
+			if (si->bones[b] && si->bones[b]->name.c_str()) {
+				std::string nm = si->bones[b]->name.c_str();
+				for (auto& cc : nm) cc = static_cast<char>(std::tolower(static_cast<unsigned char>(cc)));
+				if (nm.find("npc head") != std::string::npos) hb = static_cast<int>(b);
+			}
+		if (hb < 0) {   // (no head bone: the old rule)
+			LmSkin a, b2;
+			const auto m0 = static_cast<std::uint32_t>(mv.size() / 2);
+			return vertSkin(g, m0, true, b2) && !vertSkin(g, m0, false, a);
+		}
+		const NiTransform& hw = (si->boneWorldTransforms && si->boneWorldTransforms[hb]) ? *si->boneWorldTransforms[hb] : si->bones[hb]->world;
+		const NiTransform  HM = hw * sd->boneData[hb].skinToBone;
+		double sG = 0.0, sL = 0.0;
+		int    nG = 0, nL = 0;
+		const std::size_t step = std::max<std::size_t>(1, mv.size() / 300);
+		for (std::size_t i = 0; i < mv.size(); i += step) {
+			const NiPoint3 ref = HM * mv[i];
+			LmSkin k; NiPoint3 X; NiMatrix3 A;
+			if (vertSkin(g, static_cast<std::uint32_t>(i), false, k) && skinnedNow(g, mv[i], k, X, A)) { sG += len(X - ref); ++nG; }
+			if (vertSkin(g, static_cast<std::uint32_t>(i), true, k) && skinnedNow(g, mv[i], k, X, A)) { sL += len(X - ref); ++nL; }
+		}
+		if (nG) errG = static_cast<float>(sG / nG);
+		if (nL) errL = static_cast<float>(sL / nL);
+		if (nL == 0) return false;
+		if (nG == 0) return true;
+		return errL < errG * 0.7f;
+	}
 	void wrapSelect(Receiver& r, WrapState& w, const Config& c)
 	{
 		std::vector<NiPoint3> v;
@@ -9837,6 +9884,20 @@ namespace
 		for (int q = 0; q < 4; ++q)
 			if (lm[q] < 0 || static_cast<std::size_t>(lm[q]) >= v.size())
 				haveLm = false;
+		// z55: his lip points kept by head (.tri) from the last time they were found - looked for again later in a scene they
+		// were sometimes not found, nothing was gripped for the rest of it and his lower lip stood off the shaft
+		bool lmKept = false;
+		{
+			static std::mutex                                                  lmMx;
+			static std::unordered_map<std::string, std::pair<std::size_t, std::array<int, 4>>> lmOf;
+			std::lock_guard                                                    lk(lmMx);
+			if (haveLm)
+				lmOf[r.beardHead.tri] = { v.size(), { lm[0], lm[1], lm[2], lm[3] } };
+			else if (auto f = lmOf.find(r.beardHead.tri); f != lmOf.end() && f->second.first == v.size()) {
+				for (int q = 0; q < 4; ++q) lm[q] = f->second.second[q];
+				haveLm = lmKept = true;
+			}
+		}
 		auto segP = [](const NiPoint3& p, const NiPoint3& a, const NiPoint3& b) {
 			const NiPoint3 ab = b - a;
 			const float    l2 = dot(ab, ab);
@@ -9877,7 +9938,7 @@ namespace
 		}
 		if (Config::get().debugLog)
 			logs::info("DeepFit: shaft wrap - his face ({}): {} vertices within {:.1f} of his mouth watched, {} along his lips' meeting line, {} his mouth's lining (not pushed){} (skin read {})",
-				r.beardHead.tri, w.sel.size(), c.wrapReach, onLine, lining, haveLm ? "" : " - his lip points were not found, so nothing is gripped", local ? "by part" : "as one list");
+				r.beardHead.tri, w.sel.size(), c.wrapReach, onLine, lining, haveLm ? (lmKept ? " - his lip points as found before" : "") : " - his lip points were not found, so nothing is gripped", local ? "by part" : "as one list");
 		// z47: his face's triangles between them - each move is smoothed with its neighbours' (moved one by one, his lips tore
 		// and single vertices shot out in spikes)
 		w.nbr.assign(w.sel.size(), {});
@@ -9963,10 +10024,11 @@ namespace
 				std::vector<NiPoint3> mv;
 				if (!dynVerts(mg, mv) || mv.empty())
 					continue;
-				const std::uint32_t m0 = static_cast<std::uint32_t>(mv.size() / 2);
-				LmSkin              ma, mb;
-				const bool          oa = vertSkin(mg, m0, false, ma), ob = vertSkin(mg, m0, true, mb);
-				const bool          ml = ob && !oa;
+				float      meG = 0.0f, meL = 0.0f;
+				int        mParts = 0;
+				const bool ml = skinReadLocal(mg, mv, meG, meL, mParts);
+				if (Config::get().debugLog)
+					logs::info("DeepFit: shaft wrap - the inside of his mouth's skin read {} ({} parts; off his head bone {:.2f} as one list, {:.2f} per part)", ml ? "per part" : "as one list", mParts, meG, meL);
 				for (std::uint32_t i = 0; i < mv.size(); ++i) {
 					WrapSel s;
 					s.i = i;
@@ -9974,6 +10036,26 @@ namespace
 						w.mawSel.push_back(s);
 				}
 				w.maw.reset(mg);
+				{   // z55: its neighbours
+					std::unordered_map<std::uint32_t, int> mi;
+					for (std::size_t j = 0; j < w.mawSel.size(); ++j) mi[w.mawSel[j].i] = static_cast<int>(j);
+					w.mawNbr.assign(w.mawSel.size(), {});
+					auto* msi2 = mg->GetGeometryRuntimeData().skinInstance.get();
+					auto* msp = msi2 ? msi2->skinPartition.get() : nullptr;
+					if (msp)
+						for (std::uint32_t q = 0; q < msp->numPartitions; ++q) {
+							auto&                pp = msp->partitions[q];
+							const std::uint16_t* idx = (pp.buffData && pp.buffData->rawIndexData) ? pp.buffData->rawIndexData : pp.triList;
+							if (!idx) continue;
+							for (std::uint32_t t = 0; t + 2 < static_cast<std::uint32_t>(pp.triangles) * 3u; t += 3)
+								for (int e = 0; e < 3; ++e) {
+									auto a = mi.find(idx[t + e]), b = mi.find(idx[t + (e + 1) % 3]);
+									if (a == mi.end() || b == mi.end()) continue;
+									auto& na = w.mawNbr[a->second];
+									if (std::find(na.begin(), na.end(), b->second) == na.end()) { na.push_back(b->second); w.mawNbr[b->second].push_back(a->second); }
+								}
+						}
+				}
 				if (Config::get().debugLog)
 					logs::info("DeepFit: shaft wrap - the inside of his mouth ({}): {} of its {} vertices kept inside his face", mg->name.c_str(), w.mawSel.size(), mv.size());
 				break;
@@ -10002,10 +10084,15 @@ namespace
 					}
 					std::unordered_map<std::uint32_t, int> selOf;
 					for (std::size_t j = 0; j < w.mawSel.size(); ++j) selOf[w.mawSel[j].i] = static_cast<int>(j);
-					const std::uint32_t t0 = static_cast<std::uint32_t>(ttf.nv / 2);
-					LmSkin ta, tb;
-					const bool toa = vertSkin(tg, t0, false, ta), tob = vertSkin(tg, t0, true, tb);
-					const bool tl = tob && !toa;
+					std::vector<NiPoint3> tvS;
+					float      teG = 0.0f, teL = 0.0f;
+					int        tParts = 0;
+					const bool tl = dynVerts(tg, tvS) && skinReadLocal(tg, tvS, teG, teL, tParts);
+					if (Config::get().debugLog)
+						logs::info("DeepFit: shaft wrap - its teeth's skin read {} ({} parts; off his head bone {:.2f} as one list, {:.2f} per part)", tl ? "per part" : "as one list", tParts, teG, teL);
+					float zMidT = 0.0f;   // (its upper teeth above this, lower below)
+					for (int j = 0; j < ttf.nv; ++j) zMidT += ttf.base[j].z;
+					zMidT /= static_cast<float>(ttf.nv);
 					for (int i = 0; i < mtf.nv; ++i) {
 						auto f = selOf.find(static_cast<std::uint32_t>(i));
 						if (f == selOf.end()) continue;
@@ -10018,6 +10105,7 @@ namespace
 						gl.t = static_cast<std::uint32_t>(bj);
 						gl.off = mtf.base[i] - ttf.base[bj];
 						gl.g = std::clamp(1.0f - (bd - 0.35f) / 0.5f, 0.0f, 1.0f);
+						gl.up = ttf.base[bj].z >= zMidT;
 						if (gl.g > 0.0f && vertSkin(tg, gl.t, tl, gl.tk)) w.gums.push_back(gl);
 					}
 					// z54: each gum's place by its tooth taken from where both are drawn now (as his mouth starts to open), in the
@@ -10349,12 +10437,22 @@ namespace
 			float       rad = 0.0f, sAt = 0.0f;
 			const float dist = tube(X, at, along, rad, sAt);
 			// z47: only the shaft where it passes his lips (his base or tip further along it pulled single lip vertices out to it)
-			if (dist <= 1e-4f || std::fabs(sAt - sM) > 2.5f)
+			if (dist <= 1e-4f || std::fabs(sAt - sM) > 2.5f) {
+				if (s.grip > 0.5f) ++w.lineOff;
 				continue;
+			}
 			NiPoint3       move(0, 0, 0);
 			float          contact = 0.0f;
 			const NiPoint3 outDir = (X - at) * (1.0f / dist);
 			const float    pen = rad + w.pad - dist;
+			// z55: his lower lip's line reaches 1.5 further for the shaft (his jaw opens wider than it, and the gap under it was
+			// past the grip's reach - nothing at all was gripped)
+			const float reachK = w.gripDist + (dot(outDir, w.up) < -0.2f ? 1.5f : 0.0f);
+			if (s.grip > 0.5f) {
+				if (pen > 0.0f) ++w.lineIn;
+				else if (-pen < reachK) ++w.lineNear;
+				else { ++w.lineFar; w.lineFarMin = std::min(w.lineFarMin, -pen); }
+			}
 			if (pen > 0.0f && s.push > 0.0f) {   // inside it: out onto it
 				const float f = s.push * (pen <= w.maxPush ? 1.0f : std::clamp(1.0f - (pen - w.maxPush) / w.maxPush, 0.0f, 1.0f));
 				move = outDir * (pen * f);
@@ -10367,12 +10465,12 @@ namespace
 					const float    ml = len(mo);
 					if (ml > 1e-6f) { outN[k] = mo * (1.0f / ml); outD[k] = pen * f * ml; }
 				}
-			} else if (pen <= 0.0f && s.grip > 0.0f && w.grip > 0.0f && -pen < w.gripDist) {   // his lips' line off it: onto it
+			} else if (pen <= 0.0f && s.grip > 0.0f && w.grip > 0.0f && -pen < reachK) {   // his lips' line off it: onto it
 				// z49: his upper lip's line only down to where the ring keeps it (its red hangs below the line) - pulled right onto
 				// the shaft, the middle of his upper lip folded down over it
 				const float upK0 = std::clamp((dot(outDir, w.up) - 0.2f) / 0.4f, 0.0f, 1.0f);
 				const float gap = std::max(0.0f, -pen - w.upperClear * upK0);
-				const float kk = w.grip * s.grip * std::clamp((w.gripDist - gap) / 0.3f, 0.0f, 1.0f);
+				const float kk = w.grip * s.grip * std::clamp((reachK - gap) / 0.3f, 0.0f, 1.0f);
 				move = outDir * (-gap * kk);
 				contact = kk;
 				++w.gripped;
@@ -10398,6 +10496,7 @@ namespace
 		std::vector<NiPoint3> mawX;
 		std::vector<NiMatrix3> mawAi;
 		std::vector<char>     mawOk;
+		std::vector<float>    gumHard;   // z55: (how much of each one's move is its gum weld - kept through the spreading)
 		auto* md = w.maw ? w.maw->AsDynamicTriShape() : nullptr;
 		if (nearM && md && !w.mawSel.empty() && w.headNode) {
 			const NiTransform& Hh = w.headNode->world;
@@ -10453,6 +10552,7 @@ namespace
 				mawX.assign(nM, NiPoint3(0, 0, 0));
 				mawAi.resize(nM);
 				mawOk.assign(nM, 0);
+				gumHard.assign(nM, 0.0f);
 				std::vector<float> exc(nM, 0.0f), binExc(kA * kD, 0.0f);
 				if (w.binExcS.size() != static_cast<std::size_t>(kA * kD)) w.binExcS.assign(kA * kD, 0.0f);
 				std::vector<int>   mb(nM, -1);
@@ -10570,9 +10670,15 @@ namespace
 							const NiPoint3 target = Xt + At * gl.off;
 							const NiPoint3 mv = (target - mawX[gl.sel]) * gl.g;
 							const float    lmv = len(mv);
-							if (lmv > 4.0f) continue;   // (a wrong match - left alone)
+							if (lmv > 1.5f) continue;   // (z55: a wrong match - left alone; was 4, and a wrong read threw them 4 every frame)
 							mawMove[gl.sel] = mawMove[gl.sel] * (1.0f - gl.g) + mv;
+							gumHard[static_cast<std::size_t>(gl.sel)] = std::max(gumHard[static_cast<std::size_t>(gl.sel)], gl.g);
 							if (lmv > 0.02f) { ++w.gumMoved; w.gumMost = std::max(w.gumMost, lmv); }
+							if (w.headNode) {   // (which way, in his head's frame)
+								const NiMatrix3& R = w.headNode->world.rotate;
+								const NiPoint3   hv = R.Transpose() * mv;
+								if (gl.up) { w.gumSumU += hv; ++w.gumNU; } else { w.gumSumL += hv; ++w.gumNL; }
+							}
 						}
 					}
 				}
@@ -10620,6 +10726,26 @@ namespace
 			s.wrote = out;
 			s.have = true;
 		}
+		// z55: its gums' moves spread into the lining round them, fading - welded alone, the gums were pulled back onto their
+		// teeth up to 4 units and the lining joining them to his lips and floor tore and came through his chin and cheeks
+		if (!mawMove.empty() && w.mawNbr.size() == mawMove.size() && gumHard.size() == mawMove.size()) {
+			std::vector<NiPoint3> cur = mawMove, nx(mawMove.size());
+			for (int it = 0; it < 8; ++it) {
+				for (std::size_t j = 0; j < cur.size(); ++j) {
+					const auto& nb2 = w.mawNbr[j];
+					NiPoint3 avg(0, 0, 0);
+					for (int o : nb2) avg += cur[o];
+					if (!nb2.empty()) avg = avg * (0.85f / static_cast<float>(nb2.size()));
+					const float h = gumHard[j];
+					// (a gum keeps its weld; the rest takes the larger of its own move and its neighbours', faded)
+					NiPoint3 m = mawMove[j];
+					if (h < 0.99f && len(avg) > len(m)) m = m + (avg - m) * (1.0f - h);
+					nx[j] = m;
+				}
+				cur.swap(nx);
+			}
+			mawMove.swap(cur);
+		}
 		// z52: the inside of his mouth's moves written (eased, as his face's)
 		if (md && !mawMove.empty()) {
 			auto& mrd = md->GetDynamicTrishapeRuntimeData();
@@ -10649,9 +10775,18 @@ namespace
 			std::string rs;
 			for (std::size_t b = 0; b < nn; ++b)
 				rs += std::format("{}{:.2f}", b ? "/" : "", R[b] * 2.0f);
-			logs::info("DeepFit: shaft wrap - {:08X}: {} passes, his face rewritten by FaceGen on {:.0f}% of them (its frame mark changed on {:.0f}%); per pass {:.1f} vertices pushed out (deepest {:.2f}), {:.1f} gripped; drag at most {:.2f}; shaft away {} times; tube {} across; cheeks out {:.1f} a pass (at most {:.2f}), the inside of his mouth pulled in {:.1f} a pass (at most {:.2f}), its gums onto its teeth {:.1f} a pass (at most {:.2f})",
+			logs::info("DeepFit: shaft wrap - {:08X}: {} passes, his face rewritten by FaceGen on {:.0f}% of them (its frame mark changed on {:.0f}%); per pass {:.1f} vertices pushed out (deepest {:.2f}), {:.1f} gripped; drag at most {:.2f}; shaft away {} times; tube {} across; cheeks out {:.1f} a pass (at most {:.2f}), the inside of his mouth pulled in {:.1f} a pass (at most {:.2f}), its gums onto its teeth {:.1f} a pass (at most {:.2f}; upper on average {:+.2f}/{:+.2f}/{:+.2f}, lower {:+.2f}/{:+.2f}/{:+.2f} right/forward/up)",
 				ref->GetFormID(), w.passes, 100.0f * w.rewrote / w.passes, 100.0f * w.fcChanged / w.passes, static_cast<float>(w.pushed) / w.passes, w.deepest,
-				static_cast<float>(w.gripped) / w.passes, w.mostDrag, w.away, rs, static_cast<float>(w.cheekN) / w.passes, w.cheekMost, static_cast<float>(w.mawPulled) / w.passes, w.mawMost, static_cast<float>(w.gumMoved) / w.passes, w.gumMost);
+				static_cast<float>(w.gripped) / w.passes, w.mostDrag, w.away, rs, static_cast<float>(w.cheekN) / w.passes, w.cheekMost, static_cast<float>(w.mawPulled) / w.passes, w.mawMost, static_cast<float>(w.gumMoved) / w.passes, w.gumMost,
+				w.gumNU ? w.gumSumU.x / w.gumNU : 0.0f, w.gumNU ? w.gumSumU.y / w.gumNU : 0.0f, w.gumNU ? w.gumSumU.z / w.gumNU : 0.0f,
+				w.gumNL ? w.gumSumL.x / w.gumNL : 0.0f, w.gumNL ? w.gumSumL.y / w.gumNL : 0.0f, w.gumNL ? w.gumSumL.z / w.gumNL : 0.0f);
+			logs::info("DeepFit: shaft wrap - {:08X}: his lips' line per pass: {:.1f} off the shaft's part at his lips, {:.1f} in the shaft, {:.1f} within grip reach, {:.1f} further (nearest {:.2f}); grip {:.2f}, reach {:.2f} (his lower lip's +1.5)",
+				ref->GetFormID(), static_cast<float>(w.lineOff) / w.passes, static_cast<float>(w.lineIn) / w.passes, static_cast<float>(w.lineNear) / w.passes,
+				static_cast<float>(w.lineFar) / w.passes, w.lineFar ? w.lineFarMin : 0.0f, w.grip, w.gripDist);
+			w.lineOff = w.lineIn = w.lineNear = w.lineFar = 0;
+			w.lineFarMin = 1e9f;
+			w.gumSumU = w.gumSumL = NiPoint3(0, 0, 0);
+			w.gumNU = w.gumNL = 0;
 			w.cheekN = w.mawPulled = w.gumMoved = 0;
 			w.cheekMost = w.mawMost = w.gumMost = 0.0f;
 			w.toldAt = now;
