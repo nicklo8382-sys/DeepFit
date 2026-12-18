@@ -10214,9 +10214,10 @@ namespace
 					const auto i = w.mawSel[j].i;
 					NiPoint3   Xm; NiMatrix3 Am;
 					if (i >= gv.size() || !skinnedNow(w.maw.get(), gv[i], w.mawSel[j].k, Xm, Am)) continue;
-					float bd = 0.35f; int bk = -1;   // (its rim: the lining within a third of a unit of his face - where it meets his lips)
+					float bd = 0.8f; int bk = -1;   // (its rim: the lining within 0.8 of his lips - z60: 0.35 of any face point found 52, and the rest of
+					                                // its rim stayed where it was made while his lips opened round the shaft)
 					for (std::size_t k = 0; k < fX.size(); ++k)
-						if (fOk[k]) if (const float d = len(Xm - fX[k]); d < bd) { bd = d; bk = static_cast<int>(k); }
+						if (fOk[k] && w.sel[k].dLine < 1.0f) if (const float d = len(Xm - fX[k]); d < bd) { bd = d; bk = static_cast<int>(k); }
 					if (bk >= 0) {
 						w.mawRim[j] = bk;
 						w.mawRimOff[j] = HtR * (Xm - fX[static_cast<std::size_t>(bk)]);
@@ -10757,6 +10758,44 @@ namespace
 						pin[j] = 1; ++nPin;
 						w.mawRimMost = std::max(w.mawRimMost, len(Dp[j]));
 					}
+					std::vector<NiPoint3> shT(nM);
+					std::vector<char>     shOk(nM, 0);
+					// z58: the rest by his face round it, as drawn now (his face's own buffer - with this pass's earlier moves in it)
+					if (w.mawShell.size() == nM && !w.shellV.empty()) {
+						std::vector<NiPoint3> sX(w.shellV.size());
+						std::vector<char>     sOk(w.shellV.size(), 0);
+						for (std::size_t q = 0; q < w.shellV.size(); ++q) {
+							const std::uint32_t fv = w.shellV[q];
+							if (fv >= nv) continue;
+							const NiPoint3 Pm(v[fv * 4], v[fv * 4 + 1], v[fv * 4 + 2]);
+							const auto&    k = w.shellK[q];
+							NiPoint3       X(0, 0, 0);
+							float          wt = 0.0f;
+							for (int c = 0; c < 4; ++c) {
+								const std::uint16_t b = k.bone[c];
+								if (k.w[c] <= 0.0f || b >= nb || !okM[b]) continue;
+								X += (M[b] * Pm) * k.w[c];
+								wt += k.w[c];
+							}
+							if (wt > 0.5f) { sX[q] = X; sOk[q] = 1; }
+						}
+						for (std::size_t j = 0; j < nM; ++j) {
+							if (pin[j] || !mawOk[j] || w.mawShell[j][0] < 0) continue;
+							NiPoint3 Xf(0, 0, 0);
+							bool     ok = true;
+							for (int q = 0; q < 3 && ok; ++q) {
+								const int sl = w.mawShell[j][q];
+								ok = sl >= 0 && sOk[static_cast<std::size_t>(sl)];
+								if (ok) Xf += sX[static_cast<std::size_t>(sl)] * w.mawShellW[j][q];
+							}
+							if (!ok) continue;
+							shT[j] = Xf + Hh.rotate * w.mawShellOff[j];
+							shOk[j] = 1;
+							if (w.mawGum[j] >= 0) continue;   // (z60: a gum - placed with its tooth below)
+							Dp[j] = shT[j] - Xb[j];
+							pin[j] = 1; ++nPin;
+						}
+					}
 					// its gums on their teeth, as the teeth are drawn now (their bones and your teeth settings)
 					auto* td = w.teeth ? w.teeth->AsDynamicTriShape() : nullptr;
 					auto* tsi = td ? td->GetGeometryRuntimeData().skinInstance.get() : nullptr;
@@ -10795,7 +10834,14 @@ namespace
 									wt += gl.tk.w[c];
 								}
 								if (wt <= 0.5f) continue;
-								const NiPoint3 T = Xt + At * gl.off;
+								NiPoint3 T = Xt + At * gl.off;
+								// z60: no further than half a unit off where his face round it would put it - its teeth parted ~4 units
+								// (the teeth-open shape) and the gums went with them, tearing the lining off his face
+								if (shOk[j]) {
+									const NiPoint3 dd = T - shT[j];
+									const float    ld = len(dd);
+									if (ld > 0.5f) T = shT[j] + dd * (0.5f / ld);
+								}
 								Dp[j] = T - Xb[j];
 								pin[j] = 1; ++nPin;
 								const float lmv = len(T - mawX[j]);
@@ -10803,39 +10849,6 @@ namespace
 								const NiPoint3 hv = Hh.rotate.Transpose() * (T - mawX[j]);
 								if (gl.up) { w.gumSumU += hv; ++w.gumNU; } else { w.gumSumL += hv; ++w.gumNL; }
 							}
-						}
-					}
-					// z58: the rest by his face round it, as drawn now (his face's own buffer - with this pass's earlier moves in it)
-					if (w.mawShell.size() == nM && !w.shellV.empty()) {
-						std::vector<NiPoint3> sX(w.shellV.size());
-						std::vector<char>     sOk(w.shellV.size(), 0);
-						for (std::size_t q = 0; q < w.shellV.size(); ++q) {
-							const std::uint32_t fv = w.shellV[q];
-							if (fv >= nv) continue;
-							const NiPoint3 Pm(v[fv * 4], v[fv * 4 + 1], v[fv * 4 + 2]);
-							const auto&    k = w.shellK[q];
-							NiPoint3       X(0, 0, 0);
-							float          wt = 0.0f;
-							for (int c = 0; c < 4; ++c) {
-								const std::uint16_t b = k.bone[c];
-								if (k.w[c] <= 0.0f || b >= nb || !okM[b]) continue;
-								X += (M[b] * Pm) * k.w[c];
-								wt += k.w[c];
-							}
-							if (wt > 0.5f) { sX[q] = X; sOk[q] = 1; }
-						}
-						for (std::size_t j = 0; j < nM; ++j) {
-							if (pin[j] || !mawOk[j] || w.mawShell[j][0] < 0) continue;
-							NiPoint3 Xf(0, 0, 0);
-							bool     ok = true;
-							for (int q = 0; q < 3 && ok; ++q) {
-								const int sl = w.mawShell[j][q];
-								ok = sl >= 0 && sOk[static_cast<std::size_t>(sl)];
-								if (ok) Xf += sX[static_cast<std::size_t>(sl)] * w.mawShellW[j][q];
-							}
-							if (!ok) continue;
-							Dp[j] = Xf + Hh.rotate * w.mawShellOff[j] - Xb[j];
-							pin[j] = 1; ++nPin;
 						}
 					}
 					w.mawPinN += nPin;
