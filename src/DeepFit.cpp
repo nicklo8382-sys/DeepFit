@@ -9892,6 +9892,17 @@ namespace
 		if (!g || !r.head || !dynVerts(g, v) || v.empty())
 			return;
 		const NiTransform&         H = r.head->world;
+		// z63: his lips' line, lining and lower lip's red told from his face as made (its .tri), not as drawn now - looked for again
+		// with his mouth open round the shaft, his lips' line ran through the open air between his lips (32 points on it, not 125,
+		// none on his lower lip - nothing of it was gripped and its gap stayed)
+		std::vector<NiPoint3> vRest;
+		{
+			TriFull                               ftf;
+			static const std::vector<std::string> noneF;
+			if (!r.beardHead.tri.empty() && readTriFull(r.beardHead.tri, ftf, &noneF) && ftf.nv == static_cast<std::int32_t>(v.size()))
+				vRest = std::move(ftf.base);
+		}
+		const std::vector<NiPoint3>& vg = vRest.empty() ? v : vRest;
 		std::vector<std::uint32_t> idx;
 		for (std::uint32_t i = 0; i < v.size(); ++i)
 			if (len(H * (r.beardHead.bind * v[i]) - r.mouthC) < std::max(c.wrapReach, 8.0f))   // (z53: 8 for his cheeks and jaw round the inside of his mouth - the rest only near his lips)
@@ -9940,18 +9951,18 @@ namespace
 			if (!vertSkin(g, i, local, s.k))
 				continue;
 			NiPoint3 nearL = mid;
-			float    dLine = len(v[i] - mid) - 1.5f;   // (no lip points: round his mouth's middle)
+			float    dLine = len(vg[i] - mid) - 1.5f;   // (no lip points: round his mouth's middle)
 			if (haveLm) {
-				const NiPoint3 &U = v[lm[0]], &D = v[lm[1]], &A = v[lm[2]], &Bc = v[lm[3]];
+				const NiPoint3 &U = vg[lm[0]], &D = vg[lm[1]], &A = vg[lm[2]], &Bc = vg[lm[3]];
 				float           dl = 1e30f;
-				for (const NiPoint3& c : { segP(v[i], A, U), segP(v[i], U, Bc), segP(v[i], A, D), segP(v[i], D, Bc) })
-					if (const float e = len(v[i] - c); e < dl) { dl = e; nearL = c; dLine = e; }
+				for (const NiPoint3& c : { segP(vg[i], A, U), segP(vg[i], U, Bc), segP(vg[i], A, D), segP(vg[i], D, Bc) })
+					if (const float e = len(vg[i] - c); e < dl) { dl = e; nearL = c; dLine = e; }
 				s.grip = std::clamp(1.0f - dl / 0.45f, 0.0f, 1.0f);   // (z44: the line itself - 1.0 took the whole upper lip's red and pulled it in)
 				if (s.grip > 0.5f)
 					++onLine;
 			}
 			// z44: behind his lips' line (into his mouth) more than 0.8: his mouth's own lining - left to the lip ring
-			const float behind = -dot(v[i] - nearL, fwd);
+			const float behind = -dot(vg[i] - nearL, fwd);
 			s.behind = behind;
 			s.dLine = dLine;
 			s.push = std::clamp(1.0f - (behind - 0.8f) / 0.8f, 0.0f, 1.0f);
@@ -9967,7 +9978,7 @@ namespace
 		if (haveLm) {
 			std::vector<NiPoint3> nearPts;
 			for (auto& s2 : w.sel)
-				if (s2.dLine < 1.0f) nearPts.push_back(v[s2.i]);
+				if (s2.dLine < 1.0f) nearPts.push_back(vg[s2.i]);
 			std::vector<float> gaps;
 			for (std::size_t a = 0; a < nearPts.size(); ++a) {
 				float bd2 = 1e9f;
@@ -9991,7 +10002,7 @@ namespace
 		// the gap under the shaft)
 		int redN = 0;
 		if (haveLm) {
-			const NiPoint3 &U = v[lm[0]], &D = v[lm[1]], &A = v[lm[2]], &Bc = v[lm[3]];
+			const NiPoint3 &U = vg[lm[0]], &D = vg[lm[1]], &A = vg[lm[2]], &Bc = vg[lm[3]];
 			auto lowerSeg = [&](const NiPoint3& p, float& dl) {   // (nearest of his lips' four half-lines is one of the lower two)
 				float best = 1e30f; int bi = -1, c = 0;
 				for (const NiPoint3& q : { segP(p, A, U), segP(p, U, Bc), segP(p, A, D), segP(p, D, Bc) }) {
@@ -10004,16 +10015,16 @@ namespace
 			std::vector<int> lowLine;
 			for (std::size_t k = 0; k < w.sel.size(); ++k) {
 				float dl;
-				if (w.sel[k].grip > 0.5f && lowerSeg(v[w.sel[k].i], dl)) lowLine.push_back(static_cast<int>(k));
+				if (w.sel[k].grip > 0.5f && lowerSeg(vg[w.sel[k].i], dl)) lowLine.push_back(static_cast<int>(k));
 			}
 			if (lowLine.size() >= 2)
 				for (std::size_t k = 0; k < w.sel.size(); ++k) {
 					auto& s2 = w.sel[k];
 					float dl;
-					if (s2.grip > 0.5f || !lowerSeg(v[s2.i], dl) || dl > 1.2f || s2.behind > 0.3f) continue;
+					if (s2.grip > 0.5f || !lowerSeg(vg[s2.i], dl) || dl > 1.2f || s2.behind > 0.3f) continue;
 					int b0 = -1, b1 = -1; float d0 = 1e30f, d1 = 1e30f;
 					for (int o : lowLine) {
-						const float d = len(v[s2.i] - v[w.sel[static_cast<std::size_t>(o)].i]);
+						const float d = len(vg[s2.i] - vg[w.sel[static_cast<std::size_t>(o)].i]);
 						if (d < d0) { d1 = d0; b1 = b0; d0 = d; b0 = o; } else if (d < d1) { d1 = d; b1 = o; }
 					}
 					if (b1 < 0) continue;
