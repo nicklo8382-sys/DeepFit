@@ -3459,8 +3459,14 @@ namespace
 				// back through his throat under his chin with a horse)
 				const NiPoint3 jm = ri.jawEdge[lm];
 				r.ringJawTo = nE ? toBone(NiPoint3(jm.x * jNow, jm.y * jNow * 0.33f, jm.z * jNow + jm.z * jzNow)) : NiPoint3();
+				// z62: a human maw opens with its own jaw shape (DeepFit's DF_humanmaw.tri, as its teeth and gums do) - its jaw nodes add only
+				// the drop past the jaw's full swing; given the whole swing as well, the floor of his mouth went down twice and his lower
+				// teeth and gum floated above it
+				std::string mawKind = ri.mawExt;
+				for (auto& cc : mawKind) cc = static_cast<char>(std::tolower(static_cast<unsigned char>(cc)));
+				const float jSw = mawKind.find("humanmaw") != std::string::npos || mawKind.find("humanfemalemaw") != std::string::npos ? 0.0f : jNow;
 				for (int k = 0; k < 3; ++k)
-					r.ringJawN[k] = ri.jawNodeOk ? toBone(NiPoint3(ri.jawNode[k].x * jNow, ri.jawNode[k].y * jNow, ri.jawNode[k].z * (jNow + jzNow))) :
+					r.ringJawN[k] = ri.jawNodeOk ? toBone(NiPoint3(ri.jawNode[k].x * jSw, ri.jawNode[k].y * jSw, ri.jawNode[k].z * (jSw + jzNow))) :
 					                               r.ringJawTo * (k == 0 ? 1.0f : k == 1 ? 0.75f : 0.45f);
 				// z38: and the ring's own pull on his lower lip past the jaw's (down onto the shaft's underside) - his lower teeth and
 				// the front of the floor of his mouth hung in the middle of his open mouth while his lower lip went on down
@@ -9665,6 +9671,8 @@ namespace
 		NiPoint3      base, wrote;   // his face's own position (as FaceGen left it) and what the pass wrote
 		bool          have = false;
 		NiPoint3      disp{ 0, 0, 0 };   // z46: the move on it now (its mesh) - eased, not jumped
+		int           follow[2]{ -1, -1 };   // z62: his lower lip's red: the two nearest points of his lips' line on it (in sel) ...
+		float         followW = 0.0f;        // ... and how much of their grip it takes (the whole red seals on the shaft, not the line alone)
 	};
 	struct WrapState
 	{
@@ -9979,6 +9987,43 @@ namespace
 				}
 			}
 		}
+		// z62: his lower lip's red goes with its line onto the shaft (the line alone was gripped - the red below it hung open:
+		// the gap under the shaft)
+		int redN = 0;
+		if (haveLm) {
+			const NiPoint3 &U = v[lm[0]], &D = v[lm[1]], &A = v[lm[2]], &Bc = v[lm[3]];
+			auto lowerSeg = [&](const NiPoint3& p, float& dl) {   // (nearest of his lips' four half-lines is one of the lower two)
+				float best = 1e30f; int bi = -1, c = 0;
+				for (const NiPoint3& q : { segP(p, A, U), segP(p, U, Bc), segP(p, A, D), segP(p, D, Bc) }) {
+					if (const float e = len(p - q); e < best) { best = e; bi = c; }
+					++c;
+				}
+				dl = best;
+				return bi >= 2;
+			};
+			std::vector<int> lowLine;
+			for (std::size_t k = 0; k < w.sel.size(); ++k) {
+				float dl;
+				if (w.sel[k].grip > 0.5f && lowerSeg(v[w.sel[k].i], dl)) lowLine.push_back(static_cast<int>(k));
+			}
+			if (lowLine.size() >= 2)
+				for (std::size_t k = 0; k < w.sel.size(); ++k) {
+					auto& s2 = w.sel[k];
+					float dl;
+					if (s2.grip > 0.5f || !lowerSeg(v[s2.i], dl) || dl > 1.2f || s2.behind > 0.3f) continue;
+					int b0 = -1, b1 = -1; float d0 = 1e30f, d1 = 1e30f;
+					for (int o : lowLine) {
+						const float d = len(v[s2.i] - v[w.sel[static_cast<std::size_t>(o)].i]);
+						if (d < d0) { d1 = d0; b1 = b0; d0 = d; b0 = o; } else if (d < d1) { d1 = d; b1 = o; }
+					}
+					if (b1 < 0) continue;
+					s2.follow[0] = b0; s2.follow[1] = b1;
+					s2.followW = std::clamp(1.0f - (dl - lineBand) / 0.9f, 0.0f, 1.0f);
+					if (s2.followW > 0.0f) ++redN;
+				}
+		}
+		if (Config::get().debugLog)
+			logs::info("DeepFit: shaft wrap - his face: {} points of his lower lip's red go with its line onto the shaft", redN);
 		if (Config::get().debugLog)
 			logs::info("DeepFit: shaft wrap - his face ({}): {} vertices within {:.1f} of his mouth watched, {} along his lips' meeting line (within {:.2f} of it), {} his mouth's lining (not pushed){} (skin read {})",
 				r.beardHead.tri, w.sel.size(), c.wrapReach, onLine, lineBand, lining, haveLm ? (lmKept ? " - his lip points as found before" : "") : " - his lip points were not found, so nothing is gripped", local ? "by part" : "as one list");
@@ -10943,6 +10988,18 @@ namespace
 					if (d0 < outD[k])
 						sm2[k] += outN[k] * (outD[k] - d0);
 				}
+			// z62: his lower lip's red takes its line's grip (at least that much of it - smoothed, it lost most of it)
+			for (std::size_t k = 0; k < nS; ++k) {
+				const auto& s3 = w.sel[k];
+				if (s3.followW <= 0.0f || s3.follow[1] < 0 || hard[k]) continue;
+				const NiPoint3 g = (sm2[static_cast<std::size_t>(s3.follow[0])] + sm2[static_cast<std::size_t>(s3.follow[1])]) * (0.5f * s3.followW);
+				const float    lg = len(g);
+				if (lg > 1e-4f) {
+					const NiPoint3 gn = g * (1.0f / lg);
+					const float    have = dot(sm2[k], gn);
+					if (have < lg) sm2[k] += gn * (lg - have);
+				}
+			}
 			want.swap(sm2);
 		}
 		for (std::size_t k = 0; k < nS; ++k) {
