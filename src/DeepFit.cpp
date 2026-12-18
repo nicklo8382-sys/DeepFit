@@ -15327,14 +15327,16 @@ namespace
 							}
 						}
 						if (skOk && !mNb.empty()) relaxJaw(md, false);
-						ms.emplace_back("PPA_JawWide", std::move(md));
+						// z61: not written - DeepFit's own maw shapes file (DF_humanmaw.tri, its MFEE line) already has PPA_JawWide and
+						// PPA_LipWiden: with a second copy here MFEE could open the inside of his mouth twice and it went out through his chin
+						(void)md;
 						logs::info("DeepFit: lip ring - the inside of his mouth's jaw shapes evened out: {} points stood out over a unit from their neighbours, {} now", relaxSpikesBefore, relaxSpikesAfter);
 					}
 					if (static_cast<int>(widCopy.size()) == nv) {
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
 						for (int i = 0; i < mt.nv; ++i)
 							if (nearV[i] >= 0) for (auto& [v, w] : nearW[i]) md[i] += toMaw(widCopy[v]) * (w * fade[i] * (1.0f - gumOf(i)));   // (z51: not its gums)
-						ms.emplace_back("PPA_LipWiden", std::move(md));
+						(void)md;   // z61: (as PPA_JawWide above - already in DeepFit's own maw shapes)
 					}
 					std::vector<char> mb = mt.geo;
 					const std::int32_t mnm = static_cast<std::int32_t>(ms.size());
