@@ -9673,6 +9673,7 @@ namespace
 		NiPoint3      disp{ 0, 0, 0 };   // z46: the move on it now (its mesh) - eased, not jumped
 		int           follow[2]{ -1, -1 };   // z62: his lower lip's red: the two nearest points of his lips' line on it (in sel) ...
 		float         followW = 0.0f;        // ... and how much of their grip it takes (the whole red seals on the shaft, not the line alone)
+		float         cornerK = 1.0f;        // z64: less grip right at his lip corners (pulled tight onto the shaft they pinched in: a notch in his lips' side)
 	};
 	struct WrapState
 	{
@@ -10032,6 +10033,14 @@ namespace
 					s2.followW = std::clamp(1.0f - (dl - lineBand) / 0.9f, 0.0f, 1.0f);
 					if (s2.followW > 0.0f) ++redN;
 				}
+		}
+		if (haveLm) {
+			const NiPoint3 &A = vg[lm[2]], &Bc = vg[lm[3]];
+			for (auto& s2 : w.sel) {
+				const float dc = std::min(len(vg[s2.i] - A), len(vg[s2.i] - Bc));
+				const float t = std::clamp(dc / 1.4f, 0.0f, 1.0f);
+				s2.cornerK = 0.3f + 0.7f * t * t * (3.0f - 2.0f * t);
+			}
 		}
 		if (Config::get().debugLog)
 			logs::info("DeepFit: shaft wrap - his face: {} points of his lower lip's red go with its line onto the shaft", redN);
@@ -10672,7 +10681,7 @@ namespace
 				// the shaft, the middle of his upper lip folded down over it
 				const float upK0 = std::clamp((dot(outDir, w.up) - 0.2f) / 0.4f, 0.0f, 1.0f);
 				const float gap = std::max(0.0f, -pen - w.upperClear * upK0);
-				const float kk = w.grip * s.grip * std::clamp((reachK - gap) / 0.3f, 0.0f, 1.0f);
+				const float kk = w.grip * s.grip * s.cornerK * std::clamp((reachK - gap) / 0.3f, 0.0f, 1.0f);
 				move = outDir * (-gap * kk);
 				contact = kk;
 				++w.gripped;
@@ -10707,7 +10716,7 @@ namespace
 			const NiPoint3     rg = norm(NiPoint3(f.y * u0.z - f.z * u0.y, f.z * u0.x - f.x * u0.z, f.x * u0.y - f.y * u0.x));
 			const NiPoint3     u = norm(NiPoint3(rg.y * f.z - rg.z * f.y, rg.z * f.x - rg.x * f.z, rg.x * f.y - rg.y * f.x));
 			constexpr int kA = 24, kD = 10;   // (z53: to 6 behind his lips - his face is read 8 round his mouth)
-			constexpr float kY0 = -1.0f, kDy = 0.5f;   // (from a unit behind his lips back 7 units)
+			constexpr float kY0 = 0.0f, kDy = 0.6f;   // (z64: from his lips' middle back 6 units - his lip corners sit a unit or two back, and the inside of his mouth came out just behind them)
 			auto binOf = [&](const NiPoint3& P, float& r, NiPoint3& dir) {
 				const NiPoint3 dd = P - C;
 				const float    y = dot(dd, f);
