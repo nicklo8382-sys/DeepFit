@@ -9687,6 +9687,13 @@ namespace
 		std::vector<int>                   mawGum;      // (its gum link, in gums; -1 none)
 		std::vector<NiPoint3>              mawD;        // (each one's move off its bones - kept from pass to pass)
 		bool                               mawDInit = false;
+		// z58: and the rest of it to his face round it (the balloon's two walls) - each point keeps its place by its three nearest
+		// face points, as his face is drawn; on its own bones its back came out through his jaw as his jaw opened
+		std::vector<std::uint32_t>         shellV;      // (the face points used, by vertex)
+		std::vector<LmSkin>                shellK;
+		std::vector<std::array<int, 3>>    mawShell;    // (per mawSel: into shellV; -1 none)
+		std::vector<std::array<float, 3>>  mawShellW;
+		std::vector<NiPoint3>              mawShellOff; // (head frame)
 		int                                mawRimN = 0, mawPinN = 0;
 		float                              mawRimMost = 0.0f;
 		float                              gumMost = 0.0f;
@@ -10216,6 +10223,57 @@ namespace
 						++w.mawRimN;
 					}
 				}
+				// z58: the rest to his face round it
+				w.shellV.clear(); w.shellK.clear();
+				w.mawShell.assign(nM, { -1, -1, -1 });
+				w.mawShellW.assign(nM, { 0.0f, 0.0f, 0.0f });
+				w.mawShellOff.assign(nM, NiPoint3(0, 0, 0));
+				int shN = 0;
+				{
+					const NiTransform& Hb = r.head->world;
+					std::vector<std::uint32_t> cand;
+					std::vector<NiPoint3>      cX;
+					std::vector<LmSkin>        cK;
+					for (std::uint32_t i = 0; i < v.size(); ++i) {
+						if (len(Hb * (r.beardHead.bind * v[i]) - r.mouthC) > 12.0f) continue;
+						LmSkin k; NiPoint3 X; NiMatrix3 A;
+						if (!vertSkin(g, i, local, k) || !skinnedNow(g, v[i], k, X, A)) continue;
+						cand.push_back(i); cX.push_back(X); cK.push_back(k);
+					}
+					std::unordered_map<std::uint32_t, int> slot;
+					for (std::size_t j = 0; j < nM; ++j) {
+						if (w.mawRim[j] >= 0) continue;
+						const auto i = w.mawSel[j].i;
+						NiPoint3   Xm; NiMatrix3 Am;
+						if (i >= gv.size() || !skinnedNow(w.maw.get(), gv[i], w.mawSel[j].k, Xm, Am)) continue;
+						int   bi[3] = { -1, -1, -1 };
+						float bd[3] = { 1e9f, 1e9f, 1e9f };
+						for (std::size_t c = 0; c < cX.size(); ++c) {
+							const float d = len(Xm - cX[c]);
+							if (d >= bd[2]) continue;
+							int at = 2;
+							while (at > 0 && d < bd[at - 1]) { bd[at] = bd[at - 1]; bi[at] = bi[at - 1]; --at; }
+							bd[at] = d; bi[at] = static_cast<int>(c);
+						}
+						if (bi[2] < 0 || bd[0] > 4.0f) continue;
+						float ws = 0.0f, wv[3];
+						NiPoint3 Xf(0, 0, 0);
+						for (int q = 0; q < 3; ++q) { wv[q] = 1.0f / std::max(bd[q], 0.05f); ws += wv[q]; }
+						for (int q = 0; q < 3; ++q) {
+							wv[q] /= ws;
+							Xf += cX[static_cast<std::size_t>(bi[q])] * wv[q];
+							const std::uint32_t fv = cand[static_cast<std::size_t>(bi[q])];
+							auto f = slot.find(fv);
+							int  sl;
+							if (f == slot.end()) { sl = static_cast<int>(w.shellV.size()); slot[fv] = sl; w.shellV.push_back(fv); w.shellK.push_back(cK[static_cast<std::size_t>(bi[q])]); }
+							else sl = f->second;
+							w.mawShell[j][q] = sl;
+							w.mawShellW[j][q] = wv[q];
+						}
+						w.mawShellOff[j] = HtR * (Xm - Xf);
+						++shN;
+					}
+				}
 				int gN = 0;
 				for (std::size_t q = 0; q < w.gums.size(); ++q)
 					if (w.gums[q].g > 0.5f && w.gums[q].sel >= 0 && static_cast<std::size_t>(w.gums[q].sel) < nM && w.mawRim[w.gums[q].sel] < 0) {
@@ -10223,7 +10281,7 @@ namespace
 						++gN;
 					}
 				if (Config::get().debugLog)
-					logs::info("DeepFit: shaft wrap - the inside of his mouth attached: {} rim points to his lips, {} gum points to their teeth, the rest spread between (its own shape {})", w.mawRimN, gN, triOk ? "from its .tri" : "as drawn now - its .tri not read");
+					logs::info("DeepFit: shaft wrap - the inside of his mouth attached: {} rim points to his lips, {} gum points to their teeth, {} to his face round it ({} face points), the rest spread between (its own shape {})", w.mawRimN, gN, shN, w.shellV.size(), triOk ? "from its .tri" : "as drawn now - its .tri not read");
 			}
 		}
 	}
@@ -10747,9 +10805,39 @@ namespace
 							}
 						}
 					}
-					// its deep part (4 units and more behind his lips' middle): on its bones alone
-					for (std::size_t j = 0; j < nM; ++j)
-						if (!pin[j] && mawOk[j] && dot(Xb[j] - C, f) < -4.0f) { pin[j] = 1; Dp[j] = NiPoint3(0, 0, 0); ++nPin; }
+					// z58: the rest by his face round it, as drawn now (his face's own buffer - with this pass's earlier moves in it)
+					if (w.mawShell.size() == nM && !w.shellV.empty()) {
+						std::vector<NiPoint3> sX(w.shellV.size());
+						std::vector<char>     sOk(w.shellV.size(), 0);
+						for (std::size_t q = 0; q < w.shellV.size(); ++q) {
+							const std::uint32_t fv = w.shellV[q];
+							if (fv >= nv) continue;
+							const NiPoint3 Pm(v[fv * 4], v[fv * 4 + 1], v[fv * 4 + 2]);
+							const auto&    k = w.shellK[q];
+							NiPoint3       X(0, 0, 0);
+							float          wt = 0.0f;
+							for (int c = 0; c < 4; ++c) {
+								const std::uint16_t b = k.bone[c];
+								if (k.w[c] <= 0.0f || b >= nb || !okM[b]) continue;
+								X += (M[b] * Pm) * k.w[c];
+								wt += k.w[c];
+							}
+							if (wt > 0.5f) { sX[q] = X; sOk[q] = 1; }
+						}
+						for (std::size_t j = 0; j < nM; ++j) {
+							if (pin[j] || !mawOk[j] || w.mawShell[j][0] < 0) continue;
+							NiPoint3 Xf(0, 0, 0);
+							bool     ok = true;
+							for (int q = 0; q < 3 && ok; ++q) {
+								const int sl = w.mawShell[j][q];
+								ok = sl >= 0 && sOk[static_cast<std::size_t>(sl)];
+								if (ok) Xf += sX[static_cast<std::size_t>(sl)] * w.mawShellW[j][q];
+							}
+							if (!ok) continue;
+							Dp[j] = Xf + Hh.rotate * w.mawShellOff[j] - Xb[j];
+							pin[j] = 1; ++nPin;
+						}
+					}
 					w.mawPinN += nPin;
 					auto& D = w.mawD;
 					for (std::size_t j = 0; j < nM; ++j)
