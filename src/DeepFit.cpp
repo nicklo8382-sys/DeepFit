@@ -10276,7 +10276,7 @@ namespace
 				}
 				int gN = 0;
 				for (std::size_t q = 0; q < w.gums.size(); ++q)
-					if (w.gums[q].g > 0.5f && w.gums[q].sel >= 0 && static_cast<std::size_t>(w.gums[q].sel) < nM && w.mawRim[w.gums[q].sel] < 0) {
+					if (w.gums[q].g > 0.95f && w.gums[q].sel >= 0 && static_cast<std::size_t>(w.gums[q].sel) < nM && w.mawRim[w.gums[q].sel] < 0) {   // z59: (only the gum itself - right on the teeth: 0.5 took 644 points, two thirds of the lining, onto the teeth)
 						w.mawGum[w.gums[q].sel] = static_cast<int>(q);
 						++gN;
 					}
