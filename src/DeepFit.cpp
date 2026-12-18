@@ -10275,7 +10275,23 @@ namespace
 					if (w.sel[k].i < v.size()) fOk[k] = skinnedNow(g, v[w.sel[k].i], w.sel[k].k, fX[k], A);
 				}
 				const NiMatrix3 HtR = r.head->world.rotate.Transpose();
+				// z65: its rim is built on his face's own inner lip edge - the same points, vertex for vertex, in both .tri files: each
+				// rim point stuck to its twin with no gap (found by nearness while his mouth was open, they took the next face point
+				// along and kept the gap between: the triangles at his lip corners and the lining poking out by them)
+				int twinN = 0;
+				if (triOk && !vRest.empty()) {
+					std::vector<std::pair<NiPoint3, int>> lipRest;
+					for (std::size_t k = 0; k < w.sel.size(); ++k)
+						if (w.sel[k].dLine < 1.5f && w.sel[k].i < vRest.size()) lipRest.emplace_back(vRest[w.sel[k].i], static_cast<int>(k));
+					for (std::size_t j = 0; j < nM; ++j) {
+						float bd2 = 0.02f; int bk2 = -1;
+						for (auto& [p2, k2] : lipRest)
+							if (const float d2 = len(w.mawRest[j] - p2); d2 < bd2) { bd2 = d2; bk2 = k2; }
+						if (bk2 >= 0) { w.mawRim[j] = bk2; w.mawRimOff[j] = NiPoint3(0, 0, 0); ++twinN; ++w.mawRimN; }
+					}
+				}
 				for (std::size_t j = 0; j < nM; ++j) {
+					if (w.mawRim[j] >= 0) continue;
 					const auto i = w.mawSel[j].i;
 					NiPoint3   Xm; NiMatrix3 Am;
 					if (i >= gv.size() || !skinnedNow(w.maw.get(), gv[i], w.mawSel[j].k, Xm, Am)) continue;
@@ -10347,7 +10363,7 @@ namespace
 						++gN;
 					}
 				if (Config::get().debugLog)
-					logs::info("DeepFit: shaft wrap - the inside of his mouth attached: {} rim points to his lips, {} gum points to their teeth, {} to his face round it ({} face points), the rest spread between (its own shape {})", w.mawRimN, gN, shN, w.shellV.size(), triOk ? "from its .tri" : "as drawn now - its .tri not read");
+					logs::info("DeepFit: shaft wrap - the inside of his mouth attached: {} rim points to his lips ({} on their twin), {} gum points to their teeth, {} to his face round it ({} face points), the rest spread between (its own shape {})", w.mawRimN, twinN, gN, shN, w.shellV.size(), triOk ? "from its .tri" : "as drawn now - its .tri not read");
 			}
 		}
 	}
@@ -10709,7 +10725,7 @@ namespace
 		std::vector<char>     mawOk;
 		std::vector<float>    gumHard;   // z55: (how much of each one's move is its gum weld - kept through the spreading)
 		auto* md = w.maw ? w.maw->AsDynamicTriShape() : nullptr;
-		if (nearM && md && !w.mawSel.empty() && w.headNode) {
+		if (md && !w.mawSel.empty() && w.headNode) {   // z65: (not only with the shaft at his mouth - all through the scene: as the shaft left, its lining went back to its own shapes and away from his lips)
 			const NiTransform& Hh = w.headNode->world;
 			const NiPoint3     C = Hh * w.mouthLocal;
 			const NiPoint3     f = norm(Hh.rotate * w.fwdLocal), u0 = norm(Hh.rotate * w.upLocal);
