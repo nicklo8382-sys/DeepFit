@@ -381,6 +381,7 @@ namespace
 		int                   mawKindC = -2;          // 1.2.16b: which of DeepFit's maws fits his face (mawKind; -2 not looked yet)
 		double                mawKindAt = -1e9;
 		double                mawOffLogAt = -1e9;     // 1.2.16b
+		const void*           faceHp = nullptr;         // z69: the face head part he was fitted for (another one = fitted again)
 		int                   mouthSquint = -1;         // 1.2.12: his mouth opens its teeth with it (1), not (0), not looked yet (-1)
 		bool                  toldMouth = false;
 		int                   found = 0;
@@ -1270,7 +1271,13 @@ namespace
 		if (!root)
 			return nullptr;
 		auto& r = g_receivers[actor->GetFormID()];
-		if (r.root == root && r.found > 0 && r.headsGen == Heads::Generation()) {   // 0.4.6: head files reloaded = look again
+		// z69: his face head part now - a race or head changed in RaceMenu keeps the same body, and the lip bones DeepFit made
+		// for the game's own head stayed on his head bone, so he kept the old head's profile: the High Poly Argonian's face
+		// was driven through the vanilla head's rig and its jaw tore away
+		const void* faceHpNow = nullptr;
+		if (auto* b = actor->GetActorBase())
+			faceHpNow = b->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace);
+		if (r.root == root && r.found > 0 && r.headsGen == Heads::Generation() && r.faceHp == faceHpNow) {   // 0.4.6: head files reloaded = look again
 			// 0.3.2: the face can be rebuilt under the same body (a face paint / overlay change, an expression mod): the lip
 			// bones we kept are then the old, detached ones - frozen where the face once was, ~500 units off in the log -
 			// so the mouth never met the shaft. Still on his head, near it? Then keep them, else look them up again.
@@ -1396,6 +1403,7 @@ namespace
 			}
 			r.profile = Heads::Find(race, mesh, fem);
 			r.mouthSquint = -1;   // 1.2.12 (looked at again: his face may have changed)
+			r.faceHp = faceHpNow;
 			r.npcKey.clear();   // 1.2.7
 			r.npcCfgAt = 0;
 			if (auto* base = actor->GetActorBase(); base && !actor->IsPlayerRef())
@@ -11112,6 +11120,48 @@ namespace
 							w.mawMost = std::max(w.mawMost, pull);
 						}
 					}
+				// z70: and just behind his lips, inside their line. Above his upper lip there is more of his face further out (his
+				// nose, a muzzle's split lip), so the outermost-skin test above let the lining's top just behind the lip come
+				// through the middle of a Khajiit's upper lip as it was pulled down onto the shaft; the same under his lower lip
+				{
+					std::array<float, kA> lipR, lipY;
+					lipR.fill(1e9f); lipY.fill(0.0f);
+					std::array<int, kA> lipN{};
+					for (std::size_t k = 0; k < nS && k < w.sel.size(); ++k) {
+						if (!okA[k] || w.sel[k].dLine > 0.45f) continue;
+						const NiPoint3 dd = Xw[k] - C;
+						const float x = dot(dd, rg), z = dot(dd, u), r = std::sqrt(x * x + z * z);
+						if (r < 0.2f) continue;
+						int ia = static_cast<int>(std::floor((std::atan2(z, x) + kRingPi) / (2.0f * kRingPi) * kA));
+						ia = (ia % kA + kA) % kA;
+						lipR[ia] = std::min(lipR[ia], r);
+						lipY[ia] += dot(dd, f);
+						++lipN[ia];
+					}
+					for (int a = 0; a < kA; ++a) if (lipN[a]) lipY[a] /= static_cast<float>(lipN[a]);
+					for (std::size_t j = 0; j < nM; ++j) {
+						if (!mawOk[j] || (att && w.mawRim[j] >= 0)) continue;   // (its rim stays on his lips)
+						const NiPoint3 P = mawX[j] + mawMove[j];
+						const NiPoint3 dd = P - C;
+						const float x = dot(dd, rg), z = dot(dd, u), r = std::sqrt(x * x + z * z);
+						if (r < 0.2f) continue;
+						int ia = static_cast<int>(std::floor((std::atan2(z, x) + kRingPi) / (2.0f * kRingPi) * kA));
+						ia = (ia % kA + kA) % kA;
+						float lr = 1e9f, ly = 0.0f;
+						for (int da = -1; da <= 1; ++da) {
+							const int a = ((ia + da) % kA + kA) % kA;
+							if (lipN[a] && lipR[a] < lr) { lr = lipR[a]; ly = lipY[a]; }
+						}
+						if (lr > 1e8f) continue;
+						const float y = dot(dd, f);
+						const float t = std::clamp((y - (ly - 1.0f)) / 0.6f, 0.0f, 1.0f);   // (full from 0.4 behind his lips' line, none past 1)
+						const float e = (r - (lr - 0.1f)) * t;
+						if (e <= 0.0f) continue;
+						mawMove[j] += (rg * x + u * z) * (-std::min(e, 2.0f) / r);
+						++w.mawPulled;
+						w.mawMost = std::max(w.mawMost, e);
+					}
+				}
 			}
 		}
 		// z47: smoothed with its neighbours (no tears, no spikes) - a pushed-out one still ends at least out of the shaft
