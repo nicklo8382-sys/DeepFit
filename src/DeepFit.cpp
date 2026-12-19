@@ -3441,7 +3441,7 @@ namespace
 					kx[k] = (v(ri.iN[k][0][0]) - v(ri.iN[k][0][1])) * kRingNearUnits + (v(ri.iF[k][0][0]) - v(ri.iF[k][0][1])) * kRingFarUnits;
 					kz[k] = (v(ri.iN[k][1][0]) - v(ri.iN[k][1][1])) * kRingNearUnits + (v(ri.iF[k][1][0]) - v(ri.iF[k][1][1])) * kRingFarUnits;
 				}
-				const bool mawOwn = mawRingLive(ri.mawTri, ri.mawExt) && !isOwnMawName(ri.mawTri);   // (z66/z67: DeepFit's own maws have none - the wrap holds them)   // (its own ring shapes move it: the rim nodes only the jaw's drop)
+				const bool mawOwn = mawRingLive(ri.mawTri, ri.mawExt) ; // (z68: its own shapes again, at its rim)   // (its own ring shapes move it: the rim nodes only the jaw's drop)
 				for (int q = 0; q < kMouthRimN; ++q) {
 					NiPoint3 m;
 					if (mawOwn)
@@ -3472,7 +3472,10 @@ namespace
 				// teeth and gum floated above it
 				std::string mawKind = ri.mawExt;
 				for (auto& cc : mawKind) cc = static_cast<char>(std::tolower(static_cast<unsigned char>(cc)));
-				const float jSw = mawKind.find("humanmaw") != std::string::npos || mawKind.find("humanfemalemaw") != std::string::npos ? 0.0f : jNow;
+				// z68: every one of DeepFit's own maws (Argonian, Khajiit too) - their shape files (DF_argonianmaw.tri ...) open them with
+				// PPA_JawWide as well: with the whole swing on the jaw nodes on top, an Argonian's whole inside of the mouth and lower
+				// teeth dropped twice as far, out under his jaw, with the ring on
+				const float jSw = (mawKind.find("humanmaw") != std::string::npos || mawKind.find("humanfemalemaw") != std::string::npos || isOwnMawName(ri.mawTri)) ? 0.0f : jNow;
 				for (int k = 0; k < 3; ++k)
 					r.ringJawN[k] = ri.jawNodeOk ? toBone(NiPoint3(ri.jawNode[k].x * jSw, ri.jawNode[k].y * jSw, ri.jawNode[k].z * (jSw + jzNow))) :
 					                               r.ringJawTo * (k == 0 ? 1.0f : k == 1 ? 0.75f : 0.45f);
@@ -10391,7 +10394,9 @@ namespace
 				}
 				int gN = 0;
 				for (std::size_t q = 0; q < w.gums.size(); ++q)
-					if (w.gums[q].g > 0.95f && w.gums[q].sel >= 0 && static_cast<std::size_t>(w.gums[q].sel) < nM && w.mawRim[w.gums[q].sel] < 0) {   // z59: (only the gum itself - right on the teeth: 0.5 took 644 points, two thirds of the lining, onto the teeth)
+					// z68: off - its gums stay with the lining round them (his face's shell), not pulled onto the teeth: the teeth are moved
+					// on their own (teeth sliders, their open shape) and the gums were dragged 2.5 - 6 units after them, off the lining
+					if (false && w.gums[q].g > 0.95f && w.gums[q].sel >= 0 && static_cast<std::size_t>(w.gums[q].sel) < nM && w.mawRim[w.gums[q].sel] < 0) {   // z59: (only the gum itself - right on the teeth: 0.5 took 644 points, two thirds of the lining, onto the teeth)
 						w.mawGum[w.gums[q].sel] = static_cast<int>(q);
 						++gN;
 					}
@@ -10764,8 +10769,10 @@ namespace
 			const NiPoint3     f = norm(Hh.rotate * w.fwdLocal), u0 = norm(Hh.rotate * w.upLocal);
 			const NiPoint3     rg = norm(NiPoint3(f.y * u0.z - f.z * u0.y, f.z * u0.x - f.x * u0.z, f.x * u0.y - f.y * u0.x));
 			const NiPoint3     u = norm(NiPoint3(rg.y * f.z - rg.z * f.y, rg.z * f.x - rg.x * f.z, rg.x * f.y - rg.y * f.x));
-			constexpr int kA = 24, kD = 10;   // (z53: to 6 behind his lips - his face is read 8 round his mouth)
-			constexpr float kY0 = 0.0f, kDy = 0.6f;   // (z64: from his lips' middle back 6 units - his lip corners sit a unit or two back, and the inside of his mouth came out just behind them)
+			constexpr int kA = 24, kD = 12;   // (z53: to 6 behind his lips - his face is read 8 round his mouth)
+			// z68: from 1.2 in front of his lips' middle - the lining's edge on his lips (at and over their front) was never looked
+			// at, and showed through his upper lip's middle (a Khajiit's) and its sides behind the shaft (an Argonian's)
+			constexpr float kY0 = 1.2f, kDy = 0.6f;   // (z64: from his lips' middle back 6 units - his lip corners sit a unit or two back, and the inside of his mouth came out just behind them)
 			auto binOf = [&](const NiPoint3& P, float& r, NiPoint3& dir) {
 				const NiPoint3 dd = P - C;
 				const float    y = dot(dd, f);
@@ -15407,13 +15414,16 @@ namespace
 					const bool mawNoRing = isOwnMawName(mawTri);
 					int mawRingSkipped = 0;
 					for (auto& [name, d] : shapes) {
-						if (mawNoRing && name.starts_with("DF_Ring")) { ++mawRingSkipped; continue; }
+						// z68: only right at his lips - the lining within a unit of them follows the ring (as his lip shapes), so its rim stays
+						// with his lips; nothing deeper, no jaw drop (its jaw nodes) and no cheeks. With none at all (z67) its rim stood
+						// behind his lips; with all of them (to z66) the lining by his lip corners went out through his cheek
+						if (mawNoRing && (name == "DF_RingJawDrop" || name.starts_with("DF_RingCheek"))) { ++mawRingSkipped; continue; }
 						// (1.2.16z: his lip shapes - fullness, press, drag, roll - move his lips alone: only the lining right at them
 						// follows (none past a unit in). Faded out as far as the ring's, the roof of his mouth sagged under his
 						// upper lip like a curtain)
 						// (1.2.16z: and his jaw's drop past its full swing - the jaw nodes already carry the inside of his mouth down with
 						// his jaw: taken from his face as well, it went down twice and stood far out under a horse's)
-						const bool lipOnly = !name.starts_with("DF_Ring") || name == "DF_RingJawDrop";
+						const bool lipOnly = mawNoRing || !name.starts_with("DF_Ring") || name == "DF_RingJawDrop";   // (z68: all of them, on DeepFit's own maws)
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
 						for (int i = 0; i < mt.nv; ++i) {
 							if (name == "DF_RingJawDrop" && jawFree && ((*mawJawW)[i] > 0.05f || gumLow(i) > 0.05f)) {   // z49: (deep in as well - past 4 units from his face it got none, and tore off its neighbours)
@@ -15476,7 +15486,7 @@ namespace
 						// PPA_LipWiden: with a second copy here MFEE could open the inside of his mouth twice and it went out through his chin
 						(void)md;
 						logs::info("DeepFit: lip ring - the inside of his mouth's jaw shapes evened out: {} points stood out over a unit from their neighbours, {} now", relaxSpikesBefore, relaxSpikesAfter);
-						if (mawNoRing) logs::info("DeepFit: lip ring - the inside of his mouth ({}) left without the ring's {} shapes - the shaft wrap holds it to his lips", mawTri, mawRingSkipped);
+						if (mawNoRing) logs::info("DeepFit: lip ring - the inside of his mouth ({}) given the ring's shapes only within a unit of his lips ({} left out: jaw drop, cheeks) - the shaft wrap holds the rest", mawTri, mawRingSkipped);
 					}
 					if (static_cast<int>(widCopy.size()) == nv) {
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
