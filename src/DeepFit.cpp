@@ -11140,7 +11140,7 @@ namespace
 					}
 					for (int a = 0; a < kA; ++a) if (lipN[a]) lipY[a] /= static_cast<float>(lipN[a]);
 					for (std::size_t j = 0; j < nM; ++j) {
-						if (!mawOk[j] || (att && w.mawRim[j] >= 0)) continue;   // (its rim stays on his lips)
+						if (!mawOk[j] || (att && (w.mawRim[j] >= 0 || w.mawGum[j] >= 0))) continue;   // (its rim stays on his lips; z71: its gums by their teeth - pulled in, they rode up over his lower teeth)
 						const NiPoint3 P = mawX[j] + mawMove[j];
 						const NiPoint3 dd = P - C;
 						const float x = dot(dd, rg), z = dot(dd, u), r = std::sqrt(x * x + z * z);
@@ -11154,10 +11154,13 @@ namespace
 						}
 						if (lr > 1e8f) continue;
 						const float y = dot(dd, f);
-						const float t = std::clamp((y - (ly - 1.0f)) / 0.6f, 0.0f, 1.0f);   // (full from 0.4 behind his lips' line, none past 1)
-						const float e = (r - (lr - 0.1f)) * t;
+						// z71: only at his lips' own depth (full from 0.2 behind their line, none past 0.5) and at most 0.6. To a unit behind
+						// it took the lining that rises behind his lips into his gums (inside his face, further out than his lips' edge) and
+						// pulled it down to their edge - up to 4 units: the inside of his mouth came off his upper lip (a Khajiit's)
+						const float t = std::clamp((y - (ly - 0.5f)) / 0.3f, 0.0f, 1.0f);
+						const float e = (r - lr) * t;
 						if (e <= 0.0f) continue;
-						mawMove[j] += (rg * x + u * z) * (-std::min(e, 2.0f) / r);
+						mawMove[j] += (rg * x + u * z) * (-std::min(e, 0.6f) / r);
 						++w.mawPulled;
 						w.mawMost = std::max(w.mawMost, e);
 					}
