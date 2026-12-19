@@ -269,7 +269,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "LipsNoClip") bl(lipsNoClip);
 		else if (k == "HoldMouth") bl(holdMouth);
 		else if (k == "LipLoop") bl(lipLoop);
-		else if (k == "RingOn") bl(ringOn);
+		else if (k == "RingOn") { bl(ringOn); ringOn = false; }   // z70: the lip ring is retired - always off (an old ini's RingOn = 1 is ignored)
 		else if (k == "RingSpread") { fl(ringSpread); ringSpread = std::clamp(ringSpread, 0.0f, 1.0f); }
 		else if (k == "RingRoll") { fl(ringRoll); ringRoll = std::clamp(ringRoll, 0.0f, 1.0f); }
 		else if (k == "RingUplift") { fl(ringUplift); ringUplift = std::clamp(ringUplift, 0.0f, 3.0f); }
@@ -280,7 +280,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "RingCornerOut") { fl(ringCornerOut); ringCornerOut = std::clamp(ringCornerOut, 0.0f, 3.0f); }
 		else if (k == "RingUpperClear") { fl(ringUpperClear); ringUpperClear = std::clamp(ringUpperClear, -1.0f, 2.0f); }
 		// z66: a chain of their own
-		if (k == "RingHead") bl(ringHead);
+		if (k == "RingHead") { bl(ringHead); ringHead = false; }   // z70: (retired)
 		else if (k == "RingCornerBack") { fl(ringCornerBack); ringCornerBack = std::clamp(ringCornerBack, 0.0f, 2.0f); }
 		// (z43: a chain of its own - MSVC stops at 128 else-ifs in a row)
 		if (k == "WrapOn") bl(wrapOn);

@@ -3297,6 +3297,8 @@ namespace
 			const int nE = static_cast<int>(ri.edge.size());
 			std::vector<float> ex(nE), ez(nE);
 			std::vector<float> txs(nE), tzs(nE);
+			float lowLiftMost = 0.0f; int lowLiftN = 0;   // z69
+			float upLiftMost = 0.0f; int upLiftN = 0;
 			const float wNow = std::clamp(r.morph[2] / 100.0f, 0.0f, 1.0f);
 			for (int e = 0; e < nE; ++e) {
 				const bool  up = ri.ang[e] <= kRingPi + 1e-4f;
@@ -3338,6 +3340,38 @@ namespace
 				// z42: "upper lip stands off the shaft" - the line his lips meet along is the bottom of his upper lip's red; set on the
 				// shaft's top, the red's fullness and roll hung below it into the shaft (it showed through at the top of the red)
 				if (up) tz += std::clamp(cfg.ringUpperClear, -1.0f, 2.0f) * sa * sa;   // (z66: below 0 too - pressed onto it)
+				// z69: his lower lip onto the shaft's underside where the lip itself is now - his open jaw swings it a unit or two back
+				// into his mouth, where a shaft rising into his mouth is higher than at the middle of his lips (where the outline is
+				// read): it sat under the shaft with a gap and the inside of his mouth showed between
+				// (and his upper lip off the shaft's top where it is now - read at the middle of his lips, a shaft rising into his mouth
+				// is higher where his upper lip's edge sits, and the lip went into it)
+				if (up && !ri.snout) {
+					const float cy = cur.y;
+					float zt = -1e9f; int nt = 0;
+					for (auto& p : hs) {
+						const float py = p.y / sc, px = p.x / sc;
+						if (std::fabs(py - cy) < 0.5f && std::fabs(px - tx) < 0.5f) { zt = std::max(zt, p.z / sc); ++nt; }
+					}
+					const float clear = std::max(std::clamp(cfg.ringUpperClear, -1.0f, 2.0f), 0.0f) * sa * sa;
+					if (nt >= 2 && zt + clear > tz && zt + clear - tz < 2.0f) {
+						const float side = std::clamp(1.0f - (std::fabs(tx - cx) - 0.6f * Rx) / std::max(0.4f * Rx, 0.1f), 0.0f, 1.0f);
+						const float lift = (zt + clear - tz) * side;
+						if (lift > 0.0f) { tz += lift; ++upLiftN; upLiftMost = std::max(upLiftMost, lift); }
+					}
+				}
+				if (!up && !ri.snout) {
+					const float cy = cur.y;
+					float zb = 1e9f; int nb = 0;
+					for (auto& p : hs) {
+						const float py = p.y / sc, px = p.x / sc;
+						if (std::fabs(py - cy) < 0.5f && std::fabs(px - tx) < 0.5f) { zb = std::min(zb, p.z / sc); ++nb; }
+					}
+					if (nb >= 2 && zb > tz && zb - tz < 3.0f) {
+						const float side = std::clamp(1.0f - (std::fabs(tx - cx) - 0.6f * Rx) / std::max(0.4f * Rx, 0.1f), 0.0f, 1.0f);
+						const float lift = (zb - 0.1f - tz) * side;
+						if (lift > 0.0f) { tz += lift; ++lowLiftN; lowLiftMost = std::max(lowLiftMost, lift); }
+					}
+				}
 				// 1.2.16z: a long snout - only the front of the mouth, across the shaft's width, closes round it (its edge over the
 				// shaft's top or under its bottom, where it is at that point across), the rest of its line stays as the jaw puts it;
 				// and the upper jaw is never drawn down (bone under the scales)
@@ -3372,6 +3406,7 @@ namespace
 			if (g.debugLog && r.ringLogAt == g_clock) {   // (the ring's own moves: how far his lips still had to go past the jaw and widening)
 				auto eOf = [&](int v) { for (int e = 0; e < nE; ++e) if (ri.edge[e] == v) return e; return -1; };   // (the lips' middles are kept as vertices)
 				auto at = [&](int e) { return (e >= 0 && e < nE) ? std::format("{:+.2f}/{:+.2f}", ex[e], ez[e]) : std::string("-"); };
+				logs::info("DeepFit: lip ring -   lips onto the shaft where they are now: lower lip {} points lifted (at most {:.2f}), upper lip {} lifted off it (at most {:.2f})", lowLiftN, lowLiftMost, upLiftN, upLiftMost);   // z69
 				logs::info("DeepFit: lip ring -   the ring moves (across/up): upper lip middle {}, lower lip middle {}, left corner {}, right corner {}",
 					at(eOf(ri.upperMid)), at(eOf(ri.lowerMid)), at(ri.cornerL), at(ri.cornerR));
 				// (1.2.16z: every point of his lips' line, left to right - where it is across, where it rests (up), and how far the
@@ -4219,6 +4254,16 @@ namespace
 					DeepFit::MegaMouthNow() ? " (mega mouth)" : "");
 		}
 		bool sideFree[kMaxSpecs] = {};
+		// z69: the shaft's own middle height at his lips - his corners look for it there, not along his mouth's middle line: a
+		// shaft riding a little low in his mouth had nothing within their band and the corners sat as if it were not there,
+		// finding it only on a deep thrust (the thick base reaching up into the band)
+		float cornerZMid = 0.0f;
+		{
+			float zl = 1e9f, zh = -1e9f;
+			for (auto& p : hs)
+				if (std::fabs(p.y) < cfg.lipDepthSlab * 1.5f && std::fabs(p.x) < 4.0f) { zl = std::min(zl, p.z); zh = std::max(zh, p.z); }
+			if (zh > zl) cornerZMid = 0.5f * (zl + zh);
+		}
 		for (int i = 0; i < r.nspecs(); ++i) {
 			auto& b = r.bones[i];
 			if (!b.valid)
@@ -4248,7 +4293,8 @@ namespace
 						const float back = (d.z > 0.0f && spec.kind == Kind::Lip) ? std::min(slab, 0.3f) : slab + in;
 						if (p.y > rh.y + slab || p.y < rh.y - back)
 							continue;
-						if (std::fabs(p.x * e.x + p.z * e.z) > lane)
+						const float pz = spec.kind == Kind::Corner ? p.z - cornerZMid : p.z;   // z69
+						if (std::fabs(p.x * e.x + pz * e.z) > lane)
 							continue;
 						float s = p.x * d.x + p.z * d.z;
 						if (s - sRest > mxLip * 2.0f + 1.0f)
@@ -6385,7 +6431,12 @@ namespace
 							if (Config::get().debugLog) {
 								int up = 0, low = 0;
 								for (std::size_t j = 0; j + 1 < tw.size(); j += 2) { up += tw[j] > 0.05f; low += tw[j + 1] > 0.05f; }
-								logs::info("DeepFit: {} - {} of its vertices on its upper teeth, {} on its lower teeth (its gums)", geo->name.c_str() ? geo->name.c_str() : "?", up, low);
+								static std::unordered_map<std::string, int> toldTeeth;   // z69: when it changes (it was written hundreds of times)
+								const std::string tk = geo->name.c_str() ? geo->name.c_str() : "?";
+								if (auto [it, fresh] = toldTeeth.try_emplace(tk, up * 100000 + low); fresh || it->second != up * 100000 + low) {
+									it->second = up * 100000 + low;
+									logs::info("DeepFit: {} - {} of its vertices on its upper teeth, {} on its lower teeth (its gums)", tk, up, low);
+								}
 							}
 							r.mawJawW.swap(jw);
 							r.mawNodeW.swap(nw);
@@ -10193,11 +10244,23 @@ namespace
 					if (nm.find("maw") == std::string::npos || nm.find("teeth") == std::string::npos) continue;
 					const std::string mawT = mawTriOf(r.actor.get() ? r.actor.get()->As<Actor>() : nullptr);
 					if (mawT.empty()) break;
-					std::string teethT = mawT;
-					if (const auto at2 = teethT.rfind(".tri"); at2 != std::string::npos) teethT.insert(at2, "teeth");
+					// z69: its own teeth's .tri - the set it wears (DF_ArgonianMawTeethTegu: ...mawteethtegu.tri). The plain set's was
+					// read for every set, and the tegu teeth sat 2 units off it: 800 of the Argonian's 1002 gum points left unwelded
+					const std::string tSuffix = nm.substr(nm.find("teeth") + 5);
+					auto teethName = [&](const std::string& suf) {
+						std::string t = mawT;
+						if (const auto at2 = t.rfind(".tri"); at2 != std::string::npos) t.insert(at2, "teeth" + suf);
+						return t;
+					};
+					std::string teethT = teethName(tSuffix);
 					TriFull mtf, ttf;
 					static const std::vector<std::string> noneT;
-					if (!readTriFull(mawT, mtf, &noneT) || !readTriFull(teethT, ttf, &noneT) || mtf.nv <= 0 || ttf.nv <= 0) {
+					bool teethRead = readTriFull(teethT, ttf, &noneT) && ttf.nv > 0;
+					if (!teethRead && !tSuffix.empty()) {
+						teethT = teethName("");
+						teethRead = readTriFull(teethT, ttf, &noneT) && ttf.nv > 0;
+					}
+					if (!readTriFull(mawT, mtf, &noneT) || !teethRead || mtf.nv <= 0) {
 						if (Config::get().debugLog) logs::info("DeepFit: shaft wrap - its gums not welded to its teeth ({} / {} not read)", mawT, teethT);
 						break;
 					}
@@ -10769,10 +10832,17 @@ namespace
 			const NiPoint3     f = norm(Hh.rotate * w.fwdLocal), u0 = norm(Hh.rotate * w.upLocal);
 			const NiPoint3     rg = norm(NiPoint3(f.y * u0.z - f.z * u0.y, f.z * u0.x - f.x * u0.z, f.x * u0.y - f.y * u0.x));
 			const NiPoint3     u = norm(NiPoint3(rg.y * f.z - rg.z * f.y, rg.z * f.x - rg.x * f.z, rg.x * f.y - rg.y * f.x));
-			constexpr int kA = 24, kD = 12;   // (z53: to 6 behind his lips - his face is read 8 round his mouth)
 			// z68: from 1.2 in front of his lips' middle - the lining's edge on his lips (at and over their front) was never looked
 			// at, and showed through his upper lip's middle (a Khajiit's) and its sides behind the shaft (an Argonian's)
-			constexpr float kY0 = 1.2f, kDy = 0.6f;   // (z64: from his lips' middle back 6 units - his lip corners sit a unit or two back, and the inside of his mouth came out just behind them)
+			// z69: and as far forward as his lips' line itself reaches (a snout's runs a few units past its middle - the lining
+			// showed through the front of an Argonian's lower jaw), to 6 behind
+			constexpr float kDy = 0.6f;
+			float yFront = 1.2f;
+			for (std::size_t k = 0; k < nS && k < w.sel.size(); ++k)
+				if (okA[k] && w.sel[k].dLine < 1.0f) yFront = std::max(yFront, dot(Xw[k] - C, f) + 0.3f);
+			const float kY0 = std::min(yFront, 5.0f);
+			constexpr int kA = 24;
+			const int     kD = static_cast<int>(std::ceil((kY0 + 6.0f) / kDy));   // (z64: from his lips' middle back 6 units - his lip corners sit a unit or two back, and the inside of his mouth came out just behind them)
 			auto binOf = [&](const NiPoint3& P, float& r, NiPoint3& dir) {
 				const NiPoint3 dd = P - C;
 				const float    y = dot(dd, f);
@@ -14013,7 +14083,9 @@ namespace
 				}
 			}
 		}
-		if (!act || r.ringTried || !Config::get().ringOn || r.beardHead.tri.empty() || !r.beardHead.geo || g_clock < r.ringNext)
+		// z70: still made with the lip ring retired - the inside of his mouth's copy of his lip shapes (fullness, roll...) comes from
+		// these files, and every head was tuned with them in place; the ring itself never runs (ringSolve: RingOn is always off)
+		if (!act || r.ringTried || r.beardHead.tri.empty() || !r.beardHead.geo || g_clock < r.ringNext)
 			return;
 		r.ringTried = true;
 		const std::string tri = lowerPath(r.beardHead.tri);
@@ -14086,6 +14158,26 @@ namespace
 		logs::info("DeepFit: lip ring - ready for {} - handed to MFEE now{}", nameOf(act), atStart ? " (if the ring does not show, it does from the next game start)" : "");
 	}
 
+	// z69: a .tri's vertex count from its header (-1 unread) - the lip shapes kept for the High Poly Head's male face had been
+	// made for another face (5120 vertices, his face 3598): "has them already", and his lips went without their shapes
+	int triVertCount(const std::string& rel)
+	{
+		std::ifstream in(std::filesystem::path("Data\\meshes") / rel, std::ios::binary);
+		char          h[12]{};
+		if (!in.read(h, 12) || std::memcmp(h, "FRTRI003", 8) != 0)
+			return -1;
+		std::int32_t n = -1;
+		std::memcpy(&n, h + 8, 4);
+		return n;
+	}
+
+	// (a face only in a BSA reads -1: taken as the same, or vanilla faces' shapes were made again every game)
+	bool sameVertCount(const std::string& a, const std::string& b)
+	{
+		const int na = triVertCount(a), nb = triVertCount(b);
+		return na < 0 || nb < 0 || na == nb;
+	}
+
 	void makeLipShapes(Receiver& r, Actor* act)
 	{
 		if (!act || r.lipShapesTried || r.beardHead.tri.empty() || !r.beardHead.geo || g_clock < r.lipShapesNext)
@@ -14115,7 +14207,7 @@ namespace
 			std::error_code ec;
 			if (atStart && std::filesystem::exists(std::filesystem::path("Data\\meshes") / ext, ec) &&
 				readLipPoints(std::filesystem::path("Data\\meshes") / (ext + ".lm"), v, t, old) && v == kLipShapesVersion &&
-				old[0] == lm[0] && old[1] == lm[1] && old[2] == lm[2] && old[3] == lm[3]) {
+				old[0] == lm[0] && old[1] == lm[1] && old[2] == lm[2] && old[3] == lm[3] && sameVertCount(ext, tri)) {
 				if (Config::get().debugLog)
 					logs::info("DeepFit: lip shapes - {} has them already ({})", nameOf(act), tri);
 				return;

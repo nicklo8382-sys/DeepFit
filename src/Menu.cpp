@@ -61,8 +61,50 @@ namespace DeepFit::Menu
 			return it == g_tr.end() ? en : it->second.c_str();
 		}
 
+		// z69: the Search page - only the settings whose name (or section) has what was typed in it, from every page
+		char        g_findBuf[96]{};
+		std::string g_find;               // (lower case; empty = not searching)
+		bool        g_findActive = false;   // (a page body drawn for the Search page)
+		bool        g_lastShown = true;     // (the last setting drawn - its (?) goes with it)
+		std::string g_findPage, g_findSection;
+		bool        g_findHeadShown = false;
+		int         g_findHits = 0;
+		std::string FindLower(const char* t)
+		{
+			std::string l = t ? t : "";
+			if (const auto at = l.find("##"); at != std::string::npos) l.resize(at);
+			for (auto& ch : l) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+			return l;
+		}
+		const char* T(const char* en);
+		bool FindMatches(const char* label)
+		{
+			if (!g_findActive) return true;
+			if (g_find.empty()) return false;
+			const auto has = [](const std::string& hay) { return hay.find(g_find) != std::string::npos; };
+			return has(FindLower(label)) || has(FindLower(T(label))) || has(FindLower(g_findSection.c_str())) || has(FindLower(T(g_findSection.c_str())));
+		}
+		// (the page and section a match is from, above the first one shown from it)
+		void FindHeading()
+		{
+			if (!g_findActive || g_findHeadShown) return;
+			g_findHeadShown = true;
+			std::string h = T(g_findPage.c_str());
+			if (!g_findSection.empty()) h += std::string(" - ") + T(g_findSection.c_str());
+			ImGuiMCP::SeparatorText(h.c_str());
+		}
+		// (a control that is not a setting: hidden while searching, and the (?) after it too)
+		bool FindHide()
+		{
+			if (!g_findActive) return false;
+			g_lastShown = false;
+			return true;
+		}
+
 		void Help(const char* text)
 		{
+			if (g_findActive && !g_lastShown)
+				return;
 			ImGuiMCP::SameLine();
 			ImGuiMCP::TextDisabled("(?)");
 			if (ImGuiMCP::IsItemHovered()) {
@@ -309,17 +351,31 @@ namespace DeepFit::Menu
 			ImGuiMCP::PopID();
 		}
 
-		bool Check(const char* label, bool* v) { Track(1, v); return ImGuiMCP::Checkbox(T(label), v); }
-		bool Slider(const char* label, float* v, float lo, float hi, const char* fmt) { Track(0, v); return ImGuiMCP::SliderFloat(T(label), v, lo, hi, T(fmt)); }
+		// (z69: while searching, only a setting that matches is drawn)
+		bool FindShow(const char* label)
+		{
+			if (!g_findActive) return true;
+			g_lastShown = FindMatches(label);
+			if (g_lastShown) { FindHeading(); ++g_findHits; }
+			return g_lastShown;
+		}
+		bool Check(const char* label, bool* v) { if (!FindShow(label)) return false; Track(1, v); return ImGuiMCP::Checkbox(T(label), v); }
+		bool Slider(const char* label, float* v, float lo, float hi, const char* fmt) { if (!FindShow(label)) return false; Track(0, v); return ImGuiMCP::SliderFloat(T(label), v, lo, hi, T(fmt)); }
 		// 1.2.16c: where the maw's own settings are - people asked for them without finding the page
 		void PointToMaw()
 		{
+			if (FindHide()) return;
 			ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.8f, 0.35f, 1.0f }, "%s",
 				T(">> Tongue, teeth, the mouth's texture and colours: the \"Tongue, teeth & mouth look\" page."));
 		}
 		void Section(const char* t)
 		{
 			FinishSection();
+			if (g_findActive) {   // z69: (searching: its name heads the first match from it)
+				g_findSection = t;
+				g_findHeadShown = false;
+				return;
+			}
 			ImGuiMCP::SeparatorText(T(t));
 			if (!g_sec.c)
 				return;
@@ -729,7 +785,7 @@ namespace DeepFit::Menu
 			// 0.6.9n: grouped by what they move - both lips, the upper lip, the lower lip, the lower jaw, the corners, timing
 			bool ch = false;
 			// 1.2.16z: the lip ring's shape - each head its own (a man's and a woman's mouths are not the same size)
-			if (Config::get().ringOn) {
+			if (false) {   // z70: the lip ring is retired
 				Section("Lip ring");
 			ch |= Check("Lip ring on this head", &c.ringHead);   // z66
 			Help("Off: this head keeps the lip bones - the Upper lip, Lower lip and Corners settings below work again, and the ring's settings do nothing for it. The ring stays on for other heads.");
@@ -872,7 +928,7 @@ namespace DeepFit::Menu
 
 			// 1.2.16c: the lips' own shape round the shaft - shapes made for each head on this PC from its own lips
 			Section("Lip shaping");
-			ImGuiMCP::TextDisabled("%s", T("Shapes made for each head on your PC from its own lips. DeepFit makes them the first time it sees a head with this version; the game loads them at its next start - so a head you have seen before shows them from the game start after that."));
+			if (!FindHide()) ImGuiMCP::TextDisabled("%s", T("Shapes made for each head on your PC from its own lips. DeepFit makes them the first time it sees a head with this version; the game loads them at its next start - so a head you have seen before shows them from the game start after that."));
 			ch |= Slider("Upper lip: fullness while stretched", &c.upperLipFull, 0.0f, 4.0f, "%.2f units");
 			Help("Stretched over a thick shaft the upper lip goes flat. This keeps its red full and rounded - it comes in as the shaft goes in. 0 = off.");
 			ch |= Slider("Lower lip: fullness while stretched", &c.lowerLipFull, 0.0f, 1.5f, "%.2f units");
@@ -898,7 +954,7 @@ namespace DeepFit::Menu
 			// person's head has none of the shapes or bones they move
 			if (g_headKind != 0) {
 				Section("Snout (Argonian, Khajiit)");
-				ImGuiMCP::TextDisabled("%s", T("Only snouts (heads with Muzzle bones and their own shapes) - other heads ignore these."));
+				if (!FindHide()) ImGuiMCP::TextDisabled("%s", T("Only snouts (heads with Muzzle bones and their own shapes) - other heads ignore these."));
 			ch |= Slider("Upper jaw tilts down", &c.upperJawDown, 0.0f, 1.0f, "%.2f");
 			Help("A beast's whole upper snout tilts down onto the shaft as the jaw opens (1 = 10 degrees, about 1.8 units at the tip of an Argonian's). Only heads with DeepFit's DF_UpperJawDown shape (the Argonian High Poly Head) - others ignore it.");
 			ch |= Slider("Lips wrap round the shaft", &c.lipWrap, 0.0f, 1.0f, "%.2f");   // 1.2.16b
@@ -911,7 +967,7 @@ namespace DeepFit::Menu
 			Help("A snout's lips run far back along the jaw; the shaft only fills the front, and behind it the sides hung open with the jaw. This brings the upper and lower side lips (the head's \"Muzzle\" bones) together wherever the shaft is not, so the mouth closes along the jaw line and round the shaft's sides. 1 = they meet; 0 = off. Only heads with Muzzle bones (Argonian, Khajiit) - others ignore it. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
 
 				Section("Snout: lower jaw");
-				ImGuiMCP::TextDisabled("%s", T("Only heads with \"Lower Jaw\" bones (the Argonian and Khajiit High Poly Heads) - others ignore these."));
+				if (!FindHide()) ImGuiMCP::TextDisabled("%s", T("Only heads with \"Lower Jaw\" bones (the Argonian and Khajiit High Poly Heads) - others ignore these."));
 			ch |= Slider("Jaw drops with the lower lip", &c.jawFollow, 0.0f, 2.0f, "x%.2f");
 			Help("The whole lower jaw drops (unhinges a little) this many times as far as the front of the lower lip has to go down, so the lip does not stretch on its own. Lower it if the jaw hangs open far below the shaft.");
 			ch |= Slider("Jaw drops at most", &c.jawFollowMax, 0.0f, 5.0f, "%.1f units");
@@ -931,7 +987,8 @@ namespace DeepFit::Menu
 				Section("Opening");
 				ch |= Check("Mega mouth", &c.megaMouth);
 				Help("As wide as the mouth morphs go, whatever the shaft. Off: the mouth opens to the shaft's own thickness where it passes the lips, and closes again round a slimmer part.");
-				if (DeepFit::CapturingKey()) {
+				if (!FindShow("Mega mouth key:")) {
+				} else if (DeepFit::CapturingKey()) {
 					ImGuiMCP::Text("%s", T("Mega mouth key: press the key now (Esc to cancel)"));
 				} else {
 					ImGuiMCP::Text("%s %s", T("Mega mouth key:"), DeepFit::KeyText(c.megaKey, c.megaKeyMods));
@@ -960,7 +1017,7 @@ namespace DeepFit::Menu
 			ch |= Slider("Corners spread (units per 100)", &c.widenUnits, 0.5f, 10.0f, "%.1f");
 			ch |= Slider("Most a morph is set to", &c.morphMax, 0.0f, 300.0f, "%.0f");
 			Help("MFEE caps the morphs too: its Max in MuFacialExpressionExtended.ini (100 as installed). Raise both for more than the morph's full size.");
-			if (!fem) {   // 0.4.1: MFEE's own cap - it reads it only when the game starts (it has no way to change it while playing)
+			if (!fem && !FindHide()) {   // 0.4.1: MFEE's own cap - it reads it only when the game starts (it has no way to change it while playing)
 				const float mx = MfeeMax();
 				if (mx > 0.0f)
 					ImGuiMCP::TextDisabled(T("MFEE's limit (its ini): %.0f"), mx);
@@ -984,9 +1041,11 @@ namespace DeepFit::Menu
 			// as well, it was read too high and his lips stood off it)
 			Section("Head alignment");   // 1.2.16
 			ch |= Check("Turn his head to meet the shaft", &c.headAim);
-			ImGuiMCP::SameLine();
-			if (ImGuiMCP::Button(T("Put his head back")))
-				DeepFit::ResetHeadTurn();
+			if (!g_findActive || g_lastShown) {
+				ImGuiMCP::SameLine();
+				if (ImGuiMCP::Button(T("Put his head back")))
+					DeepFit::ResetHeadTurn();
+			}
 			Help("Some animations tip his head off the line PPA aims the shaft along, so it comes down onto his nose or chin at a steep angle instead of going straight in. On: while the shaft is at his lips, his head (and some of his neck) turns so his mouth faces along it - from the point below back to the base of the shaft. A few degrees off is left as the animation has it.");
 			if (c.headAim) {
 				ch |= Slider("Turn at most", &c.headAimMaxDeg, 5.0f, 90.0f, "%.0f degrees");
@@ -1031,13 +1090,15 @@ namespace DeepFit::Menu
 			Section("Teeth in scenes");
 			{
 				static const char* kTeeth[] = { "Off", "While the mouth is full", "The whole scene" };
-				ImGuiMCP::Text("%s", T("Move the teeth:"));
-				Track(2, &c.teethMove);
-				for (int i = 0; i < 3; ++i) {
-					ImGuiMCP::SameLine();
-					if (ImGuiMCP::RadioButton(T(kTeeth[i]), c.teethMove == i)) {
-						c.teethMove = i;
-						ch = true;
+				if (FindShow("Move the teeth:")) {
+					ImGuiMCP::Text("%s", T("Move the teeth:"));
+					Track(2, &c.teethMove);
+					for (int i = 0; i < 3; ++i) {
+						ImGuiMCP::SameLine();
+						if (ImGuiMCP::RadioButton(T(kTeeth[i]), c.teethMove == i)) {
+							c.teethMove = i;
+							ch = true;
+						}
 					}
 				}
 				Help("Moves his teeth down and back so they sit clear of the shaft, only in scenes: with his jaw (as far as his lips open - on the game's own mouth the teeth, tongue and the inside of the mouth move together, following his lips so they do not show through), or fully moved the whole scene. Outside scenes they are put back exactly where the game has them.");
@@ -1073,14 +1134,14 @@ namespace DeepFit::Menu
 			ch |= Check("Throat bulge, by the schlong's shape", &c.throatShape);
 			Help("DeepFit's own throat morphs: ten thin bands down the front of his throat, from under his chin to just above the neck seam. Where the shaft is, the throat fills out to a straight line from chin to neck, then swells past it by how thick that part of the schlong is, so a flared head, a medial ring or a knot shows as it goes down.");
 			if (c.throatShape) {
-				if (ImGuiMCP::Button(T("Throat back to recommended"))) {
+				if (!FindHide() && ImGuiMCP::Button(T("Throat back to recommended"))) {
 					c.throatFrom = 6.1f; c.throatBand = 1.86f; c.throatFill = 1.0f; c.throatRest = 1.0f; c.throatShapeGain = 1.6f;
 					c.throatDetail = 1.6f; c.throatShapeMax = 3.0f; c.throatWideExtra = 0.3f; c.throatWideUnits = 3.0f; c.throatMotion = 0.4f;
 					ch = true;
 				}
 				Help("Where and how much: the throat starts 6.1 units past the lips and shows 18.6 units of the shaft, so a flared head, a ring or a knot each lands on its own part of his throat. Very short bands, a low \"Bulge, at most\" or \"Shape stands out\" at 1 make every schlong look the same.");
 				Section("Where");
-				ImGuiMCP::TextDisabled(T("His throat shows the shaft from %.1f to %.1f units past his lips."), c.throatFrom, c.throatFrom + 10.0f * c.throatBand);
+				if (!FindHide()) ImGuiMCP::TextDisabled(T("His throat shows the shaft from %.1f to %.1f units past his lips."), c.throatFrom, c.throatFrom + 10.0f * c.throatBand);
 				ch |= Slider("Throat starts at", &c.throatFrom, 0.0f, 12.0f, "%.1f units deep");
 				Help("How far past his lips the schlong has to be to reach the top of his throat (under his chin).");
 				ch |= Slider("Shaft per band", &c.throatBand, 0.3f, 3.0f, "%.2f units");
@@ -1096,7 +1157,7 @@ namespace DeepFit::Menu
 				Help("A flared head, medial ring or knot this many times more pronounced than the shaft itself (1 = exactly as the schlong is shaped).");
 				ch |= Slider("Bulge, at most", &c.throatShapeMax, 0.5f, 9.0f, "%.1f units");
 				Help("How far a bulge can stand out. The head's throat morphs go 3 units per 100 of MFEE's own limit (its Max in MuFacialExpressionExtended.ini, 100 by default = 3 units) - for more, raise that Max (200 = 6 units, 300 = 9 units).");
-				if (c.throatShapeMax > DeepFit::ThroatUnitsLimit() + 0.05f)
+				if (c.throatShapeMax > DeepFit::ThroatUnitsLimit() + 0.05f && (!g_findActive || g_lastShown))
 					ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.75f, 0.3f, 1.0f }, "%s", std::format("{} {:.0f} - {:.1f} {}", T("MFEE's Max is"), DeepFit::ThroatUnitsLimit() * 100.0f / 3.0f, DeepFit::ThroatUnitsLimit(), T("units is as far as the bulge goes until it is raised")).c_str());
 				ch |= Slider("Wider", &c.throatWideExtra, 0.0f, 1.0f, "%.2f");
 				Help("Every bulge spreads further across his neck as soft shoulders round the shaft's own ridge (0 = as wide as the shaft, 1 = most of the front of his neck).");
@@ -1150,26 +1211,26 @@ namespace DeepFit::Menu
 		{
 			bool ch = false;
 			ch |= Slider("Swallow", &c.soundGulp, 0.0f, 1.5f, "%.2f volume");
-			if (!fem) {
+			if (!fem && (!g_findActive || g_lastShown)) {
 				ImGuiMCP::SameLine();
 				ImGuiMCP::TextDisabled(T("(%d files)"), DeepFit::SoundCount("gulp"));
 			}
 			ch |= Slider("Gag", &c.soundGag, 0.0f, 1.5f, "%.2f volume");
-			if (!fem) {
+			if (!fem && (!g_findActive || g_lastShown)) {
 				ImGuiMCP::SameLine();
 				ImGuiMCP::TextDisabled(T("(%d files)"), DeepFit::SoundCount("gag"));
 			}
 			ch |= Slider("Breath after he pulls out", &c.soundGasp, 0.0f, 1.5f, "%.2f volume");
-			if (!fem) {
+			if (!fem && (!g_findActive || g_lastShown)) {
 				ImGuiMCP::SameLine();
 				ImGuiMCP::TextDisabled(T("(%d files)"), DeepFit::SoundCount("gasp"));
 			}
-			if (!fem) {   // 0.6.9l
+			if (!fem && !FindHide()) {   // 0.6.9l
 				ImGuiMCP::TextDisabled(T("Knot (tied / it pops free): %d files"), DeepFit::SoundCount("knot"));
 			}
 			ch |= Check("Only DeepFit's own swallows", &c.soundOwnOnly);
 			Help("Anatomica plays its own gulp sounds when it makes him swallow. On: DeepFit only sounds the swallows it makes itself (held deep, after he pulls out, after a finish). Off: every one, Anatomica's too. Gags always sound from DeepFit - Anatomica 2.7e and later stays quiet when DeepFit is installed, so there are never two.");
-			if (!fem) {
+			if (!fem && !FindHide()) {
 				ImGuiMCP::TextWrapped("%s", T("Sound files: WAV or XWM in Data\\Sound\\Fx\\DeepFit\\gulp, \\gag, \\gasp, \\cough and \\knot - any number, one picked at random each time (the optional DeepFit sound pack fills gag and knot). With none of its own for swallows or gags, Anatomica's are used. 0 volume = off."));
 				if (ImGuiMCP::Button(T("Look for sound files again")))
 					DeepFit::RescanSounds();
@@ -1542,6 +1603,45 @@ namespace DeepFit::Menu
 				Heads::ForgetShaping(key);
 		}
 
+		// z69: the Search page - every head-profile page's settings in one, only those that match
+		bool SearchBody(Config& c, bool fem)
+		{
+			static const std::pair<const char*, bool (*)(Config&, bool)> kPages[] = {
+				{ "Lips", LipsBody }, { "Mouth", MouthBody }, { "Face", FaceBody }, { "Throat", ThroatBody }, { "Sounds", SoundsBody }
+			};
+			bool ch = false;
+			g_findActive = true;
+			const int before = g_findHits;
+			for (auto& [name, body] : kPages) {
+				g_findPage = name;
+				g_findSection.clear();
+				g_findHeadShown = false;
+				ImGuiMCP::PushID(name);   // (the same name on two pages - "Swallow" - kept apart)
+				ch |= body(c, fem);
+				ImGuiMCP::PopID();
+				FinishSection();
+			}
+			g_findActive = false;
+			g_lastShown = true;
+			if (g_findHits == before)
+				ImGuiMCP::TextDisabled("%s", T("Nothing here matches - a setting only shows while the switch it belongs to is on."));
+			return ch;
+		}
+		void __stdcall DrawSearch()
+		{
+			ImGuiMCP::SetNextItemWidth(320.0f);
+			ImGuiMCP::InputTextWithHint("##findsettings", T("Search settings (e.g. lower lip, corners, jaw)..."), g_findBuf, sizeof(g_findBuf));
+			Help("Shows only the settings whose name - or the section they are in - has what you type, from the Lips, Mouth, Face, Throat and Sounds pages. \"lower lip\" shows every lower-lip setting; a setting's full name shows just that one. Open a head below to see its matches; they change that head's settings, the same as on their own page.");
+			g_find = FindLower(g_findBuf);
+			while (!g_find.empty() && g_find.back() == ' ') g_find.pop_back();
+			while (!g_find.empty() && g_find.front() == ' ') g_find.erase(g_find.begin());
+			if (g_find.empty()) {
+				ImGuiMCP::TextDisabled("%s", T("Type part of a setting's name above."));
+				return;
+			}
+			g_findHits = 0;
+			Page(SearchBody);
+		}
 		void __stdcall DrawLips() { Page(LipsBody); }
 		void __stdcall DrawMouthPage() { Page(MouthBody); }
 		void __stdcall DrawFace() { Page(FaceBody); }
@@ -2379,20 +2479,8 @@ namespace DeepFit::Menu
 			if (ImGuiMCP::CollapsingHeader(T("While his mouth is full"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {
 				ch |= Check("Lips never lag into the shaft", &c.lipsNoClip);
 				Help("The lips open to clear the shaft straight away (a thick part arriving on a fast stroke went through them while they eased); they still ease when closing in.");
-				ch |= Check("Lip ring (new, test)", &c.ringOn);
-				Help("His lips laid onto the shaft's outline all the way round, his jaw doing most of the opening and his cheeks swelling round it - shapes DeepFit makes for his face on this PC the first time he is in a scene (they show from the next game start if MFEE had already started). Off: the lips as before.");
-				if (c.ringOn) {
-					ImGuiMCP::TextWrapped("%s", T("The ring's shape (spread, roll, upper lip, cheeks, jaw, squareness, corners, forward) is set per head: the Lips page."));
-					ch |= Check("Lip ring: only when OStim says it's oral", &c.ringOStim);
-					Help("The ring starts when OStim's scene has him giving oral (blowjob, deepthroating, licking) and stops when it changes. In a SexLab scene (or without OStim), a shaft near his mouth starts it. Your own scene comes first, then your followers, then the nearest.");
-					ch |= Slider("Lip ring: only this close to the camera", &c.ringDistance, 200.0f, 10000.0f, "%.0f");
-					Help("Characters further from the camera keep the old lip fitting (you always get the ring; your followers get 10% more range). Lower it if busy scenes slow down.");
-					{
-						float mx = static_cast<float>(c.ringMax);
-						if (Slider("Lip ring: at most this many at once", &mx, 1.0f, 20.0f, "%.0f")) { c.ringMax = static_cast<int>(std::lround(mx)); ch = true; }
-						Help("Who gets it first: you, then your followers, then whoever is nearest the camera.");
-					}
-				}
+				// z70: the lip ring is retired (it never fit any head as well as the lip bones and the shaft wrap) - no options for it
+
 				ch |= Check("Lips feel the shaft", &c.lipLoop);
 				Help("His real lips (as they are drawn, not the bones DeepFit moves) are read ten times a second while the shaft is in his mouth, and each lip - upper, lower and the corners - is nudged until it sits on the shaft (Lip margin + Stretch off it). Makes up for whatever his head's weighting and shapes do to his lips. Off: the lips are placed by their bones alone, as before.");
 				if (c.lipLoop) {
@@ -2635,6 +2723,7 @@ namespace DeepFit::Menu
 		}
 		// 0.4.4: a page each, in this order
 		SKSEMenuFramework::SetSection("DeepFit");
+		SKSEMenuFramework::AddSectionItem("Search", DrawSearch);   // z69
 		SKSEMenuFramework::AddSectionItem("Calibrate", DrawCalibrate);   // 1.2.15 (1.2.16: the first page)
 		SKSEMenuFramework::AddSectionItem("Lips", DrawLips);
 		SKSEMenuFramework::AddSectionItem("Mouth", DrawMouthPage);

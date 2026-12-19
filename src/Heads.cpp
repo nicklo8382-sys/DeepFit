@@ -211,7 +211,9 @@ namespace Heads
 					for (auto& m : h.meshes)
 						child |= lower(m).find("child") != std::string::npos;
 					if (child) {
-						logs::info("DeepFit: head profile {} is a child's head - not used", p.filename().string());
+						static std::set<std::string> toldChild;   // z69: once a game (it was written every time the profiles were read)
+						if (toldChild.insert(p.filename().string()).second)
+							logs::info("DeepFit: head profile {} is a child's head - not used", p.filename().string());
 						continue;
 					}
 					std::erase_if(h.races, [](const std::string& r) { return lower(r).find("child") != std::string::npos; });
