@@ -9764,6 +9764,7 @@ namespace
 		std::vector<int>                   mawRim;      // (the face point each rim point is stuck to, in sel; -1 none)
 		std::vector<NiPoint3>              mawRimOff;   // (and how far off it, in his head's frame)
 		std::vector<int>                   mawGum;      // (its gum link, in gums; -1 none)
+		std::vector<char>                  mawByTeeth;  // z71: (right by its teeth - its gums: never pulled in on their own)
 		std::vector<NiPoint3>              mawD;        // (each one's move off its bones - kept from pass to pass)
 		bool                               mawDInit = false;
 		// z58: and the rest of it to his face round it (the balloon's two walls) - each point keeps its place by its three nearest
@@ -10464,6 +10465,9 @@ namespace
 					}
 				}
 				int gN = 0;
+				w.mawByTeeth.assign(nM, 0);
+				for (const auto& gl : w.gums)
+					if (gl.g > 0.5f && gl.sel >= 0 && static_cast<std::size_t>(gl.sel) < nM) w.mawByTeeth[static_cast<std::size_t>(gl.sel)] = 1;
 				for (std::size_t q = 0; q < w.gums.size(); ++q)
 					// z68: off - its gums stay with the lining round them (his face's shell), not pulled onto the teeth: the teeth are moved
 					// on their own (teeth sliders, their open shape) and the gums were dragged 2.5 - 6 units after them, off the lining
@@ -11071,6 +11075,8 @@ namespace
 				for (std::size_t j = 0; j < nM; ++j) {
 					if (!mawOk[j]) continue;
 					mawMove[j] = tgt[j] - mawX[j];
+					// z71: its gums stay with their teeth - pulled in on their own (a snout's lower jaw front) they went up over his teeth
+					if (j < w.mawByTeeth.size() && w.mawByTeeth[j]) continue;
 					float r; NiPoint3 dir;
 					const int b = binOf(tgt[j], r, dir);
 					if (b < 0 || skinR[b] > 1e8f) continue;
@@ -11140,7 +11146,7 @@ namespace
 					}
 					for (int a = 0; a < kA; ++a) if (lipN[a]) lipY[a] /= static_cast<float>(lipN[a]);
 					for (std::size_t j = 0; j < nM; ++j) {
-						if (!mawOk[j] || (att && (w.mawRim[j] >= 0 || w.mawGum[j] >= 0))) continue;   // (its rim stays on his lips; z71: its gums by their teeth - pulled in, they rode up over his lower teeth)
+						if (!mawOk[j] || (att && w.mawRim[j] >= 0) || (j < w.mawByTeeth.size() && w.mawByTeeth[j])) continue;   // (its rim stays on his lips; z71: its gums by their teeth - pulled in, they rode up over his lower teeth)
 						const NiPoint3 P = mawX[j] + mawMove[j];
 						const NiPoint3 dd = P - C;
 						const float x = dot(dd, rg), z = dot(dd, u), r = std::sqrt(x * x + z * z);
@@ -13651,6 +13657,7 @@ float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_
 	}
 	// written: the head's own geometry (from the player's own file) and the reference's morphs, moved onto it
 	std::vector<char> out = head.geo;
+	float ownJaw = 0.0f;   // z72 (below)
 	const std::int32_t nm = static_cast<std::int32_t>(ref.morphs.size());
 	std::memcpy(out.data() + 36, &nm, 4);
 	for (auto& [name, d] : ref.morphs) {
@@ -13660,8 +13667,28 @@ float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_
 			NiPoint3 acc;
 			for (int q = 0; q < K; ++q) acc += d[ni[i][q]] * nw[i][q];
 			m[i] = acc * (1.0f / s);
-			mx = std::max({ mx, std::fabs(m[i].x), std::fabs(m[i].y), std::fabs(m[i].z) });
 		}
+		// z72: the jaw shape itself taken from the head's own jaw-open (BigAah), at the reference's size. Carried over from the
+		// reference, a head whose lips are made closed (COR's) got the reference's split only in the middle - near the corners
+		// its upper and lower lips both took about half the jaw's drop, and the opening came out stepped (a shelf on the lower
+		// lip, a raised middle on the upper). Its own jaw-open keeps the upper lip still and drops the lower lip evenly to its
+		// corners
+		if (name == a_refFeature && jc && jc->size() == C.size()) {
+			double num = 0.0, den = 0.0;
+			for (std::size_t i = 0; i < C.size(); ++i)
+				if (m[i].Length() > 1.0f) {
+					const NiPoint3& b = (*jc)[i];
+					num += m[i].x * b.x + m[i].y * b.y + m[i].z * b.z;
+					den += b.x * b.x + b.y * b.y + b.z * b.z;
+				}
+			if (den > 1e-6 && num > 0.0) {
+				const float kj = static_cast<float>(num / den);
+				for (std::size_t i = 0; i < C.size(); ++i) m[i] = (*jc)[i] * kj;
+				ownJaw = kj;
+			}
+		}
+		for (std::size_t i = 0; i < C.size(); ++i)
+			mx = std::max({ mx, std::fabs(m[i].x), std::fabs(m[i].y), std::fabs(m[i].z) });
 		const float          k = mx > 0.0f ? mx / 32767.0f : 1e-6f;
 		const std::string    nb = name + '\0';
 		const std::int32_t   l = static_cast<std::int32_t>(nb.size());
@@ -13691,8 +13718,8 @@ float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_
 		std::ofstream v(file.string() + ".ver", std::ios::trunc);
 		v << kRigTriVersion << "\n";
 	}
-	logs::info("DeepFit: rig for {} made from {} ({} morphs, {} vertices, lined up to {:.2f}, jaw guide {}, mouth {}) - {} ({} ms)", a_headTri, a_refTri, nm, C.size(), med,
-		jr && jc ? "yes" : "no", lipsBent ? std::format("bent onto the reference's (up to {:.2f})", lipShift) : std::string("as it is"), a_outRelToMeshes, ms);
+	logs::info("DeepFit: rig for {} made from {} ({} morphs, {} vertices, lined up to {:.2f}, jaw guide {}, jaw {}, mouth {}) - {} ({} ms)", a_headTri, a_refTri, nm, C.size(), med,
+		jr && jc ? "yes" : "no", ownJaw > 0.0f ? std::format("its own jaw-open x{:.2f}", ownJaw) : std::string("the reference's"), lipsBent ? std::format("bent onto the reference's (up to {:.2f})", lipShift) : std::string("as it is"), a_outRelToMeshes, ms);
 	return med;
 }
 
