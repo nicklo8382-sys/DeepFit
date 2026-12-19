@@ -2142,7 +2142,7 @@ namespace
 		// (each shape's place in names, worked out once - not looked up by name every frame)
 		std::array<std::array<std::array<int, 2>, 2>, kRingK> iN{}, iF{};   // [ring point][X / Z][out / back]
 		std::array<int, 24> iCheek{};
-		int iJawDrop = -1, iRollU = -1, iRollL = -1, iFwd = -1, iTongueLip = -1;
+		int iJawDrop = -1, iRollU = -1, iRollL = -1, iFwd = -1, iBack = -1, iCornerBack = -1, iTongueLip = -1;
 	};
 	std::unordered_map<std::string, RingInfo> g_ringInfo;   // by face .tri (lower case)
 	bool        ringLive(const std::string& tri);            // (below)
@@ -3077,7 +3077,7 @@ namespace
 			r.ringToldWait = true;
 			logs::info("DeepFit: lip ring - MFEE does not have {}'s ring shapes yet - his lips fitted the old way until the next game start", r.ringKey);
 		}
-		auto it = (!g.ringOn || r.ringKey.empty() || !allowed || !live) ? g_ringInfo.end() : g_ringInfo.find(r.ringKey);
+		auto it = (!g.ringOn || !cfg.ringHead || r.ringKey.empty() || !allowed || !live) ? g_ringInfo.end() : g_ringInfo.find(r.ringKey);
 		if (it == g_ringInfo.end() || !it->second.ok) {
 			// (handed back - the lip ring eases off rather than snapping, while the lip bones ease back in)
 			for (auto& v : r.ringVal) v = v < 0.5f ? 0.0f : v * 0.75f;
@@ -3331,7 +3331,7 @@ namespace
 				}
 				// z42: "upper lip stands off the shaft" - the line his lips meet along is the bottom of his upper lip's red; set on the
 				// shaft's top, the red's fullness and roll hung below it into the shaft (it showed through at the top of the red)
-				if (up) tz += std::clamp(cfg.ringUpperClear, 0.0f, 2.0f) * sa * sa;
+				if (up) tz += std::clamp(cfg.ringUpperClear, -1.0f, 2.0f) * sa * sa;   // (z66: below 0 too - pressed onto it)
 				// 1.2.16z: a long snout - only the front of the mouth, across the shaft's width, closes round it (its edge over the
 				// shaft's top or under its bottom, where it is at that point across), the rest of its line stays as the jaw puts it;
 				// and the upper jaw is never drawn down (bone under the scales)
@@ -3387,7 +3387,9 @@ namespace
 					const float need = R + cfg.ringCheek + (std::cos(aa) * cx + std::sin(aa) * cz) - ri.cheekR[static_cast<std::size_t>(dpt * 8 + a8)];
 					set(ri.iCheek[static_cast<std::size_t>(dpt * 8 + a8)], 100.0f * std::clamp(need / kRingCheekUnits, 0.0f, 1.0f));
 				}
-			set(ri.iFwd, ri.snout ? 0.0f : 100.0f * std::clamp(cfg.ringForward * (0.4f + 0.6f * jNow), 0.0f, 1.0f));   // (1.2.16z: not a snout's scaled lips)
+			set(ri.iFwd, ri.snout ? 0.0f : 100.0f * std::clamp(cfg.ringForward * (0.4f + 0.6f * jNow), 0.0f, 1.0f));
+			set(ri.iCornerBack, ri.snout ? 0.0f : 100.0f * std::clamp(0.5f * cfg.ringCornerBack * (0.3f + 0.7f * jNow), 0.0f, 1.0f));   // z66
+			set(ri.iBack, ri.snout ? 0.0f : 100.0f * std::clamp(-cfg.ringForward * (0.4f + 0.6f * jNow), 0.0f, 1.0f));   // z66: below 0 - drawn back   // (1.2.16z: not a snout's scaled lips)
 			// (1.2.16z: his upper lip turned out further the higher the ring lifts it - lifted straight up under his nose it folded in
 			// on itself and looked caved in; rolled out it lies forward over the top of the shaft)
 			float lift = 0.0f;
@@ -10427,7 +10429,7 @@ namespace
 			w.fwdLocal = norm(r.head->world.rotate.Transpose() * r.fy);
 			w.upLocal = norm(r.head->world.rotate.Transpose() * r.fz);
 		}
-		w.upperClear = Config::get().ringOn ? std::clamp(c.ringUpperClear, 0.0f, 2.0f) + 0.3f : 0.0f;   // (no ring: nothing keeps it up)
+		w.upperClear = (Config::get().ringOn && c.ringHead) ? std::max(std::clamp(c.ringUpperClear, -1.0f, 2.0f) + 0.3f, 0.0f) : 0.0f;   // (no ring: nothing keeps it up)
 		w.up = r.fz;
 		w.published = steadyNow();
 		w.on = true;
@@ -14560,7 +14562,7 @@ namespace
 	// the shaft's line, 8 ways round it at 3 depths behind his lips, 1 unit at 100), his lips turned out (DF_RingRollU/L),
 	// pushed forward (DF_RingFwd) and his lower lip pressed down under his tongue (DF_RingTongueLip).
 	// ===================================================================================================================
-	constexpr int   kRingVersion = 1;
+	constexpr int   kRingVersion = 2;   // (z66: + DF_RingBack)
 	const char*     kRingDir = "Data\\meshes\\DeepFit\\Generated\\RingShapes";
 
 	float yMaxAll(const TriFull& t) { float m = -1e9f; for (int i = 0; i < t.nv; ++i) m = std::max(m, t.base[i].y); return m; }
@@ -14863,7 +14865,7 @@ namespace
 			}
 		// his lips turned out round their own edge (upper / lower; at rest, about 30 degrees at 100) and pushed forward
 		{
-			std::vector<NiPoint3> ru(static_cast<std::size_t>(nv)), rl(ru.size()), fw(ru.size()), tl(ru.size());
+			std::vector<NiPoint3> ru(static_cast<std::size_t>(nv)), rl(ru.size()), fw(ru.size()), tl(ru.size()), cb(ru.size());
 			for (int v = 0; v < nv; ++v) {
 				if (wt[v].empty()) continue;
 				NiPoint3 e;
@@ -14891,9 +14893,22 @@ namespace
 				fw[v] = (Y - Z * (0.35f * upK[v])) * sm(1.0f - dmin[v] / (2.0f * upK[v] + 3.2f * (1.0f - upK[v])));
 				const float mid = std::exp(-(loc(P[v]).x / (0.55f * hw)) * (loc(P[v]).x / (0.55f * hw)));
 				tl[v] = (Z * -1.0f + Y * 0.22f) * ((1.0f - upK[v]) * mid * sm(1.0f - dmin[v] / 1.8f));
+				// z66: his lip corners (and the sides of his lips) drawn back into his face - moved straight down and in by the ring
+				// they stayed as far forward as at rest while his face curves back below them: a duck bill. 2 units at 100
+				{
+					const float sx = std::fabs(loc(P[v]).x) / std::max(hw, 0.1f);
+					const float cw = sm((sx - 0.35f) / 0.65f);
+					cb[v] = Y * (-2.0f * cw * sm(1.0f - dmin[v] / 2.6f));
+				}
 			}
 			shapes.emplace_back("DF_RingRollU", std::move(ru));
 			shapes.emplace_back("DF_RingRollL", std::move(rl));
+			{   // z66: and drawn back - the same lips pulled straight back against his teeth ("lips pushed forward" below 0: less of a duck lip)
+				std::vector<NiPoint3> bk(fw.size());
+				for (std::size_t v = 0; v < fw.size(); ++v) bk[v] = Y * -fw[v].Dot(Y);
+				shapes.emplace_back("DF_RingBack", std::move(bk));
+			}
+			shapes.emplace_back("DF_RingCornerBack", std::move(cb));   // z66
 			shapes.emplace_back("DF_RingFwd", std::move(fw));
 			shapes.emplace_back("DF_RingTongueLip", std::move(tl));
 		}
@@ -15021,7 +15036,7 @@ namespace
 			for (int dpt = 0; dpt < 3; ++dpt)
 				for (int a8 = 0; a8 < 8; ++a8) info.iCheek[static_cast<std::size_t>(dpt * 8 + a8)] = find(std::format("DF_RingCheek{}{}", a8, dpt));
 			info.iJawDrop = find("DF_RingJawDrop"); info.iRollU = find("DF_RingRollU"); info.iRollL = find("DF_RingRollL");
-			info.iFwd = find("DF_RingFwd"); info.iTongueLip = find("DF_RingTongueLip");
+			info.iFwd = find("DF_RingFwd"); info.iBack = find("DF_RingBack"); info.iCornerBack = find("DF_RingCornerBack"); info.iTongueLip = find("DF_RingTongueLip");
 		}
 		// --- write them (an MFEE extension .tri of his face, as the lip shapes)
 		// MFEE takes one extension file per face .tri (DeepFit_Beards.ini: one line each) - his lip shapes' (or corner pull's)

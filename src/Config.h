@@ -231,6 +231,7 @@ struct Config
 	float upperLipOntoDown = -1.0f; // 1.2.16z: ... and down onto it (units; -1 = 0.6 x the forward push)
 	float upperLipSkin = 0.0f;     // 1.2.16z: how far his upper lip's skin hangs below its bones - the lip kept that much further up (units; calibration sets it)
 	bool  lipsNoClip = true;       // 1.2.16z: the lips open to clear the shaft at once (the easing only when they close in)
+	bool  ringHead = true;         // z66: the lip ring on this head (per head - off: this head keeps the lip bones and their settings)
 	bool  ringOn = false;          // 1.2.16z: the lip ring - his lips laid onto the shaft's outline all the way round (shapes made on this PC)
 	float ringSpread = 0.3f;       // 1.2.16z: the lips' middles spread round the sides of the opening (0 even - 1 most)
 	float ringRoll = 0.5f;         // 1.2.16z: the lips turned out round their edge (0 - 1)
@@ -239,6 +240,7 @@ struct Config
 	float ringJawShare = 0.8f;     // 1.2.16z: how much of the opening his jaw takes (the ring the rest)
 	float ringSquare = 2.6f;       // 1.2.16z: how square the opening is (2 round - 4 squarer: a flatter lower lip, fuller sides - not a V)
 	float ringCornerOut = 0.6f;
+	float ringCornerBack = 0.0f;   // z66: his lip corners drawn back into his face (units, up to 2)
 	// z43: the shaft wrap - a last pass each frame, after MFEE and PPA: any of his face's mouth vertices inside the shaft (a smooth
 	// tube along its bones, its thickness learned from its mesh) are pushed out onto it, and his lips' meeting line held onto it
 	bool  wrapOn = true;

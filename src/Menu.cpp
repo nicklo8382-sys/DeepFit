@@ -731,6 +731,8 @@ namespace DeepFit::Menu
 			// 1.2.16z: the lip ring's shape - each head its own (a man's and a woman's mouths are not the same size)
 			if (Config::get().ringOn) {
 				Section("Lip ring");
+			ch |= Check("Lip ring on this head", &c.ringHead);   // z66
+			Help("Off: this head keeps the lip bones - the Upper lip, Lower lip and Corners settings below work again, and the ring's settings do nothing for it. The ring stays on for other heads.");
 			ch |= Slider("Lip ring: lips spread round the sides", &c.ringSpread, 0.0f, 1.0f, "%.2f");
 			ch |= Slider("Lip ring: lips turned out", &c.ringRoll, 0.0f, 1.0f, "%.2f");
 			ch |= Slider("Lip ring: upper lip rises at most", &c.ringUplift, 0.0f, 3.0f, "%.2f units");
@@ -741,10 +743,12 @@ namespace DeepFit::Menu
 			Help("2 lays the lips round the shaft in a plain oval; higher squares it off - a flatter lower lip and fuller sides (not a V).");
 			ch |= Slider("Lip ring: corners stretch past the shaft", &c.ringCornerOut, 0.0f, 3.0f, "%.2f units");
 			Help("How far his lip corners reach out beyond the shaft's sides - a wider mouth round it.");
-			ch |= Slider("Lip ring: upper lip stands off the shaft", &c.ringUpperClear, 0.0f, 2.0f, "%.2f units");   // z42
-			Help("The line his lips meet along is the bottom of his upper lip's red - this keeps it that far over the shaft's top so the red itself rests on the shaft instead of sinking into it.");
-			ch |= Slider("Lip ring: lips pushed forward", &c.ringForward, 0.0f, 1.0f, "%.2f units");
-			Help("His lips pushed forward along the shaft - his jaw and widening shapes draw them back into his mouth, and his upper lip caved in by its corners.");
+			ch |= Slider("Lip ring: corners drawn back", &c.ringCornerBack, 0.0f, 2.0f, "%.2f units");   // z66
+			Help("Draws his lip corners (and the sides of his lips) back into his face as his mouth opens, so the lips follow the curve of his face round the shaft instead of standing out like a duck's bill. Needs his ring shapes made again: one scene, then a game restart.");
+			ch |= Slider("Lip ring: upper lip stands off the shaft", &c.ringUpperClear, -1.0f, 2.0f, "%.2f units");   // z42
+			Help("The line his lips meet along is the bottom of his upper lip's red - this keeps it that far over the shaft's top so the red itself rests on the shaft instead of sinking into it. Below 0 presses his upper lip down onto the shaft (less of a pout).");
+			ch |= Slider("Lip ring: lips pushed forward", &c.ringForward, -1.0f, 1.0f, "%.2f units");
+			Help("His lips pushed forward along the shaft - his jaw and widening shapes draw them back into his mouth, and his upper lip caved in by its corners. Below 0 draws them back against his teeth (less of a duck lip) - that needs his ring shapes made again: one scene, then a game restart.");
 			}
 			Section("Shaft wrap");   // z43
 			ch |= Check("Wrap his lips round the shaft", &c.wrapOn);
