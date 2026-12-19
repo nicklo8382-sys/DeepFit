@@ -13683,7 +13683,28 @@ float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_
 				}
 			if (den > 1e-6 && num > 0.0) {
 				const float kj = static_cast<float>(num / den);
-				for (std::size_t i = 0; i < C.size(); ++i) m[i] = (*jc)[i] * kj;
+				// (the full size only across the middle of the mouth, back to the jaw-open's own at its corners and past them:
+				// at 2.3x COR's corners and the ends of its long lip line opened as far as its middle, and the sides of the mouth
+				// stood open beside the shaft. Its corners: where its own Eee pulls furthest out)
+				float cx = 0.0f, mx0 = 0.0f;
+				if (const auto* ee = triMorph(head, "Eee"); ee && ee->size() == C.size()) {
+					int cl = 0, cr = 0;
+					for (std::size_t i = 0; i < C.size(); ++i) {
+						if ((*ee)[i].x < (*ee)[cl].x) cl = static_cast<int>(i);
+						if ((*ee)[i].x > (*ee)[cr].x) cr = static_cast<int>(i);
+					}
+					mx0 = (C[cl].x + C[cr].x) * 0.5f;
+					cx = std::fabs(C[cr].x - C[cl].x) * 0.5f;
+				}
+				for (std::size_t i = 0; i < C.size(); ++i) {
+					float g = kj;
+					if (cx > 0.3f) {
+						float t = std::clamp((1.5f * cx - std::fabs(C[i].x - mx0)) / (0.9f * cx), 0.0f, 1.0f);
+						t = t * t * (3.0f - 2.0f * t);
+						g = 1.0f + (kj - 1.0f) * t;
+					}
+					m[i] = (*jc)[i] * g;
+				}
 				ownJaw = kj;
 			}
 		}
