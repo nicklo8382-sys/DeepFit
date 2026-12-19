@@ -2147,6 +2147,12 @@ namespace
 	std::unordered_map<std::string, RingInfo> g_ringInfo;   // by face .tri (lower case)
 	bool        ringLive(const std::string& tri);            // (below)
 	bool        mawRingLive(const std::string& mawTri, const std::string& mawExt);   // (below)
+	inline bool isOwnMawName(const std::string& p)   // z67: DeepFit's own maws (human, Argonian, Khajiit - man's and woman's)
+	{
+		std::string l = p;
+		for (auto& c : l) c = c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		return l.find("\\deepfit\\") != std::string::npos && l.find("maw") != std::string::npos;
+	}
 	std::string lipShapesName(const std::string& tri);       // (below)
 	bool        stableLandmarks(struct Receiver& r, const std::string& tri, int lm[4]);   // 1.2.16 z31 (below)
 	bool restVerts(BSGeometry* g, std::vector<NiPoint3>& out)
@@ -3435,7 +3441,7 @@ namespace
 					kx[k] = (v(ri.iN[k][0][0]) - v(ri.iN[k][0][1])) * kRingNearUnits + (v(ri.iF[k][0][0]) - v(ri.iF[k][0][1])) * kRingFarUnits;
 					kz[k] = (v(ri.iN[k][1][0]) - v(ri.iN[k][1][1])) * kRingNearUnits + (v(ri.iF[k][1][0]) - v(ri.iF[k][1][1])) * kRingFarUnits;
 				}
-				const bool mawOwn = mawRingLive(ri.mawTri, ri.mawExt);   // (its own ring shapes move it: the rim nodes only the jaw's drop)
+				const bool mawOwn = mawRingLive(ri.mawTri, ri.mawExt) && !isOwnMawName(ri.mawTri);   // (z66/z67: DeepFit's own maws have none - the wrap holds them)   // (its own ring shapes move it: the rim nodes only the jaw's drop)
 				for (int q = 0; q < kMouthRimN; ++q) {
 					NiPoint3 m;
 					if (mawOwn)
@@ -10292,7 +10298,32 @@ namespace
 						if (bk2 >= 0) { w.mawRim[j] = bk2; w.mawRimOff[j] = NiPoint3(0, 0, 0); ++twinN; ++w.mawRimN; }
 					}
 				}
-				for (std::size_t j = 0; j < nM; ++j) {
+				// z67: a snout's maw - its rim found from where both are made (at rest), not where they stand now: read with his mouth open
+				// round the shaft, 1300 of its 1900 points were within reach of his long lips' line and stuck to them - the lining stood
+				// out of his muzzle. (A human maw keeps the nearness - it fits)
+				bool restRim = false;
+				{
+					std::string mk = mawT;
+					for (auto& c : mk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+					restRim = triOk && !vRest.empty() && mk.find("humanmaw") == std::string::npos && mk.find("humanfemalemaw") == std::string::npos;
+				}
+				if (restRim) {
+					const NiMatrix3& bR = r.beardHead.bind.rotate;
+					const float      bS = r.beardHead.bind.scale;
+					for (std::size_t j = 0; j < nM; ++j) {
+						if (w.mawRim[j] >= 0) continue;
+						float bd = 0.6f; int bk = -1;
+						for (std::size_t k = 0; k < w.sel.size(); ++k)
+							if (w.sel[k].dLine < 1.0f && w.sel[k].i < vRest.size())
+								if (const float d = len(w.mawRest[j] - vRest[w.sel[k].i]); d < bd) { bd = d; bk = static_cast<int>(k); }
+						if (bk >= 0) {
+							w.mawRim[j] = bk;
+							w.mawRimOff[j] = bR * ((w.mawRest[j] - vRest[w.sel[static_cast<std::size_t>(bk)].i]) * bS);
+							++w.mawRimN;
+						}
+					}
+				}
+				for (std::size_t j = 0; j < nM && !restRim; ++j) {
 					if (w.mawRim[j] >= 0) continue;
 					const auto i = w.mawSel[j].i;
 					NiPoint3   Xm; NiMatrix3 Am;
@@ -15370,7 +15401,13 @@ namespace
 						}
 					};
 					std::vector<std::pair<std::string, std::vector<NiPoint3>>> ms;
+					// z66: a human maw takes none of the ring's own shapes - the shaft wrap holds its rim on his lips and the rest on his face
+					// round it every pass; with its own copy as well the two pulled against each other at his lip corners and the lining
+					// came out through his cheek beside his lower lip (gone with the ring off on that head)
+					const bool mawNoRing = isOwnMawName(mawTri);
+					int mawRingSkipped = 0;
 					for (auto& [name, d] : shapes) {
+						if (mawNoRing && name.starts_with("DF_Ring")) { ++mawRingSkipped; continue; }
 						// (1.2.16z: his lip shapes - fullness, press, drag, roll - move his lips alone: only the lining right at them
 						// follows (none past a unit in). Faded out as far as the ring's, the roof of his mouth sagged under his
 						// upper lip like a curtain)
@@ -15439,6 +15476,7 @@ namespace
 						// PPA_LipWiden: with a second copy here MFEE could open the inside of his mouth twice and it went out through his chin
 						(void)md;
 						logs::info("DeepFit: lip ring - the inside of his mouth's jaw shapes evened out: {} points stood out over a unit from their neighbours, {} now", relaxSpikesBefore, relaxSpikesAfter);
+						if (mawNoRing) logs::info("DeepFit: lip ring - the inside of his mouth ({}) left without the ring's {} shapes - the shaft wrap holds it to his lips", mawTri, mawRingSkipped);
 					}
 					if (static_cast<int>(widCopy.size()) == nv) {
 						std::vector<NiPoint3> md(static_cast<std::size_t>(mt.nv));
