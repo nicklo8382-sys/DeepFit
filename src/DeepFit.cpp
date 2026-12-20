@@ -326,6 +326,7 @@ namespace
 		mutable std::uint32_t learnStamp = 0;
 		float                 farAcc = 0.0f;   // 1.2.16: time saved up while far away
 		float                 jawTrim = 0.0f;  // 1.2.16: how much less the jaw opens - the lower lip was hauling itself back up that far
+		float                 lowerUpPush = 0.0f;   // 1.2.16z75: this frame's "Lower lip pushed back up" on the middle of the lower lip (not a haul)
 		NiPoint3              lipW[4];         // 1.2.16: his lips on his real face (world), ten times a second, for OStrands
 		double                lipWAt = -1e9;
 		bool                  lipWOk = false;
@@ -4355,7 +4356,13 @@ namespace
 					// pushed up in full while the jaw shape was still on its way, it pushed the lower lip into the shaft)
 					if (spec.kind == Kind::Lip && r.dir(i).z < 0.0f && inMouth && cfg.lowerLipUp > 0.0f) {
 						const float seenK = r.morph[0] > 1.0f ? std::clamp(r.jawSeen / r.morph[0], 0.0f, 1.0f) : 1.0f;
-						target[i] -= cfg.lowerLipUp * (i == kBottomCenter ? 1.0f : 0.85f) * seenK;   // (1.2.16: was 0.6 at the sides - the middle alone pushed up folded the lip)
+						// z75: only as far as the jaw is open (it makes up for the jaw shape dropping the lip too far): with the
+						// jaw shut it pushed the lip up all the same, and that push counted as the lip hauling itself up - the
+						// jaw then opened less, the push stayed, and the jaw ended up shut round a horse
+						const float openK = std::clamp(r.morph[0] / 40.0f, 0.0f, 1.0f);
+						const float push = cfg.lowerLipUp * (i == kBottomCenter ? 1.0f : 0.85f) * seenK * openK;   // (1.2.16: was 0.6 at the sides - the middle alone pushed up folded the lip)
+						target[i] -= push;
+						if (i == kBottomCenter) r.lowerUpPush = push;
 					}
 				} else {
 					const float skin = lipNudge(r, cfg, spec, i);   // 1.2.16z
@@ -4510,8 +4517,11 @@ namespace
 		// back up onto it - a lip pulled up several units while his chin stays down folds its middle up. The jaw opens that
 		// much less instead (eased; half a unit of pull-up is left to the lip, as it closes onto the shaft)
 		if (r.bones[kBottomCenter].valid && inMouth && DeepFit::MouthNow() && !DeepFit::MegaMouthNow()) {
-			const float up = -target[kBottomCenter] / std::max(cfg.lowerLipClose, 1.0f);   // (how far it pulls the lip up)
-			r.jawTrim = std::clamp(r.jawTrim + (up - 0.5f) * (1.0f - std::exp(-delta * 3.0f)), 0.0f, 6.0f);
+			// (z75: "Lower lip pushed back up" is a setting, not the lip hauling itself up - left out; and the jaw always
+			// opens at least half of what the shaft needs)
+			const float up = (-target[kBottomCenter] - r.lowerUpPush) / std::max(cfg.lowerLipClose, 1.0f);   // (how far it pulls the lip up)
+			r.jawTrim = std::clamp(r.jawTrim + (up - 0.5f) * (1.0f - std::exp(-delta * 3.0f)), 0.0f, std::min(6.0f, 0.5f * std::max(r.measH, 0.0f)));
+			r.lowerUpPush = 0.0f;
 		} else
 			r.jawTrim *= std::exp(-delta * 2.0f);
 		// 1.2.16: a thicker part passing his lips (a knot, a flared head, a ridge): how much thicker the shaft is at his lips than
