@@ -1112,7 +1112,17 @@ namespace Heads
 			} else
 				settings.clear();
 		}
-		if (!follow && !k.settingsFrom.empty())
+		// 1.2.16: this copy's own shipped defaults (Heads\Defaults\<its file>, e.g. DeepFit's COR settings) come first,
+		// before the head it copies - the same file the menu's "back to defaults" reads for it
+		if (!follow) {
+			const auto own = std::filesystem::path(Dir()) / "Defaults" / (base + ".ini");
+			settings = std::filesystem::exists(own, ec) ? sectionText(own.string(), "Settings") : std::string();
+			if (settings.find('=') != std::string::npos)
+				from = "its own shipped defaults";
+			else
+				settings.clear();
+		}
+		if (!follow && from.empty() && !k.settingsFrom.empty())
 			for (const auto& f : { std::filesystem::path(Dir()) / k.settingsFrom, std::filesystem::path(Dir()) / "Defaults" / k.settingsFrom }) {
 				settings = std::filesystem::exists(f, ec) ? sectionText(f.string(), "Settings") : std::string();
 				if (settings.find('=') != std::string::npos) {
