@@ -3776,6 +3776,12 @@ namespace
 			// 1.2.16z: kept for the lip ring - this reading leaves out what is not on the shaft's line (a horse's other parts by his
 			// face) and cuts across a slanted shaft; the ring's own read a horse's shaft 7.5 tall with its middle 2 units low, and
 			// dropped his jaw far below it
+			// z77: a shaft is never much flatter than round - a slice across a slanted shaft (a horse going in at an angle)
+			// caught too few of its points and read it half as tall as it is wide (2.5 x 4.8): the jaw opened half way and the
+			// upper lip was pulled down into its middle (a W-shaped mouth). At least 80% of its width, never more than all the
+			// shaft's points reach up and down at his lips.
+			if (through && zTop > zBot && width > 0.0f && height < 0.8f * width)
+				height = std::min(0.8f * width, zTop - zBot);
 			r.measOk = through && zTop > zBot;
 			r.measH = height; r.measW = width; r.measZT = zTop; r.measZB = zBot;
 			const float restWidth = (r.bones[6].valid && r.bones[7].valid) ? len(rest[7] - rest[6]) : 4.0f;
