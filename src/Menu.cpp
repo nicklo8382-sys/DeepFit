@@ -1704,9 +1704,9 @@ namespace DeepFit::Menu
 			};
 			pct("Mouth opening", &k.open, 50.0f, 200.0f, "How wide the mouth opens for the same shaft. Higher = wider (more room round it), lower = tighter (the lips stretched over it). Scales: jaw, widen and lip units.");
 			pct("Upper lip", &k.upper, 0.0f, 200.0f, "How far the upper lip comes down and closes onto the shaft, and how far it can move. Lower = it stays up off it; higher = pressed down onto it. Scales: upper lip close, down, most and onto, lip close most.");
-			pct("Lower lip", &k.lower, 0.0f, 200.0f, "How far the lower lip comes up and closes onto the shaft, and how far it can move. Lower = it hangs open below it; higher = pressed up onto it. Scales: lower lip close, up, most and round, lip close most.");
+			pct("Lower lip", &k.lower, 0.0f, 200.0f, "How far the lower lip comes up and closes onto the shaft, and how far it can move. Lower = it hangs open below it; higher = pressed up onto it. Scales: lower lip close, up and most, lip close most.");
 			pct("Corners", &k.corners, 0.0f, 200.0f, "How hard the corners of the mouth close in onto the shaft's sides. Lower = a wider, rounder opening; higher = the corners pulled in tight. Scales: corner close (and its most), rig corner gain.");
-			pct("Opening shape (round - square)", &k.shape, 0.0f, 200.0f, "The shape of the opening round the shaft. Lower = rounder (an O); higher = squarer (a flatter lower lip, fuller sides). Never a V or diamond. Scales: ring square, ring spread.");
+			pct("Opening shape (round - square)", &k.shape, 0.0f, 200.0f, "The shape of the opening round the shaft. Higher = squarer and fuller at the sides (the lower lip's sides come down with the jaw - no V); lower = rounder and narrower. Scales: ring square and spread (lip ring heads), lower lip round, lip round, mouth widening (the game's heads, fitted by their lip bones).");
 			pct("Lip fullness", &k.full, 0.0f, 200.0f, "How full and rounded the lips stay while stretched, and how far they turn out round the shaft. Scales: upper and lower lip fullness, lip press, ring roll.");
 			pct("Throat bulge", &k.throat, 0.0f, 200.0f, "How much the throat swells as it goes deep. Scales: throat shape gain and most.");
 			pct("Face reactions", &k.face, 0.0f, 200.0f, "How much his eyes and brows react to depth and gagging. Scales: eyes, brows, gag.");

@@ -595,12 +595,15 @@ namespace
 			// z83: the upper and the lower lip each on their own (how far each closes onto the shaft and how far it can move)
 			mv(c.lipCloseMax, std::max(k.upper, k.lower), 4.0f);
 			mv(c.upperLipClose, k.upper, 1.0f); mv(c.upperLipDown, k.upper, 0.4f); mv(c.upperLipMax, k.upper, 2.6f); mv(c.upperLipOnto, k.upper, 0.1f);
-			mv(c.lowerLipClose, k.lower, 1.5f); mv(c.lowerLipUp, k.lower, 1.5f); mv(c.lowerLipMax, k.lower, 2.6f); mv(c.lowerLipRound, k.lower, 0.7f);
+			mv(c.lowerLipClose, k.lower, 1.5f); mv(c.lowerLipUp, k.lower, 1.5f); mv(c.lowerLipMax, k.lower, 2.6f);
 			mv(c.cornerClose, k.corners, 1.2f); mv(c.rigCornerGain, k.corners, 1.0f);             // corners
 			if (c.cornerCloseMax >= 0.0f) mv(c.cornerCloseMax, k.corners, 1.5f);
 			// z83: the opening's shape - round (0%) to square (200%); never under 2, which makes a V / diamond
 			c.ringSquare = std::clamp(std::max(c.ringSquare, 2.0f) + (k.shape - 1.0f) * 2.0f, 2.0f, 4.0f);
 			mv(c.ringSpread, k.shape, 1.0f);
+			// z85: heads fitted by their lip bones (no lip ring - the game's heads): the lower lip's sides pushed down with the jaw
+			// and the rounding shape - without them the lips meet in a V
+			mv(c.lowerLipRound, k.shape, 0.8f); mv(c.lipRound, k.shape, 0.3f); mv(c.mouthWideGain, k.shape, 1.0f);
 			mv(c.upperLipFull, k.full, 0.3f); mv(c.lowerLipFull, k.full, 0.5f); mv(c.lipPress, k.full, 1.0f); mv(c.ringRoll, k.full, 1.0f);   // lip fullness (and turned out)
 			mv(c.throatShapeGain, k.throat, 1.2f); mv(c.throatShapeMax, k.throat, 2.0f);          // throat bulge
 			mv(c.lipDrag, k.motion, 0.5f); mv(c.upperLipDrag, k.motion, 0.25f); mv(c.lipWave, k.motion, 0.3f); mv(c.lipBounce, k.motion, 0.3f);   // z81: motion with each stroke
@@ -10847,6 +10850,22 @@ namespace
 			NiPoint3    at, along;
 			float       rad = 0.0f, sAt = 0.0f;
 			const float dist = tube(X, at, along, rad, sAt);
+			// z85: his cheeks and jaw (his face's outside behind his lip corners) where the shaft would come through them - a very
+			// thick one, deep in his mouth: swelled out round it, as far as it needs (the shaft showed through his jaw, and the
+			// inside of his mouth with it; the cheek cover only answered the lining, at most 2 units)
+			if (s.cheek && dist > 1e-4f) {
+				const float penC = rad + w.pad + 0.15f - dist;
+				if (penC > 0.0f && penC < rad * 1.6f + 1.0f) {   // (past that: the shaft's far side - another part of his face)
+					const NiPoint3 outC = (X - at) * (1.0f / dist);
+					want[k] = Ainv[k] * (outC * penC);
+					hard[k] = 1;
+					const NiPoint3 mo = Ainv[k] * outC;
+					if (const float ml = len(mo); ml > 1e-6f) { outN[k] = mo * (1.0f / ml); outD[k] = penC * ml; }
+					++w.cheekN;
+					w.cheekMost = std::max(w.cheekMost, penC);
+					continue;
+				}
+			}
 			// z47: only the shaft where it passes his lips (his base or tip further along it pulled single lip vertices out to it)
 			if (dist <= 1e-4f || std::fabs(sAt - sM) > 2.5f) {
 				if (s.grip > 0.5f) ++w.lineOff;
@@ -11153,7 +11172,7 @@ namespace
 					if (b < 0 || skinR[b] > 1e8f) continue;
 					const float e = r - (skinR[b] - 0.25f);   // (kept a quarter of a unit inside his skin)
 					if (e <= 0.0f) continue;
-					if (e > 4.0f) {   // z84: far past his face (a very thick shaft spread it): not one for his cheek to cover - pulled straight back inside (it was left poking out through his jaw)
+					if (e > 6.0f) {   // z84 (z85: past 6 - his cheeks now cover up to 4): far past his face (a very thick shaft spread it): not one for his cheek to cover - pulled straight back inside (it was left poking out through his jaw)
 						mawMove[j] += dir * (-e);
 						++w.mawPulled;
 						w.mawMost = std::max(w.mawMost, e);
@@ -11169,7 +11188,9 @@ namespace
 					binExc[b] = w.binExcS[b];
 				}
 				// his cheeks and jaw out over it (at most "cheeks cover ...")
-				const float cmax = std::clamp(w.cheekMax, 0.0f, 2.0f);
+				// z85: a thick shaft fills his cheeks out further (60% of its own thickness at his lips) - they swell with his lips
+				// instead of the inside of his mouth showing past them
+				const float cmax = std::clamp(std::max(w.cheekMax, nearM ? mR * 0.6f : 0.0f), 0.0f, 4.0f);
 				int nC = 0;
 				if (cmax > 0.0f)
 					for (std::size_t k = 0; k < nS; ++k) {
