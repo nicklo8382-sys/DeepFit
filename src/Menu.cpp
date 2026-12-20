@@ -1658,6 +1658,10 @@ namespace DeepFit::Menu
 			if (picked < 0) g_simpleHead.clear();
 			auto label = [&](std::size_t i) {
 				std::string n = heads[i].name;
+				std::string low = n;
+				for (auto& ch2 : low) ch2 = static_cast<char>(std::tolower(static_cast<unsigned char>(ch2)));
+				if (low.find("female") == std::string::npos && low.find("male") == std::string::npos && low.find("women") == std::string::npos)   // z83: which sex (some share a name)
+					n += heads[i].sex == 1 ? T(" - female") : heads[i].sex == 0 ? T(" - male") : "";
 				if (sk.heads.contains(DeepFit::SimpleKey(heads[i].file))) n += "  *";
 				return n;
 			};
@@ -1699,9 +1703,11 @@ namespace DeepFit::Menu
 				Help(help);
 			};
 			pct("Mouth opening", &k.open, 50.0f, 200.0f, "How wide the mouth opens for the same shaft. Higher = wider (more room round it), lower = tighter (the lips stretched over it). Scales: jaw, widen and lip units.");
-			pct("How tightly the lips hug", &k.hug, 0.0f, 200.0f, "How firmly the lips close onto the shaft: the upper lip coming down onto it and the lower lip coming up. Lower = looser, a little gap; higher = sealed tight. Scales: lip close (most, upper, lower), upper lip down, lower lip up.");
+			pct("Upper lip", &k.upper, 0.0f, 200.0f, "How far the upper lip comes down and closes onto the shaft, and how far it can move. Lower = it stays up off it; higher = pressed down onto it. Scales: upper lip close, down, most and onto, lip close most.");
+			pct("Lower lip", &k.lower, 0.0f, 200.0f, "How far the lower lip comes up and closes onto the shaft, and how far it can move. Lower = it hangs open below it; higher = pressed up onto it. Scales: lower lip close, up, most and round, lip close most.");
 			pct("Corners", &k.corners, 0.0f, 200.0f, "How hard the corners of the mouth close in onto the shaft's sides. Lower = a wider, rounder opening; higher = the corners pulled in tight. Scales: corner close (and its most), rig corner gain.");
-			pct("Lip fullness", &k.full, 0.0f, 200.0f, "How full and rounded the lips stay while stretched, and how much they roll with each stroke. Scales: upper and lower lip fullness, lip press.");
+			pct("Opening shape (round - square)", &k.shape, 0.0f, 200.0f, "The shape of the opening round the shaft. Lower = rounder (an O); higher = squarer (a flatter lower lip, fuller sides). Never a V or diamond. Scales: ring square, ring spread.");
+			pct("Lip fullness", &k.full, 0.0f, 200.0f, "How full and rounded the lips stay while stretched, and how far they turn out round the shaft. Scales: upper and lower lip fullness, lip press, ring roll.");
 			pct("Throat bulge", &k.throat, 0.0f, 200.0f, "How much the throat swells as it goes deep. Scales: throat shape gain and most.");
 			pct("Face reactions", &k.face, 0.0f, 200.0f, "How much his eyes and brows react to depth and gagging. Scales: eyes, brows, gag.");
 			pct("Inside of the mouth", &k.inside, 0.0f, 200.0f, "How far the teeth and tongue move out of the way while the mouth is full. Scales: teeth down and back, tongue push and lick.");
@@ -1712,8 +1718,8 @@ namespace DeepFit::Menu
 			}
 			if (picked >= 0) {
 				const auto f = DeepFit::SimpleFor(heads[picked].file);
-				ImGuiMCP::TextDisabled(T("With All heads: opening %.0f%%, hug %.0f%%, corners %.0f%%, fullness %.0f%%, throat %.0f%%, face %.0f%%, inside %.0f%%, motion %.0f%%"),
-					f.open * 100.0f, f.hug * 100.0f, f.corners * 100.0f, f.full * 100.0f, f.throat * 100.0f, f.face * 100.0f, f.inside * 100.0f, f.motion * 100.0f);
+				ImGuiMCP::TextDisabled(T("With All heads: opening %.0f%%, upper lip %.0f%%, lower lip %.0f%%, corners %.0f%%, shape %.0f%%, fullness %.0f%%, throat %.0f%%, face %.0f%%, inside %.0f%%, motion %.0f%%"),
+					f.open * 100.0f, f.upper * 100.0f, f.lower * 100.0f, f.corners * 100.0f, f.shape * 100.0f, f.full * 100.0f, f.throat * 100.0f, f.face * 100.0f, f.inside * 100.0f, f.motion * 100.0f);
 			}
 			if (picked >= 0 && ch) {   // kept only while it differs from 100%
 				if (k.identity()) sk.heads.erase(g_simpleHead);

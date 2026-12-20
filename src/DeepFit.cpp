@@ -592,11 +592,16 @@ namespace
 			auto units = [&](float& u, float typical) { if (u < 0.05f) u = typical; u /= open; };   // a bigger share = a wider mouth for the same shaft
 			units(c.jawUnits, 4.4f); units(c.widenUnits, 2.3f); units(c.lipUnits, 7.7f);
 			if (c.morphMax <= 0.0f && open > 1.0f) c.morphMax = (open - 1.0f) * 100.0f;          // (a head with no room to open at all)
-			mv(c.lipCloseMax, k.hug, 4.0f); mv(c.upperLipClose, k.hug, 1.0f); mv(c.lowerLipClose, k.hug, 1.5f);   // how tightly the lips hug it
-			mv(c.upperLipDown, k.hug, 0.4f); mv(c.lowerLipUp, k.hug, 1.5f);
+			// z83: the upper and the lower lip each on their own (how far each closes onto the shaft and how far it can move)
+			mv(c.lipCloseMax, std::max(k.upper, k.lower), 4.0f);
+			mv(c.upperLipClose, k.upper, 1.0f); mv(c.upperLipDown, k.upper, 0.4f); mv(c.upperLipMax, k.upper, 2.6f); mv(c.upperLipOnto, k.upper, 0.1f);
+			mv(c.lowerLipClose, k.lower, 1.5f); mv(c.lowerLipUp, k.lower, 1.5f); mv(c.lowerLipMax, k.lower, 2.6f); mv(c.lowerLipRound, k.lower, 0.7f);
 			mv(c.cornerClose, k.corners, 1.2f); mv(c.rigCornerGain, k.corners, 1.0f);             // corners
 			if (c.cornerCloseMax >= 0.0f) mv(c.cornerCloseMax, k.corners, 1.5f);
-			mv(c.upperLipFull, k.full, 0.3f); mv(c.lowerLipFull, k.full, 0.5f); mv(c.lipPress, k.full, 1.0f);   // lip fullness
+			// z83: the opening's shape - round (0%) to square (200%); never under 2, which makes a V / diamond
+			c.ringSquare = std::clamp(std::max(c.ringSquare, 2.0f) + (k.shape - 1.0f) * 2.0f, 2.0f, 4.0f);
+			mv(c.ringSpread, k.shape, 1.0f);
+			mv(c.upperLipFull, k.full, 0.3f); mv(c.lowerLipFull, k.full, 0.5f); mv(c.lipPress, k.full, 1.0f); mv(c.ringRoll, k.full, 1.0f);   // lip fullness (and turned out)
 			mv(c.throatShapeGain, k.throat, 1.2f); mv(c.throatShapeMax, k.throat, 2.0f);          // throat bulge
 			mv(c.lipDrag, k.motion, 0.5f); mv(c.upperLipDrag, k.motion, 0.25f); mv(c.lipWave, k.motion, 0.3f); mv(c.lipBounce, k.motion, 0.3f);   // z81: motion with each stroke
 			mv(c.suckPulse, k.motion, 0.3f); mv(c.wrapDrag, k.motion, 0.2f); mv(c.wrapRipple, k.motion, 0.3f); mv(c.throatMotion, k.motion, 0.4f);
@@ -11147,7 +11152,13 @@ namespace
 					const int b = binOf(tgt[j], r, dir);
 					if (b < 0 || skinR[b] > 1e8f) continue;
 					const float e = r - (skinR[b] - 0.25f);   // (kept a quarter of a unit inside his skin)
-					if (e <= 0.0f || e > 4.0f) continue;      // (past 4: not his cheek - another part of his face)
+					if (e <= 0.0f) continue;
+					if (e > 4.0f) {   // z84: far past his face (a very thick shaft spread it): not one for his cheek to cover - pulled straight back inside (it was left poking out through his jaw)
+						mawMove[j] += dir * (-e);
+						++w.mawPulled;
+						w.mawMost = std::max(w.mawMost, e);
+						continue;
+					}
 					exc[j] = e; mb[j] = b; mdir[j] = dir;
 					binExc[b] = std::max(binExc[b], e);
 				}
@@ -16902,7 +16913,10 @@ namespace DeepFit
 		bool setKey(SimpleSet& s, const std::string& k, float f)
 		{
 			if (k == "MouthOpening") s.open = f;
-			else if (k == "LipsHug") s.hug = f;
+			else if (k == "LipsHug") s.upper = s.lower = f;   // (z79-z82: one slider for both)
+			else if (k == "UpperLip") s.upper = f;
+			else if (k == "LowerLip") s.lower = f;
+			else if (k == "Shape") s.shape = f;
 			else if (k == "Corners") s.corners = f;
 			else if (k == "LipFullness") s.full = f;
 			else if (k == "ThroatBulge") s.throat = f;
@@ -16914,8 +16928,8 @@ namespace DeepFit
 		}
 		std::string setText(const SimpleSet& s)
 		{
-			return std::format("MouthOpening = {:.2f}\nLipsHug = {:.2f}\nCorners = {:.2f}\nLipFullness = {:.2f}\nThroatBulge = {:.2f}\nFaceReactions = {:.2f}\nMouthInside = {:.2f}\nStrokeMotion = {:.2f}\n",
-				s.open, s.hug, s.corners, s.full, s.throat, s.face, s.inside, s.motion);
+			return std::format("MouthOpening = {:.2f}\nUpperLip = {:.2f}\nLowerLip = {:.2f}\nCorners = {:.2f}\nShape = {:.2f}\nLipFullness = {:.2f}\nThroatBulge = {:.2f}\nFaceReactions = {:.2f}\nMouthInside = {:.2f}\nStrokeMotion = {:.2f}\n",
+				s.open, s.upper, s.lower, s.corners, s.shape, s.full, s.throat, s.face, s.inside, s.motion);
 		}
 	}
 	std::string SimpleKey(const std::string& profileFile)
@@ -16964,7 +16978,7 @@ namespace DeepFit
 			const auto it = sk.heads.find(SimpleKey(profileFile));
 			if (it != sk.heads.end()) {
 				const auto& h = it->second;
-				s.open *= h.open; s.hug *= h.hug; s.corners *= h.corners; s.full *= h.full;
+				s.open *= h.open; s.upper *= h.upper; s.lower *= h.lower; s.corners *= h.corners; s.shape *= h.shape; s.full *= h.full;
 				s.throat *= h.throat; s.face *= h.face; s.inside *= h.inside; s.motion *= h.motion;
 			}
 		}
