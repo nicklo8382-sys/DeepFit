@@ -161,8 +161,8 @@ namespace DeepFit
 	// z80: one set for all heads, and a set of its own for any head (by its profile file) - the two multiply
 	struct SimpleSet
 	{
-		float open = 1.0f, hug = 1.0f, corners = 1.0f, full = 1.0f, throat = 1.0f, face = 1.0f, inside = 1.0f;
-		bool identity() const { return open == 1.0f && hug == 1.0f && corners == 1.0f && full == 1.0f && throat == 1.0f && face == 1.0f && inside == 1.0f; }
+		float open = 1.0f, hug = 1.0f, corners = 1.0f, full = 1.0f, throat = 1.0f, face = 1.0f, inside = 1.0f, motion = 1.0f;   // z81: motion
+		bool identity() const { return open == 1.0f && hug == 1.0f && corners == 1.0f && full == 1.0f && throat == 1.0f && face == 1.0f && inside == 1.0f && motion == 1.0f; }
 	};
 	struct SimpleK
 	{

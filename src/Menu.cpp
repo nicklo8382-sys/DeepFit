@@ -1649,7 +1649,7 @@ namespace DeepFit::Menu
 			auto&       sk = DeepFit::Simple();
 			auto&       heads = Heads::All();
 			bool        ch = false;
-			ImGuiMCP::TextWrapped("%s", T("Every head (High Poly Head, the game's own heads, COR, Argonian, Khajiit...) comes tuned. These sliders adjust that tuning - 100% is each head as tuned. Adjust all heads at once, or pick one head type to adjust only it."));
+			ImGuiMCP::TextWrapped("%s", T("Every head (High Poly Head, the game's own heads, COR, Argonian, Khajiit...) comes tuned. Each slider moves a group of that head's settings together - 100% is the head as tuned, lower takes the group down towards off (0%), higher pushes it further (even settings the head leaves at 0). The Advanced settings are what these start from. Adjust all heads at once, or pick one head type to adjust only it."));
 			ImGuiMCP::Spacing();
 			// which head is picked
 			int picked = -1;
@@ -1701,18 +1701,19 @@ namespace DeepFit::Menu
 			pct("Mouth opening", &k.open, 50.0f, 200.0f, "How wide the mouth opens for the same shaft. Higher = wider (more room round it), lower = tighter (the lips stretched over it). Scales: jaw, widen and lip units.");
 			pct("How tightly the lips hug", &k.hug, 0.0f, 200.0f, "How firmly the lips close onto the shaft: the upper lip coming down onto it and the lower lip coming up. Lower = looser, a little gap; higher = sealed tight. Scales: lip close (most, upper, lower), upper lip down, lower lip up.");
 			pct("Corners", &k.corners, 0.0f, 200.0f, "How hard the corners of the mouth close in onto the shaft's sides. Lower = a wider, rounder opening; higher = the corners pulled in tight. Scales: corner close (and its most), rig corner gain.");
-			pct("Lip fullness", &k.full, 0.0f, 200.0f, "How full and rounded the lips stay while stretched, and how much they roll with each stroke. Scales: upper and lower lip fullness, lip press, lip drag.");
-			pct("Throat bulge", &k.throat, 0.0f, 200.0f, "How much the throat swells as it goes deep. Scales: throat shape gain and most, throat motion.");
+			pct("Lip fullness", &k.full, 0.0f, 200.0f, "How full and rounded the lips stay while stretched, and how much they roll with each stroke. Scales: upper and lower lip fullness, lip press.");
+			pct("Throat bulge", &k.throat, 0.0f, 200.0f, "How much the throat swells as it goes deep. Scales: throat shape gain and most.");
 			pct("Face reactions", &k.face, 0.0f, 200.0f, "How much his eyes and brows react to depth and gagging. Scales: eyes, brows, gag.");
 			pct("Inside of the mouth", &k.inside, 0.0f, 200.0f, "How far the teeth and tongue move out of the way while the mouth is full. Scales: teeth down and back, tongue push and lick.");
+			pct("Motion with each stroke", &k.motion, 0.0f, 200.0f, "How much the mouth moves with the strokes: the lips dragged along the shaft and rolling with it, the suck pulse, the ripple and the throat moving with each thrust. 0% = the mouth holds still round it. Scales: lip drag (and upper), lip wave, lip bounce, suck pulse, wrap drag and ripple, throat motion.");
 			if (ImGuiMCP::Button(picked < 0 ? T("All back to 100% (as tuned)") : T("This head back to 100%"))) {
 				k = DeepFit::SimpleSet{};
 				ch = true;
 			}
 			if (picked >= 0) {
 				const auto f = DeepFit::SimpleFor(heads[picked].file);
-				ImGuiMCP::TextDisabled(T("With All heads: opening %.0f%%, hug %.0f%%, corners %.0f%%, fullness %.0f%%, throat %.0f%%, face %.0f%%, inside %.0f%%"),
-					f.open * 100.0f, f.hug * 100.0f, f.corners * 100.0f, f.full * 100.0f, f.throat * 100.0f, f.face * 100.0f, f.inside * 100.0f);
+				ImGuiMCP::TextDisabled(T("With All heads: opening %.0f%%, hug %.0f%%, corners %.0f%%, fullness %.0f%%, throat %.0f%%, face %.0f%%, inside %.0f%%, motion %.0f%%"),
+					f.open * 100.0f, f.hug * 100.0f, f.corners * 100.0f, f.full * 100.0f, f.throat * 100.0f, f.face * 100.0f, f.inside * 100.0f, f.motion * 100.0f);
 			}
 			if (picked >= 0 && ch) {   // kept only while it differs from 100%
 				if (k.identity()) sk.heads.erase(g_simpleHead);
