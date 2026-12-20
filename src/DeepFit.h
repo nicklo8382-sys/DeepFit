@@ -156,6 +156,25 @@ namespace DeepFit
 	void OnFrame(float delta);
 	void OnGameLoad(bool a_starting);   // 0.6.9c: kPreLoadGame (true) / kPostLoadGame, kNewGame (false)
 	bool MegaMouthNow();            // 0.3.0: the setting, or what the key / a mod event switched it to
+	// z79: the Simple page - a few sliders that scale every head's own settings at once (1 = as each head is tuned),
+	// and whether the full per-head pages are shown (Advanced). Kept in Data/SKSE/Plugins/DeepFit_Simple.ini.
+	// z80: one set for all heads, and a set of its own for any head (by its profile file) - the two multiply
+	struct SimpleSet
+	{
+		float open = 1.0f, hug = 1.0f, corners = 1.0f, full = 1.0f, throat = 1.0f, face = 1.0f, inside = 1.0f;
+		bool identity() const { return open == 1.0f && hug == 1.0f && corners == 1.0f && full == 1.0f && throat == 1.0f && face == 1.0f && inside == 1.0f; }
+	};
+	struct SimpleK
+	{
+		SimpleSet all;
+		std::map<std::string, SimpleSet> heads;   // by head profile file name, lower case
+		bool  advanced = false;
+		std::uint32_t stamp = 1;   // changes whenever a slider does
+	};
+	SimpleK& Simple();
+	std::string SimpleKey(const std::string& profileFile);   // the key a head's own set is kept under
+	SimpleSet SimpleFor(const std::string& profileFile);     // all heads x that head's own
+	void SaveSimple();
 	bool MouthNow();                // 0.3.0: DeepFit opens the mouth (setting or mod event)
 	void SetMegaOverride(int a_value);
 	void CaptureKey(bool a_on);      // 0.3.1: the menu waits for a key (with Shift / Ctrl / Alt) for the Mega mouth key

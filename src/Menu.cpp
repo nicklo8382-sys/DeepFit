@@ -77,6 +77,7 @@ namespace DeepFit::Menu
 			return l;
 		}
 		const char* T(const char* en);
+		bool        AdvancedHidden();   // z79 (below)
 		bool FindMatches(const char* label)
 		{
 			if (!g_findActive) return true;
@@ -1241,6 +1242,7 @@ namespace DeepFit::Menu
 		// 1.2.15: the Calibrate page - a head's (or a whole head group's) mouth settings measured from its own shapes
 		void __stdcall DrawCalibrate()
 		{
+			if (AdvancedHidden()) return;   // z79
 			auto&              heads = Heads::All();
 			static bool        feel = false;
 			static std::string report;
@@ -1461,6 +1463,7 @@ namespace DeepFit::Menu
 		// 1.2.16: Schlong shaping - per head group (or a head with its own) and kind of shaft, on top of the head's settings
 		void __stdcall DrawShaping()
 		{
+			if (AdvancedHidden()) return;   // z79
 			auto&       heads = Heads::All();
 			auto&       g = Config::get();
 			static int  pending = 0;
@@ -1627,8 +1630,104 @@ namespace DeepFit::Menu
 				ImGuiMCP::TextDisabled("%s", T("Nothing here matches - a setting only shows while the switch it belongs to is on."));
 			return ch;
 		}
+		// z79: the Simple page - one set of sliders for every head (each a share of what every head is tuned to)
+		bool AdvancedHidden()
+		{
+			if (DeepFit::Simple().advanced)
+				return false;
+			ImGuiMCP::TextWrapped("%s", T("This page is part of the Advanced settings: every head's own fine-tuning. Most players never need it - the Simple page adjusts every head at once, or one head type."));
+			if (ImGuiMCP::Button(T("Show the Advanced settings"))) {
+				DeepFit::Simple().advanced = true;
+				DeepFit::SaveSimple();
+			}
+			return true;
+		}
+		// z80: all heads, or one head's own set (heads by their folder: High Poly Head, the game's own, COR...) - the two multiply
+		std::string g_simpleHead;   // the head profile file being adjusted (empty = all heads)
+		void __stdcall DrawSimple()
+		{
+			auto&       sk = DeepFit::Simple();
+			auto&       heads = Heads::All();
+			bool        ch = false;
+			ImGuiMCP::TextWrapped("%s", T("Every head (High Poly Head, the game's own heads, COR, Argonian, Khajiit...) comes tuned. These sliders adjust that tuning - 100% is each head as tuned. Adjust all heads at once, or pick one head type to adjust only it."));
+			ImGuiMCP::Spacing();
+			// which head is picked
+			int picked = -1;
+			for (std::size_t i = 0; i < heads.size(); ++i)
+				if (!g_simpleHead.empty() && DeepFit::SimpleKey(heads[i].file) == g_simpleHead) { picked = static_cast<int>(i); break; }
+			if (picked < 0) g_simpleHead.clear();
+			auto label = [&](std::size_t i) {
+				std::string n = heads[i].name;
+				if (sk.heads.contains(DeepFit::SimpleKey(heads[i].file))) n += "  *";
+				return n;
+			};
+			ImGuiMCP::SetNextItemWidth(360.0f);
+			const std::string cur = picked < 0 ? std::string(T("All heads")) : label(static_cast<std::size_t>(picked));
+			if (ImGuiMCP::BeginCombo(T("Adjust###simplehead"), cur.c_str())) {
+				if (ImGuiMCP::Selectable(T("All heads"), picked < 0))
+					g_simpleHead.clear();
+				int gi = 0;
+				for (const auto& group : Heads::Groups()) {
+					std::vector<std::size_t> in;
+					for (std::size_t i = 0; i < heads.size(); ++i)
+						if (!heads[i].hidden && heads[i].group == group)
+							in.push_back(i);
+					if (in.empty())
+						continue;
+					ImGuiMCP::SeparatorText(T(group.c_str()));
+					for (auto i : in) {
+						const std::string l = "   " + label(i) + "###sh" + std::to_string(gi) + "_" + std::to_string(i);
+						if (ImGuiMCP::Selectable(l.c_str(), static_cast<int>(i) == picked))
+							g_simpleHead = DeepFit::SimpleKey(heads[i].file);
+					}
+					++gi;
+				}
+				ImGuiMCP::EndCombo();
+			}
+			Help("All heads: one set of sliders for every head. Pick a head (grouped by mod - High Poly Head men, women, Argonian, Khajiit, the game's own heads, COR...) to adjust only that one, as heads are not all the same shape. A head's own sliders multiply with the All heads ones (All 120% x head 90% = 108%). Heads with their own set are marked *.");
+			DeepFit::SimpleSet  tmp;
+			DeepFit::SimpleSet* set = &sk.all;
+			if (picked >= 0) {
+				auto it = sk.heads.find(g_simpleHead);
+				set = it != sk.heads.end() ? &it->second : &tmp;
+			}
+			auto& k = *set;
+			ImGuiMCP::Spacing();
+			auto pct = [&](const char* label, float* v, float lo, float hi, const char* help) {
+				float p = *v * 100.0f;
+				if (ImGuiMCP::SliderFloat(T(label), &p, lo, hi, "%.0f%%")) { *v = p / 100.0f; ch = true; }
+				Help(help);
+			};
+			pct("Mouth opening", &k.open, 50.0f, 200.0f, "How wide the mouth opens for the same shaft. Higher = wider (more room round it), lower = tighter (the lips stretched over it). Scales: jaw, widen and lip units.");
+			pct("How tightly the lips hug", &k.hug, 0.0f, 200.0f, "How firmly the lips close onto the shaft: the upper lip coming down onto it and the lower lip coming up. Lower = looser, a little gap; higher = sealed tight. Scales: lip close (most, upper, lower), upper lip down, lower lip up.");
+			pct("Corners", &k.corners, 0.0f, 200.0f, "How hard the corners of the mouth close in onto the shaft's sides. Lower = a wider, rounder opening; higher = the corners pulled in tight. Scales: corner close (and its most), rig corner gain.");
+			pct("Lip fullness", &k.full, 0.0f, 200.0f, "How full and rounded the lips stay while stretched, and how much they roll with each stroke. Scales: upper and lower lip fullness, lip press, lip drag.");
+			pct("Throat bulge", &k.throat, 0.0f, 200.0f, "How much the throat swells as it goes deep. Scales: throat shape gain and most, throat motion.");
+			pct("Face reactions", &k.face, 0.0f, 200.0f, "How much his eyes and brows react to depth and gagging. Scales: eyes, brows, gag.");
+			pct("Inside of the mouth", &k.inside, 0.0f, 200.0f, "How far the teeth and tongue move out of the way while the mouth is full. Scales: teeth down and back, tongue push and lick.");
+			if (ImGuiMCP::Button(picked < 0 ? T("All back to 100% (as tuned)") : T("This head back to 100%"))) {
+				k = DeepFit::SimpleSet{};
+				ch = true;
+			}
+			if (picked >= 0) {
+				const auto f = DeepFit::SimpleFor(heads[picked].file);
+				ImGuiMCP::TextDisabled(T("With All heads: opening %.0f%%, hug %.0f%%, corners %.0f%%, fullness %.0f%%, throat %.0f%%, face %.0f%%, inside %.0f%%"),
+					f.open * 100.0f, f.hug * 100.0f, f.corners * 100.0f, f.full * 100.0f, f.throat * 100.0f, f.face * 100.0f, f.inside * 100.0f);
+			}
+			if (picked >= 0 && ch) {   // kept only while it differs from 100%
+				if (k.identity()) sk.heads.erase(g_simpleHead);
+				else sk.heads[g_simpleHead] = k;
+			}
+			ImGuiMCP::Separator();
+			if (ImGuiMCP::Checkbox(T("Show the Advanced settings"), &sk.advanced))
+				ch = true;
+			Help("Off (recommended): this page is all you need. On: the per-head pages (Search, Calibrate, Lips, Mouth, Schlong shaping, Face, Throat, Selected NPC, Testing) for fine-tuning one head at a time. These sliders still scale on top of anything changed there.");
+			if (ch)
+				DeepFit::SaveSimple();
+		}
 		void __stdcall DrawSearch()
 		{
+			if (AdvancedHidden()) return;   // z79
 			ImGuiMCP::SetNextItemWidth(320.0f);
 			ImGuiMCP::InputTextWithHint("##findsettings", T("Search settings (e.g. lower lip, corners, jaw)..."), g_findBuf, sizeof(g_findBuf));
 			Help("Shows only the settings whose name - or the section they are in - has what you type, from the Lips, Mouth, Face, Throat and Sounds pages. \"lower lip\" shows every lower-lip setting; a setting's full name shows just that one. Open a head below to see its matches; they change that head's settings, the same as on their own page.");
@@ -1642,10 +1741,10 @@ namespace DeepFit::Menu
 			g_findHits = 0;
 			Page(SearchBody);
 		}
-		void __stdcall DrawLips() { Page(LipsBody); }
-		void __stdcall DrawMouthPage() { Page(MouthBody); }
-		void __stdcall DrawFace() { Page(FaceBody); }
-		void __stdcall DrawThroat() { Page(ThroatBody); }
+		void __stdcall DrawLips() { if (!AdvancedHidden()) Page(LipsBody); }   // z79: Advanced only
+		void __stdcall DrawMouthPage() { if (!AdvancedHidden()) Page(MouthBody); }
+		void __stdcall DrawFace() { if (!AdvancedHidden()) Page(FaceBody); }
+		void __stdcall DrawThroat() { if (!AdvancedHidden()) Page(ThroatBody); }
 		void __stdcall DrawSounds() { Page(SoundsBody); }
 
 		// 0.6.9p: each beard with a Hide / Show button - that beard only (and its extra parts), on that character only
@@ -2247,6 +2346,7 @@ namespace DeepFit::Menu
 		// 0.6.9k: the NPC picked in the console - its maw chosen by hand
 		void __stdcall DrawSelectedNpc()
 		{
+			if (AdvancedHidden()) return;   // z79
 			static std::string           editKey;
 			static DeepFit::NpcMawChoice ed;
 			static int                   hold = 0;     // frames the edit is kept while the game catches up
@@ -2358,6 +2458,7 @@ namespace DeepFit::Menu
 
 		void __stdcall DrawTesting()
 		{
+			if (AdvancedHidden()) return;   // z79
 			ImGuiMCP::TextWrapped("%s", T("A made-up schlong goes into the player's mouth, so you can tune the mouth and throat here without starting a scene. Not saved - switch it off when done. Needs a head built for DeepFit on the player."));
 			auto& pv = DeepFit::GetPreview();
 			Check("Show a test schlong in my mouth", &pv.on);
@@ -2723,6 +2824,7 @@ namespace DeepFit::Menu
 		}
 		// 0.4.4: a page each, in this order
 		SKSEMenuFramework::SetSection("DeepFit");
+		SKSEMenuFramework::AddSectionItem("Simple", DrawSimple);   // z79: first - one set of sliders for every head
 		SKSEMenuFramework::AddSectionItem("Search", DrawSearch);   // z69
 		SKSEMenuFramework::AddSectionItem("Calibrate", DrawCalibrate);   // 1.2.15 (1.2.16: the first page)
 		SKSEMenuFramework::AddSectionItem("Lips", DrawLips);

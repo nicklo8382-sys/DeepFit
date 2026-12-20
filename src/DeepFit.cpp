@@ -321,6 +321,10 @@ namespace
 		bool                  learnRest = false;   // 1.2.16: his lip points found on his face as made (else nothing is learned)
 		const void*           learnGeo = nullptr;
 		mutable Config        learnCfg;
+		mutable Config        simpleCfg;              // z79: his settings with the Simple page's sliders over them
+		mutable const Config* simpleBase = nullptr;
+		mutable std::uint32_t simpleStamp = 0;
+		mutable double        simpleAt = -1e9;
 		mutable const Config* learnBase = nullptr;
 		mutable double        learnCfgAt = -1e9;
 		mutable std::uint32_t learnStamp = 0;
@@ -570,6 +574,34 @@ namespace
 
 	std::string faceKey(TESNPC* face);   // (below)
 	extern double g_clock;   // (below)
+	// z79: the Simple page's sliders over a head's own settings (each a share of what the head is tuned to)
+	Config& simpleScaled(const Receiver& r, Config& src)
+	{
+		const auto& sk = DeepFit::Simple();
+		if (sk.all.identity() && sk.heads.empty())
+			return src;
+		if (r.simpleBase != &src || r.simpleStamp != sk.stamp || g_clock - r.simpleAt > 1.0) {
+			const auto& hp = Heads::All();
+			const DeepFit::SimpleSet k = DeepFit::SimpleFor((r.profile >= 0 && r.profile < static_cast<int>(hp.size())) ? hp[r.profile].file : std::string());   // z80
+			Config c = src;
+			const float open = std::clamp(k.open, 0.25f, 4.0f);
+			c.jawUnits /= open; c.widenUnits /= open; c.lipUnits /= open;                       // a bigger share = a wider mouth for the same shaft
+			c.lipCloseMax *= k.hug; c.upperLipClose *= k.hug; c.lowerLipClose *= k.hug;           // how tightly the lips hug it
+			c.upperLipDown *= k.hug; c.lowerLipUp *= k.hug;
+			c.cornerClose *= k.corners; c.rigCornerGain *= k.corners;                             // corners
+			if (c.cornerCloseMax >= 0.0f) c.cornerCloseMax *= k.corners;
+			c.upperLipFull *= k.full; c.lowerLipFull *= k.full; c.lipPress *= k.full; c.lipDrag *= k.full;   // lip fullness
+			c.throatShapeGain *= k.throat; c.throatShapeMax *= k.throat; c.throatMotion *= k.throat;          // throat bulge
+			c.faceEyes *= k.face; c.faceBrows *= k.face; c.faceGag *= k.face;                                // face reactions
+			c.teethDown *= k.inside; c.teethBack *= k.inside; c.tonguePush *= k.inside; c.tongueLick *= k.inside;   // inside of the mouth
+			r.simpleCfg = c;
+			r.simpleBase = &src;
+			r.simpleStamp = sk.stamp;
+			r.simpleAt = g_clock;
+		}
+		return r.simpleCfg;
+	}
+
 	Config& cfgOf(const Receiver& r)
 	{
 		// 1.2.7: his own settings over his head's (the Selected NPC page), looked up again only when any change
@@ -598,9 +630,9 @@ namespace
 				r.learnBase = &base;
 				r.learnCfgAt = g_clock;
 			}
-			return r.learnCfg;
+			return simpleScaled(r, r.learnCfg);
 		}
-		return base;
+		return simpleScaled(r, base);
 	}
 
 	struct ShaftVert
@@ -16847,4 +16879,100 @@ int DeepFit::RefreshLipShapes(bool looseOnly)
 		logs::info("DeepFit: lip shapes - {} made again at the start{}", made,
 			failed ? std::format(", {} could not be read {}", failed, looseOnly ? "yet (tried again once the game's files are up)" : "") : "");
 	return made;
+}
+
+
+// z79: the Simple page's sliders (DeepFit_Simple.ini - not in the head profiles)
+// z80: [All] for every head, then a [<profile file>] section for each head given its own set
+namespace DeepFit
+{
+	namespace
+	{
+		constexpr const char* kSimpleFile = "Data/SKSE/Plugins/DeepFit_Simple.ini";
+		SimpleK g_simpleK;
+		bool    g_simpleRead = false;
+		bool setKey(SimpleSet& s, const std::string& k, float f)
+		{
+			if (k == "MouthOpening") s.open = f;
+			else if (k == "LipsHug") s.hug = f;
+			else if (k == "Corners") s.corners = f;
+			else if (k == "LipFullness") s.full = f;
+			else if (k == "ThroatBulge") s.throat = f;
+			else if (k == "FaceReactions") s.face = f;
+			else if (k == "MouthInside") s.inside = f;
+			else return false;
+			return true;
+		}
+		std::string setText(const SimpleSet& s)
+		{
+			return std::format("MouthOpening = {:.2f}\nLipsHug = {:.2f}\nCorners = {:.2f}\nLipFullness = {:.2f}\nThroatBulge = {:.2f}\nFaceReactions = {:.2f}\nMouthInside = {:.2f}\n",
+				s.open, s.hug, s.corners, s.full, s.throat, s.face, s.inside);
+		}
+	}
+	std::string SimpleKey(const std::string& profileFile)
+	{
+		std::string k = std::filesystem::path(profileFile).filename().string();
+		for (auto& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		return k;
+	}
+	SimpleK& Simple()
+	{
+		if (!g_simpleRead) {
+			g_simpleRead = true;
+			std::ifstream in(kSimpleFile);
+			std::string   line, section;
+			while (std::getline(in, line)) {
+				while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+				if (line.empty() || line[0] == ';')
+					continue;
+				if (line[0] == '[') {
+					const auto e = line.find(']');
+					section = line.substr(1, e == std::string::npos ? std::string::npos : e - 1);
+					continue;
+				}
+				const auto eq = line.find('=');
+				if (eq == std::string::npos)
+					continue;
+				std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+				while (!k.empty() && k.back() == ' ') k.pop_back();
+				while (!v.empty() && v.front() == ' ') v.erase(v.begin());
+				float f = 1.0f;
+				try { f = std::stof(v); } catch (...) { continue; }
+				const bool all = section.empty() || section == "All" || section == "Simple";
+				if (all && k == "Advanced") g_simpleK.advanced = f > 0.5f;
+				else if (all) setKey(g_simpleK.all, k, f);
+				else setKey(g_simpleK.heads[SimpleKey(section)], k, f);
+			}
+			std::erase_if(g_simpleK.heads, [](const auto& e) { return e.second.identity(); });
+		}
+		return g_simpleK;
+	}
+	SimpleSet SimpleFor(const std::string& profileFile)
+	{
+		const auto& sk = Simple();
+		SimpleSet s = sk.all;
+		if (!profileFile.empty()) {
+			const auto it = sk.heads.find(SimpleKey(profileFile));
+			if (it != sk.heads.end()) {
+				const auto& h = it->second;
+				s.open *= h.open; s.hug *= h.hug; s.corners *= h.corners; s.full *= h.full;
+				s.throat *= h.throat; s.face *= h.face; s.inside *= h.inside;
+			}
+		}
+		return s;
+	}
+	void SaveSimple()
+	{
+		auto& k = Simple();
+		++k.stamp;
+		std::ofstream out(kSimpleFile, std::ios::trunc);
+		if (!out)
+			return;
+		out << "; DeepFit - the Simple page: each slider scales the heads' own settings (1.00 = as each head is tuned)\n"
+		    << "; [All] is every head; a section named after a head profile is that head's own (the two multiply)\n"
+		    << "[All]\n" << setText(k.all) << std::format("Advanced = {}\n", k.advanced ? 1 : 0);
+		for (const auto& [file, s] : k.heads)
+			if (!s.identity())
+				out << "\n[" << file << "]\n" << setText(s);
+	}
 }
