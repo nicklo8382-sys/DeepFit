@@ -13696,14 +13696,16 @@ float DeepFit::TransferRigTri(const std::string& a_refTri, const std::string& a_
 					mx0 = (C[cl].x + C[cr].x) * 0.5f;
 					cx = std::fabs(C[cr].x - C[cl].x) * 0.5f;
 				}
+				// z74: across the middle its own jaw-open at the reference's size; towards its corners back to the reference's jaw
+				// (carried over) - there both its lips go down together and the corners stay closed. Its own jaw-open there drops
+				// only the lower lip, and the sides of the mouth stood open beside the shaft (z73 brought it back to 1x - still open)
 				for (std::size_t i = 0; i < C.size(); ++i) {
-					float g = kj;
+					float t = 1.0f;
 					if (cx > 0.3f) {
-						float t = std::clamp((1.5f * cx - std::fabs(C[i].x - mx0)) / (0.9f * cx), 0.0f, 1.0f);
+						t = std::clamp((1.05f * cx - std::fabs(C[i].x - mx0)) / (0.45f * cx), 0.0f, 1.0f);
 						t = t * t * (3.0f - 2.0f * t);
-						g = 1.0f + (kj - 1.0f) * t;
 					}
-					m[i] = (*jc)[i] * g;
+					m[i] = (*jc)[i] * (kj * t) + m[i] * (1.0f - t);
 				}
 				ownJaw = kj;
 			}
