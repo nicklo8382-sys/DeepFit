@@ -3691,8 +3691,18 @@ namespace
 		float comp[kMaxSpecs] = {};   // how far the morphs already moved each lip (the bones then only make up the rest)
 		if (DeepFit::MouthNow()) {
 			float zTop = -1e9f, zBot = 1e9f, xL = 1e9f, xR = -1e9f, depth = 0.0f;
+			// z78: the 6-unit window is round the shaft's own middle at his lips, not his mouth's - a horse goes in low in his
+			// mouth, and a window round his mouth's centre cut off the lower half of the shaft (read 2.7 tall, 4.9 wide): the
+			// jaw opened too little and the upper lip was pulled down into it
+			float wcx = 0.0f, wcz = 0.0f;
+			{
+				float sx = 0.0f, sz = 0.0f; int sn = 0;
+				for (auto& p : hs)
+					if (std::fabs(p.y) < cfg.lipDepthSlab * 1.5f && p.x * p.x + p.z * p.z < 64.0f) { sx += p.x; sz += p.z; ++sn; }
+				if (sn >= 8) { wcx = sx / sn; wcz = sz / sn; }
+			}
 			for (auto& p : hs) {
-				if (p.x * p.x + p.z * p.z > 36.0f)
+				if ((p.x - wcx) * (p.x - wcx) + (p.z - wcz) * (p.z - wcz) > 36.0f)
 					continue;
 				if (std::fabs(p.y) < cfg.lipDepthSlab * 1.5f) {
 					zTop = std::max(zTop, p.z);
@@ -3717,12 +3727,12 @@ namespace
 			if (through && cfg.lipsAlongShaft) {
 				NiPoint3 m(0, 0, 0); int n = 0;
 				for (auto& p : hs)
-					if (p.y < 3.0f && p.y > -6.0f && p.x * p.x + p.z * p.z < 36.0f) { m = m + p; ++n; }
+					if (p.y < 3.0f && p.y > -6.0f && (p.x - wcx) * (p.x - wcx) + (p.z - wcz) * (p.z - wcz) < 36.0f) { m = m + p; ++n; }
 				if (n >= 24) {
 					m = m * (1.0f / n);
 					float cxx = 0, cxy = 0, cxz = 0, cyy = 0, cyz = 0, czz = 0;
 					for (auto& p : hs)
-						if (p.y < 3.0f && p.y > -6.0f && p.x * p.x + p.z * p.z < 36.0f) {
+						if (p.y < 3.0f && p.y > -6.0f && (p.x - wcx) * (p.x - wcx) + (p.z - wcz) * (p.z - wcz) < 36.0f) {
 							const NiPoint3 d = p - m;
 							cxx += d.x * d.x; cxy += d.x * d.y; cxz += d.x * d.z; cyy += d.y * d.y; cyz += d.y * d.z; czz += d.z * d.z;
 						}
