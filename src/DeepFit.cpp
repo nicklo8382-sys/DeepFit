@@ -575,15 +575,28 @@ namespace
 	std::string faceKey(TESNPC* face);   // (below)
 	extern double g_clock;   // (below)
 	// z79: the Simple page's sliders over a head's own settings (each a share of what the head is tuned to)
+	// z91: what does not depend on the head's shape is set once for every head (the shared settings, DeepFit.ini): his face's
+	// reactions, the sounds, the extra push, swallows and gags, and the mouth after he pulls out
+	void sharedOver(Config& c)
+	{
+		const Config& g = Config::get();
+		if (&c == &g) return;
+		c.faceReact = g.faceReact; c.faceEyes = g.faceEyes; c.faceBrows = g.faceBrows; c.faceGag = g.faceGag;
+		c.soundGulp = g.soundGulp; c.soundGag = g.soundGag; c.soundGasp = g.soundGasp; c.soundOwnOnly = g.soundOwnOnly;
+		c.extraPush = g.extraPush; c.extraDepth = g.extraDepth; c.extraChance = g.extraChance; c.extraHold = g.extraHold; c.extraSwell = g.extraSwell;
+		c.gulpSize = g.gulpSize; c.gulpTime = g.gulpTime; c.gagJaw = g.gagJaw; c.gagSqueeze = g.gagSqueeze; c.gagTime = g.gagTime;
+		c.autoGagGulp = g.autoGagGulp; c.autoDeep = g.autoDeep; c.autoGagSpeed = g.autoGagSpeed; c.autoGagCooldown = g.autoGagCooldown; c.autoGulpHold = g.autoGulpHold;
+		c.recoverHold = g.recoverHold; c.recoverOpen = g.recoverOpen; c.recoverGulp = g.recoverGulp;
+	}
 	Config& simpleScaled(const Receiver& r, Config& src)
 	{
 		const auto& sk = DeepFit::Simple();
-		if (sk.all.identity() && sk.heads.empty())
-			return src;
+		// (z91: always through here now - the shared settings go over every head's)
 		if (r.simpleBase != &src || r.simpleStamp != sk.stamp || g_clock - r.simpleAt > 1.0) {
 			const auto& hp = Heads::All();
 			const DeepFit::SimpleSet k = DeepFit::SimpleFor((r.profile >= 0 && r.profile < static_cast<int>(hp.size())) ? hp[r.profile].file : std::string());   // z80
 			Config c = src;
+			sharedOver(c);   // z91
 			// z82: each slider moves its group of settings. Below 100% they go down towards 0 (0% = off); above 100% they go
 			// up by a share of a typical amount (or of the head's own, if that is more) - so a head tuned to 0 (or a
 			// setting the head leaves at 0) still answers the slider, and the Advanced settings stay the base it moves from
@@ -598,9 +611,7 @@ namespace
 			mv(c.lowerLipClose, k.lower, 1.5f); mv(c.lowerLipUp, k.lower, 1.5f); mv(c.lowerLipMax, k.lower, 2.6f);
 			mv(c.cornerClose, k.corners, 1.2f); mv(c.rigCornerGain, k.corners, 1.0f);             // corners
 			if (c.cornerCloseMax >= 0.0f) mv(c.cornerCloseMax, k.corners, 1.5f);
-			// z83: the opening's shape - round (0%) to square (200%); never under 2, which makes a V / diamond
-			c.ringSquare = std::clamp(std::max(c.ringSquare, 2.0f) + (k.shape - 1.0f) * 2.0f, 2.0f, 4.0f);
-			mv(c.ringSpread, k.shape, 1.0f);
+			// (z89: the lip ring's squareness and spread taken out - the ring is retired (always off), they did nothing)
 			// z85: heads fitted by their lip bones (no lip ring - the game's heads): the lower lip's sides pushed down with the jaw
 			// and the rounding shape - without them the lips meet in a V
 			mv(c.lowerLipRound, k.shape, 0.8f); mv(c.lipRound, k.shape, 0.3f); mv(c.mouthWideGain, k.shape, 1.0f);
@@ -610,6 +621,17 @@ namespace
 			mv(c.suckPulse, k.motion, 0.3f); mv(c.wrapDrag, k.motion, 0.2f); mv(c.wrapRipple, k.motion, 0.3f); mv(c.throatMotion, k.motion, 0.4f);
 			mv(c.faceEyes, k.face, 0.15f); mv(c.faceBrows, k.face, 0.15f); mv(c.faceGag, k.face, 0.15f);   // face reactions
 			mv(c.teethDown, k.inside, 0.9f); mv(c.teethBack, k.inside, 0.9f); mv(c.tonguePush, k.inside, 1.0f); mv(c.tongueLick, k.inside, 1.4f);   // inside of the mouth
+			// z88: the Quick Tuning page's feature switches and big-partner stretch (every head)
+			if (sk.throatOff) { c.throatShape = false; c.throatShapeGain = 0.0f; c.throatMotion = 0.0f; }
+			if (sk.faceOff) c.faceReact = false;
+			if (sk.soundsOff) c.soundGulp = c.soundGag = c.soundGasp = 0.0f;
+			if (sk.big != 1.0f) {
+				const float big = std::clamp(sk.big, 0.5f, 2.0f);
+				c.jawFollowMax *= big;   // (z89: was the retired lip ring's jaw cap - a snout's lower jaw drops further instead)
+				mv(c.lowerLipMax, big, 2.6f);
+				c.wrapMaxPush *= big;
+				if (c.morphMax > 0.0f) c.morphMax *= big >= 1.0f ? 1.0f + (big - 1.0f) * 0.5f : big;   // (past 100: the jaw opens on past its full shape)
+			}
 			r.simpleCfg = c;
 			r.simpleBase = &src;
 			r.simpleStamp = sk.stamp;
@@ -9854,6 +9876,8 @@ namespace
 		NiPointer<NiAVObject>              headNode;
 		NiPoint3                           mouthLocal, fwdLocal, upLocal;   // (his mouth's middle and axes in his head bone's space)
 		float                              cheekMax = 0.0f;
+		bool                               cheekFill = true;   // z88: (Quick Tuning: cheeks fill round a thick shaft)
+		float                              big = 1.0f;         // z88: (Quick Tuning: big-partner stretch)
 		int                                cheekN = 0, mawPulled = 0;
 		float                              cheekMost = 0.0f, mawMost = 0.0f;
 		std::vector<WrapSel>               sel;
@@ -10607,6 +10631,8 @@ namespace
 		w.thick = c.wrapThick;
 		w.upperReach = c.wrapUpperReach;
 		w.cheekMax = c.wrapCheek;
+		w.cheekFill = !DeepFit::Simple().cheekFillOff;   // z88
+		w.big = std::clamp(DeepFit::Simple().big, 0.5f, 2.0f);
 		w.headNode = r.head;
 		{
 			const NiTransform Hinv = r.head->world.Invert();
@@ -10853,16 +10879,19 @@ namespace
 			// z85: his cheeks and jaw (his face's outside behind his lip corners) where the shaft would come through them - a very
 			// thick one, deep in his mouth: swelled out round it, as far as it needs (the shaft showed through his jaw, and the
 			// inside of his mouth with it; the cheek cover only answered the lining, at most 2 units)
-			if (s.cheek && dist > 1e-4f) {
+			if (s.cheek && w.cheekFill && dist > 1e-4f) {
 				const float penC = rad + w.pad + 0.15f - dist;
-				if (penC > 0.0f && penC < rad * 1.6f + 1.0f) {   // (past that: the shaft's far side - another part of his face)
+				// (z86: not near the shaft's middle line - which way is out is guesswork there, and one vertex of a Nord's lower lip
+				// was thrown out into a long point; and never more than 2.5 at once)
+				if (penC > 0.0f && dist > rad * 0.4f && penC < rad * 1.6f + 1.0f) {   // (past that: the shaft's far side - another part of his face)
 					const NiPoint3 outC = (X - at) * (1.0f / dist);
-					want[k] = Ainv[k] * (outC * penC);
+					const float pc = std::min(penC, 2.5f);
+					want[k] = Ainv[k] * (outC * pc);
 					hard[k] = 1;
 					const NiPoint3 mo = Ainv[k] * outC;
-					if (const float ml = len(mo); ml > 1e-6f) { outN[k] = mo * (1.0f / ml); outD[k] = penC * ml; }
+					if (const float ml = len(mo); ml > 1e-6f) { outN[k] = mo * (1.0f / ml); outD[k] = pc * ml; }
 					++w.cheekN;
-					w.cheekMost = std::max(w.cheekMost, penC);
+					w.cheekMost = std::max(w.cheekMost, pc);
 					continue;
 				}
 			}
@@ -11190,7 +11219,7 @@ namespace
 				// his cheeks and jaw out over it (at most "cheeks cover ...")
 				// z85: a thick shaft fills his cheeks out further (60% of its own thickness at his lips) - they swell with his lips
 				// instead of the inside of his mouth showing past them
-				const float cmax = std::clamp(std::max(w.cheekMax, nearM ? mR * 0.6f : 0.0f), 0.0f, 4.0f);
+				const float cmax = std::clamp(std::max(w.cheekMax, (nearM && w.cheekFill) ? mR * 0.6f * w.big : 0.0f), 0.0f, 4.0f * std::max(w.big, 1.0f));
 				int nC = 0;
 				if (cmax > 0.0f)
 					for (std::size_t k = 0; k < nS; ++k) {
@@ -16984,6 +17013,11 @@ namespace DeepFit
 				try { f = std::stof(v); } catch (...) { continue; }
 				const bool all = section.empty() || section == "All" || section == "Simple";
 				if (all && k == "Advanced") g_simpleK.advanced = f > 0.5f;
+				else if (all && k == "ThroatBulgeOn") g_simpleK.throatOff = f < 0.5f;   // z88
+				else if (all && k == "FaceReactionsOn") g_simpleK.faceOff = f < 0.5f;
+				else if (all && k == "SoundsOn") g_simpleK.soundsOff = f < 0.5f;
+				else if (all && k == "CheekFillOn") g_simpleK.cheekFillOff = f < 0.5f;
+				else if (all && k == "BigPartnerStretch") g_simpleK.big = std::clamp(f, 0.5f, 2.0f);
 				else if (all) setKey(g_simpleK.all, k, f);
 				else setKey(g_simpleK.heads[SimpleKey(section)], k, f);
 			}
@@ -17014,7 +17048,9 @@ namespace DeepFit
 			return;
 		out << "; DeepFit - the Simple page: each slider scales the heads' own settings (1.00 = as each head is tuned)\n"
 		    << "; [All] is every head; a section named after a head profile is that head's own (the two multiply)\n"
-		    << "[All]\n" << setText(k.all) << std::format("Advanced = {}\n", k.advanced ? 1 : 0);
+		    << "[All]\n" << setText(k.all) << std::format("Advanced = {}\n", k.advanced ? 1 : 0)
+		    << std::format("ThroatBulgeOn = {}\nFaceReactionsOn = {}\nSoundsOn = {}\nCheekFillOn = {}\nBigPartnerStretch = {:.2f}\n",
+		           k.throatOff ? 0 : 1, k.faceOff ? 0 : 1, k.soundsOff ? 0 : 1, k.cheekFillOff ? 0 : 1, k.big);
 		for (const auto& [file, s] : k.heads)
 			if (!s.identity())
 				out << "\n[" << file << "]\n" << setText(s);

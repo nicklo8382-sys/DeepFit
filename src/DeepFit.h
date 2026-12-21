@@ -169,6 +169,10 @@ namespace DeepFit
 		SimpleSet all;
 		std::map<std::string, SimpleSet> heads;   // by head profile file name, lower case
 		bool  advanced = false;
+		// z88: whole features off for every head, and how far heads may stretch for very large partners (1 = as tuned)
+		bool  throatOff = false, faceOff = false, soundsOff = false, cheekFillOff = false;
+		float big = 1.0f;
+		bool  flagged() const { return throatOff || faceOff || soundsOff || cheekFillOff || big != 1.0f; }
 		std::uint32_t stamp = 1;   // changes whenever a slider does
 	};
 	SimpleK& Simple();

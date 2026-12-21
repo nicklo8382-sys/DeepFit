@@ -65,6 +65,7 @@ namespace DeepFit::Menu
 		char        g_findBuf[96]{};
 		std::string g_find;               // (lower case; empty = not searching)
 		bool        g_findActive = false;   // (a page body drawn for the Search page)
+		bool        g_secOpen = true;       // z88: the section being drawn is unfolded
 		bool        g_lastShown = true;     // (the last setting drawn - its (?) goes with it)
 		std::string g_findPage, g_findSection;
 		bool        g_findHeadShown = false;
@@ -97,7 +98,7 @@ namespace DeepFit::Menu
 		// (a control that is not a setting: hidden while searching, and the (?) after it too)
 		bool FindHide()
 		{
-			if (!g_findActive) return false;
+			if (!g_findActive) return !g_secOpen;   // z88: (a folded section's other controls too)
 			g_lastShown = false;
 			return true;
 		}
@@ -105,6 +106,8 @@ namespace DeepFit::Menu
 		void Help(const char* text)
 		{
 			if (g_findActive && !g_lastShown)
+				return;
+			if (!g_findActive && !g_secOpen)   // z88: (a folded section's)
 				return;
 			ImGuiMCP::SameLine();
 			ImGuiMCP::TextDisabled("(?)");
@@ -200,6 +203,7 @@ namespace DeepFit::Menu
 			bool                     looked = false;
 		};
 		SectionCtx                                   g_sec;
+		bool                                         g_headRigged = true;   // z88: the head a page is drawn for has DeepFit's rig (no mouth bones of its own) - true for the main set
 		int                                          g_headKind = -1;   // 1.2.16b: the head a page is drawn for: 1 a snout (Muzzle bones), 0 not, -1 the main set (all shown)
 		std::unordered_map<std::string, SectionInfo> g_secs;
 		std::unordered_map<std::string, SectionUI>   g_secUI;
@@ -360,8 +364,8 @@ namespace DeepFit::Menu
 			if (g_lastShown) { FindHeading(); ++g_findHits; }
 			return g_lastShown;
 		}
-		bool Check(const char* label, bool* v) { if (!FindShow(label)) return false; Track(1, v); return ImGuiMCP::Checkbox(T(label), v); }
-		bool Slider(const char* label, float* v, float lo, float hi, const char* fmt) { if (!FindShow(label)) return false; Track(0, v); return ImGuiMCP::SliderFloat(T(label), v, lo, hi, T(fmt)); }
+		bool Check(const char* label, bool* v) { if (!FindShow(label)) return false; Track(1, v); if (!g_secOpen) return false; return ImGuiMCP::Checkbox(T(label), v); }
+		bool Slider(const char* label, float* v, float lo, float hi, const char* fmt) { if (!FindShow(label)) return false; Track(0, v); if (!g_secOpen) return false; return ImGuiMCP::SliderFloat(T(label), v, lo, hi, T(fmt)); }
 		// 1.2.16c: where the maw's own settings are - people asked for them without finding the page
 		void PointToMaw()
 		{
@@ -369,17 +373,30 @@ namespace DeepFit::Menu
 			ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.8f, 0.35f, 1.0f }, "%s",
 				T(">> Tongue, teeth, the mouth's texture and colours: the \"Tongue, teeth & mouth look\" page."));
 		}
+		// z88: each section folds - the ones most people change open, the rest closed until wanted (less clutter)
+		bool BasicSection(std::string_view t)
+		{
+			static const char* kOpen[] = { "Both lips", "Upper lip", "Lower lip", "Corners", "Opening", "How much", "Volume" };
+			for (auto* o : kOpen) if (t == o) return true;
+			return false;
+		}
 		void Section(const char* t)
 		{
 			FinishSection();
+			g_secOpen = true;
 			if (g_findActive) {   // z69: (searching: its name heads the first match from it)
 				g_findSection = t;
 				g_findHeadShown = false;
 				return;
 			}
-			ImGuiMCP::SeparatorText(T(t));
-			if (!g_sec.c)
+			if (!g_sec.c) {   // (a page that is not one head's settings: a plain heading, as before)
+				ImGuiMCP::SeparatorText(T(t));
 				return;
+			}
+			const std::string hdr = std::string(T(t)) + "###sec_" + t;
+			ImGuiMCP::Indent(8.0f);
+			g_secOpen = ImGuiMCP::CollapsingHeader(hdr.c_str(), BasicSection(t) ? ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen : 0);
+			ImGuiMCP::Unindent(8.0f);
 			auto& s = g_secs[std::to_string(reinterpret_cast<std::uintptr_t>(g_sec.body)) + "|" + t];
 			g_cur = &s;
 			if (!s.done) {
@@ -387,16 +404,39 @@ namespace DeepFit::Menu
 				s.offs.clear();
 				return;
 			}
-			if (!s.keys.empty())
+			if (!s.keys.empty() && g_secOpen)
 				SectionPresets(t, s);
 		}
+		// z91: inside a section, the group's less-used settings folded under it (kept next to the rest of their group)
+		bool g_subOuter = true, g_subOpened = false;
+		void SubFold(const char* t)
+		{
+			g_subOuter = g_secOpen;
+			g_subOpened = false;
+			if (g_findActive || !g_secOpen) return;
+			g_subOpened = ImGuiMCP::TreeNode((std::string(T(t)) + "###sub_" + t).c_str());
+			g_secOpen = g_subOpened;
+		}
+		void EndSubFold()
+		{
+			if (g_findActive) return;
+			if (g_subOpened) ImGuiMCP::TreePop();
+			g_secOpen = g_subOuter;
+			g_subOpened = false;
+		}
+		// z91: settings that do not depend on the head (face reactions, sounds, extra push, swallows and gags, after he
+		// pulls out) are set once for every head - drawn only in the "Every head" block at the top of their page
+		bool g_sharedBody = false;
+		bool SharedHere() { return g_sharedBody; }
 		// a page's body drawn for one head: its sections get the drop-down
 		bool Body(bool (*body)(Config&, bool), Config& c, bool fem, const std::string& head)
 		{
 			g_sec = SectionCtx{ &c, head, reinterpret_cast<const void*>(body) };
 			g_secChanged = false;
+			g_secOpen = true;
 			bool ch = body(c, fem);
 			FinishSection();
+			g_secOpen = true;
 			g_sec = SectionCtx{};
 			return ch || g_secChanged;
 		}
@@ -742,9 +782,11 @@ namespace DeepFit::Menu
 					ImGuiMCP::TextDisabled("%s %s", T("Saved to"), std::filesystem::path(h.file).filename().string().c_str());
 					ImGuiMCP::PushID(static_cast<int>(1000 + i));
 					g_headKind = std::any_of(h.bones.begin(), h.bones.end(), [](const HeadBone& b) { return b.name.rfind("Muzzle", 0) == 0; }) ? 1 : 0;
+					g_headRigged = !h.rig.empty() || !h.rigTri.empty();   // z88
 					if (Body(body, h.cfg, h.sex == 1, h.name + (h.sex == 1 ? " (women)" : "")))
 						h.cfg.save();
 					g_headKind = -1;
+					g_headRigged = true;
 					// 0.5.2: this head back to its own defaults (as shipped - Heads\Defaults - or as installed)
 					if (ImGuiMCP::SmallButton(T("This head back to its defaults")))
 						h.cfg.resetDefaults();
@@ -823,26 +865,15 @@ namespace DeepFit::Menu
 				Help("Where his upper lip touches the shaft it is drawn this far out of his mouth along it - a fuller upper lip over a thick one, most of all near its base. 0 = off.");
 				ch |= Slider("Wrap: cheeks cover the inside of his mouth", &c.wrapCheek, 0.0f, 2.0f, "%.2f units");   // z52
 				Help("Where the inside of his mouth would show through his cheeks or jaw, they swell out over it - this far at most (a filled cheek, not a swollen face); past it the inside of his mouth is pulled in instead. 0 = it is only pulled in.");
-				ch |= Slider("Wrap: slide the shaft's shape", &c.wrapShift, -3.0f, 3.0f, "%.2f units");
-				Help("The shaft's learned thickness moved along it - forward (towards the tip) the lips meet a bulge or flare sooner, back later.");
-				ch |= Slider("Wrap: shaft thickness", &c.wrapThick, 0.5f, 1.5f, "x%.2f");
-				ch |= Slider("Wrap: reach from his mouth", &c.wrapReach, 1.0f, 15.0f, "%.1f units");
-				ch |= Slider("Wrap: pushed out at most", &c.wrapMaxPush, 0.2f, 8.0f, "%.1f units");
-				Help("Anything deeper inside the shaft than this is left alone (it fades off past it) - a shaft that is badly off his mouth would tear his face otherwise.");
-				ch |= Slider("Wrap: read the shaft ahead", &c.wrapLead, 0.0f, 1.5f, "%.2f frames");
-				Help("The shaft's position is read this share of a frame ahead from how it moved since the last one, so fast thrusts are not a frame behind.");
 			}
 			Section("Both lips");
-			ch |= Slider("Close in round a slim shaft", &c.lipCloseMax, 0.0f, 4.0f, "%.2f units");
+			ch |= Slider("Lips close in onto a slim shaft (most)", &c.lipCloseMax, 0.0f, 4.0f, "%.2f units");
 			Help("How far the lips may close in from where the open jaw left them, onto a shaft slimmer than the mouth. The \"closes onto the shaft\" settings below (upper lip, lower lip, corners) only work when this is above 0.");
-			ch |= Slider("Stretch past the shaft", &c.stretch, -1.0f, 1.0f, "%.2f");
+			ch |= Slider("Lips sit off the shaft (+) or press into it (-)", &c.stretch, -1.0f, 1.0f, "%.2f");
 			Help("How tight the lips sit on the shaft: above 0 they open a little wider than it (the lips stretched round it), below 0 they press into it.");
-			ch |= Slider("Gap kept off the shaft", &c.lipMargin, 0.0f, 1.0f, "%.2f units");   // 1.2.16 (LipMargin - was only in the .ini)
+			ch |= Slider("Lip gap from the shaft", &c.lipMargin, 0.0f, 1.0f, "%.2f units");   // 1.2.16 (LipMargin - was only in the .ini)
 			Help("The small gap his lips keep from the shaft's surface (Stretch past the shaft is added to it). Lower = they sit right on it; too low and the skin clips into the shaft.");
-			ch |= Slider("Lips feel the shaft: along the mouth", &c.lipDepthSlab, 0.2f, 3.0f, "%.2f units");   // 1.2.16 (LipDepthSlab / LipLaneWidth - advanced)
-			Help("Advanced: how far in and out from each lip DeepFit looks for the shaft. Wider = smoother on a low-detail shaft, but less exact.");
-			ch |= Slider("Lips feel the shaft: across the lip", &c.lipLaneWidth, 0.2f, 3.0f, "%.2f units");
-			ch |= Slider("Lips round forward", &c.lipRound, 0.0f, 1.0f, "%.2f");
+			ch |= Slider("Lips pucker into an O", &c.lipRound, 0.0f, 1.0f, "%.2f");
 			Help("How much the lips push forward into an O. Lower = less of a pucker, more of a wide-open mouth (1 = as before 0.3.8).");
 			ch |= Slider("Smooth the lips", &c.lipSmooth, 0.0f, 1.0f, "%.2f");
 			Help("Each lip's bones are evened out against the ones next to them, so no single bone pokes out further than its neighbours (a spike at the side of a snout). On people's lips (three bones each) the two side bones are eased toward halfway between the corner and the middle - softens a hard point just in from each corner.");
@@ -850,11 +881,9 @@ namespace DeepFit::Menu
 			Section("Upper lip");
 			ch |= Slider("Upper lip: furthest it moves", &c.upperLipMax, 0.0f, 3.0f, "%.1f units");
 			Help("The most the upper lip bones may move, up off the shaft or down onto it. Raise it if the shaft goes through the upper lip; lower it if the lip lifts too far.");
-			ch |= Slider("Upper lip: skin below its bones", &c.upperLipSkin, 0.0f, 2.0f, "%.2f units");
-			Help("How far this head's upper lip skin hangs below the points DeepFit moves - the lip is kept that much further up off the shaft so the skin itself clears it. Calibration measures it (the lip pressed into the shaft while its bones read clear of it). Raise it if the shaft goes through the upper lip.");
 			ch |= Slider("Upper lip: pulled down", &c.upperLipDown, -2.0f, 3.0f, "%.2f units");
 			Help("While the mouth is full the upper lip is pulled down this far (its middle fully, the sides a little less) - the lip-round shape peaks it up towards the nose. Below 0 it is lifted instead (a cat's muzzle rising off the shaft).");
-			ch |= Slider("Upper lip: closes onto the shaft", &c.upperLipClose, 1.0f, 3.0f, "x%.2f");
+			ch |= Slider("Upper lip: press-down strength", &c.upperLipClose, 1.0f, 3.0f, "x%.2f");
 			Help("How hard the upper lip comes down onto the shaft. On a shallow stroke the thinner front of the shaft rides low and the lip has further to come. Its bones are only half weighted in the head, so they move about twice as far as the lip should: raise it if the upper lip floats above the shaft (2 = about right for High Poly Head).");
 			ch |= Slider("Nose rises with the upper lip", &c.noseFollow, 0.0f, 2.0f, "%.2f");   // 1.2.16 (NoseFollow / NoseMax)
 			Help("The base of his nose rises by this share of how far his upper lip is pushed up (heads with a nose bone). Above 1 it rises further than the lip - the nose bone only moves part of the nose, so a big one may need 1.2-1.5.");
@@ -865,8 +894,8 @@ namespace DeepFit::Menu
 			Help("The most the lower lip bones may push down past where the jaw left the lip. Lower it if a gap stays under the shaft (a snout tilted against the shaft reads it taller than it is).");
 			ch |= Slider("Lower lip: pushed up", &c.lowerLipUp, 0.0f, 3.0f, "%.2f units");
 			Help("While the mouth is full the lower lip is pushed up this far (its middle fully, the sides a little less), closer round the shaft.");
-			ch |= Slider("Lower lip: closes onto the shaft", &c.lowerLipClose, 1.0f, 3.0f, "x%.2f");
-			Help("When the jaw opens further than the shaft needs (a thick knot, or a low \"Jaw (units per 100)\"), the lower lip comes back up onto the shaft this many times harder. Raise it if a gap stays under the shaft.");
+			ch |= Slider("Lower lip: press-up strength", &c.lowerLipClose, 1.0f, 3.0f, "x%.2f");
+			Help("When the jaw opens further than the shaft needs (a thick knot, or a low \"Jaw: units per full opening (lower = wider)\"), the lower lip comes back up onto the shaft this many times harder. Raise it if a gap stays under the shaft.");
 			ch |= Slider("Lower lip: feels the shaft further in", &c.lowerLipInward, 0.0f, 4.0f, "%.1f units");
 			Help("The lower lip also feels the shaft this far further into the mouth, so a shaft sloping down into the mouth draws the front of the lip down to meet it, instead of the lip staying level with where the shaft crosses the lips. 0 = only at the lips.");
 			ch |= Slider("Lower lip: rounded out", &c.lowerLipRound, 0.0f, 1.5f, "%.2f units");
@@ -875,28 +904,28 @@ namespace DeepFit::Menu
 			Section("Corners");
 			ch |= Slider("Corners: furthest they move", &c.cornerMax, 0.0f, 2.5f, "%.1f units");
 			Help("The most the corner bones may move, in or out.");
-			ch |= Slider("Corners: close in at most", &c.cornerCloseMax, -1.0f, 6.0f, "%.2f units");
-			Help("How far the mouth corners may close in towards the shaft's sides. A snout's corners sit far back from the shaft (a cat's mouth line is long), so they need further than the lips. -1 = the same as \"Close in round a slim shaft\".");
-			ch |= Slider("Corners: close onto the shaft", &c.cornerClose, 1.0f, 4.0f, "x%.2f");
+			ch |= Slider("Corners: pull in at most", &c.cornerCloseMax, -1.0f, 6.0f, "%.2f units");
+			Help("How far the mouth corners may close in towards the shaft's sides. A snout's corners sit far back from the shaft (a cat's mouth line is long), so they need further than the lips. -1 = the same as \"Lips close in onto a slim shaft (most)\".");
+			ch |= Slider("Corners: pull-in strength", &c.cornerClose, 1.0f, 4.0f, "x%.2f");
 			Help("The corners come in onto the sides of the shaft this many times harder. Raise it if the sides of the mouth stay open beside the shaft (the Khajiit's corner bones only carry a little of the lips - about 2.5 makes up for it).");
-			ch |= Slider("Corners: pulled out to the shaft's width", &c.mouthWideGain, 0.0f, 2.5f, "x%.2f");
+			ch |= Slider("Corners: widen to the shaft", &c.mouthWideGain, 0.0f, 2.5f, "x%.2f");
 			Help("The corners pull out to the sides to the schlong's width (DeepFit's DF_MouthWide shape), so the mouth opens wide round it instead of puckering.");
 			ch |= Slider("Corners: out at most", &c.mouthWideMax, 0.0f, 3.0f, "%.1f units");
-			ch |= Slider("Corners: out with the jaw", &c.cornerOpen, 0.0f, 0.4f, "%.2f");
-			ch |= Slider("Corners: strength on a rigged head", &c.rigCornerGain, 0.5f, 5.0f, "x%.2f");   // 1.2.14
-			Help("Heads DeepFit moves through rig morphs (copies of High Poly Head without the mouth bones, COR's heads): their corners carry only about a quarter of their bone's move, so they barely close in or spread. Raise it (x3 or so) if the corners stay put. No effect on heads with their own mouth bones.");
-			Help("The corners also go out by this share of how far the mouth is open.");
+			if (g_headRigged) {   // z88: only heads moved through DeepFit's rig (the rest have their own mouth bones - it does nothing for them)
+				ch |= Slider("Corners: strength on a rigged head", &c.rigCornerGain, 0.5f, 5.0f, "x%.2f");   // 1.2.14
+				Help("Heads DeepFit moves through rig morphs (copies of High Poly Head without the mouth bones, COR's heads, the game's own heads): their corners carry only about a quarter of their bone's move, so they barely close in or spread. Raise it (x3 or so) if the corners stay put.");
+			}
 
 			Section("Timing");
 			ch |= Slider("Lips follow speed", &c.smoothSpeed, 4.0f, 40.0f, "%.0f");
 			Help("How fast the lips and jaw bones catch up with the shaft (per second). Lower is smoother on a shaft that is thicker in some places than others (a snout's lips jerked from one size to the next); higher sticks closer. Each head keeps its own.");
-			ch |= Slider("Opening ease", &c.openEase, 0.0f, 1.0f, "%.2f s");
+			ch |= Slider("Jaw opens over at least", &c.openEase, 0.0f, 1.0f, "%.2f s");
 			Help("As the tip goes in, the jaw opens no faster than this many seconds for the whole way, so it does not jump open in one frame. Too high and a thick part pushes into the lips before the jaw is open. 0 = off; about 0.2-0.35 for a snout.");
 			ch |= Slider("Lips open at least", &c.minOpen, 0.0f, 3.0f, "%.2f units");   // 1.2.16 (was only in the head's .ini - MinOpen)
 			Help("While anything is in his mouth his lips stay at least this far open - lower it if a thin part (the end of the shaft on a pull-out) leaves a gap under his lips.");
 			ch |= Slider("Corners spread at least", &c.minCorner, 0.0f, 3.0f, "%.2f units");   // (MinCorner)
 			Help("The same for the corners of his mouth.");
-			ch |= Slider("Pull-out hold", &c.pullOutHold, 0.0f, 2.0f, "%.2f s");
+			ch |= Slider("Lips close slowly on the pull-out", &c.pullOutHold, 0.0f, 2.0f, "%.2f s");
 			Help("As he pulls back, only the thin tip is between the lips for a moment and the mouth snapped shut onto it and open again. With this the lips and jaw close no faster than this many seconds - they still open at once round a thicker part. 0 = off; about 0.4-0.8 for a snout.");
 
 			// 1.2.16b: the inside of the mouth (DeepFit's maw) on its own
@@ -917,7 +946,6 @@ namespace DeepFit::Menu
 			Section("Lip motion");
 			ch |= Slider("Lips drag with the stroke", &c.lipDrag, 0.0f, 1.0f, "%.2f units");
 			Help("His lips roll out a little as the shaft pulls back and tuck in as it pushes in. 0 = off.");
-			ch |= Slider("Stroke speed for full drag", &c.lipDragSpeed, 5.0f, 60.0f, "%.0f units/s");
 			ch |= Slider("Lips ripple along the jaw", &c.lipWave, 0.0f, 2.0f, "%.2f units");   // 1.2.16
 			Help("With each stroke the lips roll out (pulling back) or tuck in (pushing in) - the front of the mouth first, then the sides and the corners a moment later, so it runs back along the jaw like a wave. Strongest on a snout's long mouth. 0 = off. [Bones: moves the head's mouth bones - High Poly Head and the game's heads; on a rigged-only head (COR, rigged copies) only as far as its rig has those bones.]");
 			ch |= Slider("Lips bounce", &c.lipBounce, 0.0f, 1.0f, "%.2f");
@@ -936,7 +964,7 @@ namespace DeepFit::Menu
 			Help("The same for the lower lip, so both can be balanced. 0 = off.");
 			ch |= Slider("Fullness follows thickness", &c.lipFullByThick, 0.0f, 1.0f, "%.2f");
 			Help("1: the fuller the thicker the shaft is at the lips (a thin one leaves them almost as they are). 0: by how far the jaw is open. In between: some of each.");
-			ch |= Slider("Fullness: in place - rolled out", &c.lipFullRolled, 0.0f, 1.0f, "%.2f");
+			ch |= Slider("Fullness: thicker (0) - rolled out (1)", &c.lipFullRolled, 0.0f, 1.0f, "%.2f");
 			Help("0: the lips thicken in place - their red grows taller and rounder but hardly comes forward off his face. 1: full and rolled out - pushed out round the shaft as well. In between: a mix of the two.");
 			ch |= Slider("Lips pressed onto the shaft", &c.lipPress, 0.0f, 1.0f, "%.2f units");
 			Help("The lips' inner edges drawn in onto the shaft where they touch it, so they grip it instead of standing off it with a gap. 0 = off.");
@@ -959,7 +987,7 @@ namespace DeepFit::Menu
 			ch |= Slider("Upper jaw tilts down", &c.upperJawDown, 0.0f, 1.0f, "%.2f");
 			Help("A beast's whole upper snout tilts down onto the shaft as the jaw opens (1 = 10 degrees, about 1.8 units at the tip of an Argonian's). Only heads with DeepFit's DF_UpperJawDown shape (the Argonian High Poly Head) - others ignore it.");
 			ch |= Slider("Lips wrap round the shaft", &c.lipWrap, 0.0f, 1.0f, "%.2f");   // 1.2.16b
-			Help("The front of a snout's lips closes round the shaft in a ring the shaft's own size (plus \"Lip margin\") - thin or thick, it never closes past it. Comes in as the shaft goes in. Needs the head's own wrap shapes: the Argonian High Poly Heads have them; other heads ignore it. Keep \"Lips round forward\" low with it (that lifts the upper lip).");
+			Help("The front of a snout's lips closes round the shaft in a ring the shaft's own size (plus \"Lip margin\") - thin or thick, it never closes past it. Comes in as the shaft goes in. Needs the head's own wrap shapes: the Argonian High Poly Heads have them; other heads ignore it. Keep \"Lips pucker into an O\" low with it (that lifts the upper lip).");
 			ch |= Slider("Lips zip shut behind it", &c.lipZip, 0.0f, 1.0f, "%.2f");   // 1.2.16b
 			Help("Behind the wrap, the lips along the jaw meet as they do with the mouth shut - sealed from the corners forward, however far the jaw is open. On an Argonian it fades out \"Corners pulled forward\" as it goes up (it does that job). Needs the head's own zip shape (the Argonian and Khajiit High Poly Heads).");
 			ch |= Slider("Lower lip tip up", &c.lowerLipTip, 0.0f, 2.0f, "%.2f units");   // 1.2.16b
@@ -977,12 +1005,41 @@ namespace DeepFit::Menu
 			Help("Each lower jaw bone (front, middle, back) finds the underside of the shaft right above it and goes to it, so the front of the jaw bends up onto a shaft that slopes up out of the mouth while the back stays lower. 0 = they only follow the lower lip; 1 = they fit the shaft.");
 
 			}
+			// z90: settings that change how the shaft is read or fine-tune another setting - folded away at the bottom
+			Section("Fine internals");
+			if (!FindHide()) ImGuiMCP::TextDisabled("%s", T("How DeepFit reads the shaft and small refinements of the settings above. Most heads never need these changed."));
+			ch |= Slider("Lips feel the shaft: along the mouth", &c.lipDepthSlab, 0.2f, 3.0f, "%.2f units");   // 1.2.16 (LipDepthSlab / LipLaneWidth - advanced)
+			Help("Advanced: how far in and out from each lip DeepFit looks for the shaft. Wider = smoother on a low-detail shaft, but less exact.");
+			ch |= Slider("Lips feel the shaft: across the lip", &c.lipLaneWidth, 0.2f, 3.0f, "%.2f units");
+			ch |= Slider("Upper lip: skin below its bones", &c.upperLipSkin, 0.0f, 2.0f, "%.2f units");
+			Help("How far this head's upper lip skin hangs below the points DeepFit moves - the lip is kept that much further up off the shaft so the skin itself clears it. Calibration measures it (the lip pressed into the shaft while its bones read clear of it). Raise it if the shaft goes through the upper lip.");
+			ch |= Slider("Corners: out with the jaw", &c.cornerOpen, 0.0f, 0.4f, "%.2f");
+			Help("The corners also go out by this share of how far the mouth is open.");
+			ch |= Slider("Stroke speed for full drag", &c.lipDragSpeed, 5.0f, 60.0f, "%.0f units/s");
+			if (c.wrapOn) {
+				ch |= Slider("Wrap: slide the shaft's shape", &c.wrapShift, -3.0f, 3.0f, "%.2f units");
+				Help("The shaft's learned thickness moved along it - forward (towards the tip) the lips meet a bulge or flare sooner, back later.");
+				ch |= Slider("Wrap: shaft thickness", &c.wrapThick, 0.5f, 1.5f, "x%.2f");
+				ch |= Slider("Wrap: reach from his mouth", &c.wrapReach, 1.0f, 15.0f, "%.1f units");
+				ch |= Slider("Wrap: pushed out at most", &c.wrapMaxPush, 0.2f, 8.0f, "%.1f units");
+				Help("Anything deeper inside the shaft than this is left alone (it fades off past it) - a shaft that is badly off his mouth would tear his face otherwise.");
+				ch |= Slider("Wrap: read the shaft ahead", &c.wrapLead, 0.0f, 1.5f, "%.2f frames");
+				Help("The shaft's position is read this share of a frame ahead from how it moved since the last one, so fast thrusts are not a frame behind.");
+			}
 			return ch;
 		}
 
 		bool MouthBody(Config& c, bool fem)
 		{
 			bool ch = false;
+			if (SharedHere()) {   // z91: the "Every head" block - only what is the same for every head
+				Section("After he pulls out");
+				ch |= Slider("Mouth stays open for", &c.recoverHold, 0.0f, 3.0f, "%.1f s");
+				Help("After the shaft leaves his mouth it stays a little open for a moment before it closes. 0 = closes straight away.");
+				ch |= Slider("How open it stays", &c.recoverOpen, 0.0f, 1.0f, "%.2f");
+				ch |= Check("Then he swallows", &c.recoverGulp);
+				return ch;
+			}
 			PointToMaw();   // 1.2.16c
 			if (!fem) {   // shared by both
 				Section("Opening");
@@ -1010,13 +1067,13 @@ namespace DeepFit::Menu
 				Section("Opening");
 			ch |= Slider("Room round the shaft", &c.mouthExtra, 0.0f, 6.0f, "%.2f");
 			Help("The mouth opens this much more than the shaft is thick.");
-			ch |= Slider("Jaw (units per 100)", &c.jawUnits, 1.0f, 20.0f, "%.1f");
+			ch |= Slider("Jaw: units per full opening (lower = wider)", &c.jawUnits, 1.0f, 20.0f, "%.1f");
 			Help("How far the jaw morph at 100 opens the jaw. Lower = the jaw opens wider for the same shaft.");
 			ch |= Check("Open the jaw only to the shaft's underside", &c.jawToUnderside);   // z56: (every head - it was only shown for snouts)
 			Help("The jaw drops as far as the underside of the shaft is below the lower lip, not the shaft's whole height - a shaft riding high in the mouth (along the upper teeth) no longer leaves the jaw hanging open far below it.");
-			ch |= Slider("Lips round (units per 100)", &c.lipUnits, 1.0f, 16.0f, "%.1f");
-			ch |= Slider("Corners spread (units per 100)", &c.widenUnits, 0.5f, 10.0f, "%.1f");
-			ch |= Slider("Most a morph is set to", &c.morphMax, 0.0f, 300.0f, "%.0f");
+			ch |= Slider("Lip rounding: units per full (lower = rounder)", &c.lipUnits, 1.0f, 16.0f, "%.1f");
+			ch |= Slider("Corner spread: units per full (lower = wider)", &c.widenUnits, 0.5f, 10.0f, "%.1f");
+			ch |= Slider("Face shapes: strongest allowed (MorphMax)", &c.morphMax, 0.0f, 300.0f, "%.0f");
 			Help("MFEE caps the morphs too: its Max in MuFacialExpressionExtended.ini (100 as installed). Raise both for more than the morph's full size.");
 			if (!fem && !FindHide()) {   // 0.4.1: MFEE's own cap - it reads it only when the game starts (it has no way to change it while playing)
 				const float mx = MfeeMax();
@@ -1052,16 +1109,18 @@ namespace DeepFit::Menu
 				ch |= Slider("Turn at most", &c.headAimMaxDeg, 5.0f, 90.0f, "%.0f degrees");
 				ch |= Slider("Strength", &c.headAimStrength, 0.0f, 1.0f, "%.2f");
 				Help("Share of the miss taken out: 1 = all of it (up to the limit above), 0.5 = half way.");
+				ch |= Slider("Lift his upper lip off it", &c.headAimLipLift, 0.0f, 15.0f, "%.1f degrees");
+				Help("While the shaft is in, his chin goes up this much more, so his upper lip rides higher on a thick one instead of clipping through its top on a thrust. 0 = off.");
+				SubFold("More: head turning");
 				ch |= Slider("Aim point behind his lips", &c.headAimInset, 0.0f, 4.0f, "%.1f units");
 				Help("His mouth lines up along the shaft through the middle of his four lip points (upper, lower and both corners - well inside a snout); this moves that point further in. 0 = that middle.");
 				ch |= Slider("Only when the shaft is within", &c.headAimNear, 1.0f, 15.0f, "%.1f units of his lips");
 				ch |= Slider("Neck share", &c.headAimNeck, 0.0f, 1.0f, "%.2f");
 				Help("How much of the turn his neck takes - the rest his head. More looks softer; 0 turns only the head.");
 				ch |= Slider("Turn speed", &c.headAimSpeed, 0.5f, 10.0f, "%.1f");
-				ch |= Slider("Lift his upper lip off it", &c.headAimLipLift, 0.0f, 15.0f, "%.1f degrees");
-				Help("While the shaft is in, his chin goes up this much more, so his upper lip rides higher on a thick one instead of clipping through its top on a thrust. 0 = off.");
 				ch |= Slider("More for a thick one", &c.headAimThickLift, 0.0f, 10.0f, "%.1f degrees a unit");
 				Help("His chin goes up this much more for every unit the shaft is over 4 units tall at his lips - a big one sits lower in his mouth, under his upper lip, and his jaw opens round it. 0 = the same lift for every size.");
+				EndSubFold();
 			}
 			Section("Cheeks");
 			ch |= Slider("Cheek bulge", &c.cheekGain, 0.0f, 3.0f, "x%.1f");
@@ -1083,8 +1142,7 @@ namespace DeepFit::Menu
 			ch |= Slider("Tongue pushed down at most", &c.tongueMax, 0.0f, 4.0f, "%.1f units");
 			ch |= Slider("Tongue height", &c.tongueHeight, 0.0f, 3.0f, "%.2f units");   // 1.2.16 (TongueHeight)
 			Help("How far the top of his tongue sits above the floor of his mouth - how far a shaft above it pushes it down.");
-			ch |= Slider("Tongue up to the shaft at most", &c.tongueUp, 0.0f, 2.0f, "%.1f units");
-			Help("When the shaft rides high in the mouth the tongue comes up to its underside, at most this far.");
+			// (z89: "Tongue up to the shaft at most" removed - since 0.6.4 the tongue only goes down; it did nothing)
 			ch |= Slider("Tongue licks", &c.tongueLick, 0.0f, 2.0f, "%.1f units");
 			ch |= Slider("Licks a second", &c.tongueLickRate, 0.2f, 3.0f, "%.1f");
 			Help("The tongue licks forward along the shaft, this far and this often, while the shaft is in his mouth. 0 = it lies still.");
@@ -1108,12 +1166,7 @@ namespace DeepFit::Menu
 					ch |= Slider("Teeth back", &c.teethBack, -1.0f, 2.0f, "%.2f units");
 				}
 			}
-			Section("After he pulls out");
-			ch |= Slider("Mouth stays open for", &c.recoverHold, 0.0f, 3.0f, "%.1f s");
-			Help("After the shaft leaves his mouth it stays a little open for a moment before it closes. 0 = closes straight away.");
-			ch |= Slider("How open it stays", &c.recoverOpen, 0.0f, 1.0f, "%.2f");
-			ch |= Check("Then he swallows", &c.recoverGulp);
-			return ch;
+			return ch;   // (z91: "After he pulls out" - set once for every head, at the top of this page)
 		}
 
 		bool FaceBody(Config& c, bool)
@@ -1132,6 +1185,7 @@ namespace DeepFit::Menu
 		bool ThroatBody(Config& c, bool)
 		{
 			bool ch = false;
+			if (!SharedHere()) {   // z91: the throat's shape - each head's own (the rest is the "Every head" block)
 			ch |= Check("Throat bulge, by the schlong's shape", &c.throatShape);
 			Help("DeepFit's own throat morphs: ten thin bands down the front of his throat, from under his chin to just above the neck seam. Where the shaft is, the throat fills out to a straight line from chin to neck, then swells past it by how thick that part of the schlong is, so a flared head, a medial ring or a knot shows as it goes down.");
 			if (c.throatShape) {
@@ -1150,25 +1204,25 @@ namespace DeepFit::Menu
 				ch |= Check("Measure along the shaft", &c.throatAxisFit);
 				Help("Measures the shaft along its own line, so one that goes in at an angle or bends reads its real thickness. Off: sliced straight back from his lips.");
 				Section("How much");
-				ch |= Slider("Fill out to the line", &c.throatFill, 0.0f, 1.0f, "%.2f");
-				ch |= Slider("Room in an empty throat", &c.throatRest, 0.0f, 2.0f, "%.1f");
-				Help("A schlong thinner than this (half its thickness, in units) passes without a bulge.");
 				ch |= Slider("Bulge per thickness", &c.throatShapeGain, 0.2f, 4.0f, "x%.1f");
-				ch |= Slider("Shape stands out", &c.throatDetail, 1.0f, 3.0f, "x%.1f");
-				Help("A flared head, medial ring or knot this many times more pronounced than the shaft itself (1 = exactly as the schlong is shaped).");
 				ch |= Slider("Bulge, at most", &c.throatShapeMax, 0.5f, 9.0f, "%.1f units");
 				Help("How far a bulge can stand out. The head's throat morphs go 3 units per 100 of MFEE's own limit (its Max in MuFacialExpressionExtended.ini, 100 by default = 3 units) - for more, raise that Max (200 = 6 units, 300 = 9 units).");
 				if (c.throatShapeMax > DeepFit::ThroatUnitsLimit() + 0.05f && (!g_findActive || g_lastShown))
 					ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.75f, 0.3f, 1.0f }, "%s", std::format("{} {:.0f} - {:.1f} {}", T("MFEE's Max is"), DeepFit::ThroatUnitsLimit() * 100.0f / 3.0f, DeepFit::ThroatUnitsLimit(), T("units is as far as the bulge goes until it is raised")).c_str());
-				ch |= Slider("Wider", &c.throatWideExtra, 0.0f, 1.0f, "%.2f");
-				Help("Every bulge spreads further across his neck as soft shoulders round the shaft's own ridge (0 = as wide as the shaft, 1 = most of the front of his neck).");
-				ch |= Slider("Spreads fully sideways at", &c.throatWideUnits, 0.3f, 3.0f, "%.1f units wider");
-				Help("A schlong wider than it is tall spreads the bulge out to the sides; this much wider (half width over half height) spreads it all the way.");
 				ch |= Slider("Stays as full as the shaft", &c.throatKeep, 0.0f, 1.5f, "%.2f");
 				Help("Every part of his throat the shaft has reached stays at least this share as full as the shaft is thick at his lips - it fills as the shaft goes in and empties as it comes out, instead of following only the thick and thin parts going past (a horse's flared head made it swell as it came out and go flat as it went in).");
 				ch |= Slider("Moves with each stroke", &c.throatMotion, 0.0f, 1.5f, "%.2f units");
 				Help("His throat swells this much more while the shaft pushes in and eases off as it pulls out.");
-				ch |= Slider("Ripple length", &c.throatMotionLen, 0.5f, 6.0f, "%.1f units");
+				SubFold("More: throat shape");
+				ch |= Slider("Fill out to the line", &c.throatFill, 0.0f, 1.0f, "%.2f");
+				ch |= Slider("Room in an empty throat", &c.throatRest, 0.0f, 2.0f, "%.1f");
+				Help("A schlong thinner than this (half its thickness, in units) passes without a bulge.");
+				ch |= Slider("Shape stands out", &c.throatDetail, 1.0f, 3.0f, "x%.1f");
+				Help("A flared head, medial ring or knot this many times more pronounced than the shaft itself (1 = exactly as the schlong is shaped).");
+				ch |= Slider("Throat bulge: wider", &c.throatWideExtra, 0.0f, 1.0f, "%.2f");
+				Help("Every bulge spreads further across his neck as soft shoulders round the shaft's own ridge (0 = as wide as the shaft, 1 = most of the front of his neck).");
+				ch |= Slider("Spreads fully sideways at", &c.throatWideUnits, 0.3f, 3.0f, "%.1f units wider");
+				Help("A schlong wider than it is tall spreads the bulge out to the sides; this much wider (half width over half height) spreads it all the way.");
 				ch |= Slider("Ridged schlong's ridge", &c.shapeRidge, 0.0f, 2.0f, "%.2f units");
 				ch |= Slider("Segmented schlong's knobs", &c.shapeKnob, 0.0f, 2.0f, "%.2f units");
 				ch |= Slider("Flared head", &c.shapeFlare, 0.0f, 2.0f, "%.2f units");
@@ -1177,34 +1231,54 @@ namespace DeepFit::Menu
 				Help("The schlong's shape (ridged, segmented, flared, knotted) comes from Anatomica when it is installed (the same shape its belly bulge uses), otherwise DeepFit finds it itself - see Info, \"Schlong shapes\".");
 				ch |= Slider("Thinner just under the chin", &c.throatChinEase, 0.0f, 1.0f, "%.2f");
 				Help("The bulge starts thin right under his chin and grows to its full size over the first few units down his throat, so his chin and the swelling below it don't fold into a notch as his jaw opens. 0 = full size right under the chin.");
+				EndSubFold();
+			}
+				// z91: set once for every head (the "Every head" block at the top of this page)
+				if (!FindHide()) { Section("Extra push, swallows and gags"); if (!FindHide()) ImGuiMCP::TextDisabled("%s", T("Set once for every head - in the \"Every head\" block at the top of this page.")); }
+				return ch;
 			}
 			Section("Extra push");
 			ch |= Check("Now and then it goes deeper", &c.extraPush);
-			Help("At the deepest point of a stroke, now and then, the bulge goes further down his throat for a moment - as if pushed in harder - then eases back to where the shaft really is. It reaches at most the bottom of his throat (the neck seam).");
+			Help("At the deepest point of a stroke, now and then, the bulge goes further down his throat for a moment - as if pushed in harder - then eases back to where the shaft is.");
 			if (c.extraPush) {
+				if (!FindHide()) {   // z91: one-click how often
+					ImGuiMCP::Text("%s", T("How often:"));
+					auto pre = [&](const char* n, float chance, float hold) { ImGuiMCP::SameLine(); if (ImGuiMCP::SmallButton(T(n))) { c.extraChance = chance; c.extraHold = hold; ch = true; } };
+					pre("Rarely", 0.12f, 1.0f); pre("Sometimes", 0.3f, 1.5f); pre("Often", 0.6f, 2.0f);
+				}
 				ch |= Slider("How much deeper", &c.extraDepth, 0.5f, 12.0f, "%.1f units");
 				ch |= Slider("Chance each stroke", &c.extraChance, 0.0f, 1.0f, "%.2f");
 				Help("0.25 = about one stroke in four; 1 = every stroke.");
+				SubFold("More: extra push");
 				ch |= Slider("Stays there for", &c.extraHold, 0.2f, 3.0f, "%.1f s");
 				ch |= Slider("Throat swells meanwhile", &c.extraSwell, 0.0f, 2.0f, "%.2f units");
-				Help("While pushed deeper, the throat also swells this much more. Going deeper only shows while the shaft does not already reach the bottom of his throat (\"His throat shows the shaft from ... to ...\" on this page); the swell shows at any depth.");
+				Help("While pushed deeper, the throat also swells this much more.");
+				EndSubFold();
 			}
 			Section("Swallow and gag");
-			ch |= Slider("Swallow", &c.gulpSize, 0.0f, 3.0f, "%.1f units");
-			Help("Each of Anatomica's gulps (when he swallows a finish) runs down his throat as a ripple. 0 = off.");
-			ch |= Slider("Swallow time", &c.gulpTime, 0.3f, 2.0f, "%.1f s");
-			ch |= Slider("Gag: jaw drops", &c.gagJaw, 0.0f, 80.0f, "%.0f");
-			Help("When Anatomica makes him gag, his jaw drops a little further and his throat tightens for a moment.");
-			ch |= Slider("Gag: throat tightens", &c.gagSqueeze, 0.0f, 1.0f, "%.2f");
-			ch |= Slider("Gag: how long", &c.gagTime, 0.2f, 3.0f, "%.1f s");   // 1.2.16 (GagTime)
 			ch |= Check("Gags and swallows by themselves", &c.autoGagGulp);
 			Help("DeepFit makes him gag on a fast, deep thrust and swallow when it is held deep. When Anatomica sends its own gags and gulps, those are used instead.");
+			if (c.autoGagGulp && !FindHide()) {   // z91: one-click how often
+				ImGuiMCP::Text("%s", T("How often:"));
+				auto pre = [&](const char* n, float speed, float cool, float hold) { ImGuiMCP::SameLine(); if (ImGuiMCP::SmallButton(T(n))) { c.autoGagSpeed = speed; c.autoGagCooldown = cool; c.autoGulpHold = hold; ch = true; } };
+				pre("Rarely###gagr", 40.0f, 6.0f, 3.0f); pre("Normal###gagn", 25.0f, 3.0f, 1.5f); pre("Often###gago", 14.0f, 1.5f, 0.8f);
+				Help("Rarely: only a hard, fast thrust makes him gag, and only every few seconds. Often: he gags and swallows readily.");
+			}
+			ch |= Slider("Swallow size", &c.gulpSize, 0.0f, 3.0f, "%.1f units");
+			Help("Each gulp runs down his throat as a ripple. 0 = off.");
+			ch |= Slider("Gag: jaw drops", &c.gagJaw, 0.0f, 80.0f, "%.0f");
+			Help("When he gags, his jaw drops a little further and his throat tightens for a moment.");
+			SubFold("More: gag and swallow timing");
+			ch |= Slider("Swallow time", &c.gulpTime, 0.3f, 2.0f, "%.1f s");
+			ch |= Slider("Gag: throat tightens", &c.gagSqueeze, 0.0f, 1.0f, "%.2f");
+			ch |= Slider("Gag: how long", &c.gagTime, 0.2f, 3.0f, "%.1f s");
 			if (c.autoGagGulp) {
 				ch |= Slider("Deep is past the throat's top by", &c.autoDeep, 0.0f, 10.0f, "%.1f units");
 				ch |= Slider("Gag at a thrust of", &c.autoGagSpeed, 5.0f, 80.0f, "%.0f units/s");
 				ch |= Slider("Time between gags", &c.autoGagCooldown, 0.5f, 10.0f, "%.1f s");
 				ch |= Slider("Swallow when held deep for", &c.autoGulpHold, 0.5f, 5.0f, "%.1f s");
 			}
+			EndSubFold();
 			return ch;
 		}
 
@@ -1635,7 +1709,7 @@ namespace DeepFit::Menu
 		{
 			if (DeepFit::Simple().advanced)
 				return false;
-			ImGuiMCP::TextWrapped("%s", T("This page is part of the Advanced settings: every head's own fine-tuning. Most players never need it - the Simple page adjusts every head at once, or one head type."));
+			ImGuiMCP::TextWrapped("%s", T("This page is part of the Advanced settings: every head's own fine-tuning. Most players never need it - the Quick Tuning page adjusts every head at once, or one head type."));
 			if (ImGuiMCP::Button(T("Show the Advanced settings"))) {
 				DeepFit::Simple().advanced = true;
 				DeepFit::SaveSimple();
@@ -1667,14 +1741,24 @@ namespace DeepFit::Menu
 			};
 			ImGuiMCP::SetNextItemWidth(360.0f);
 			const std::string cur = picked < 0 ? std::string(T("All heads")) : label(static_cast<std::size_t>(picked));
+			static char findBuf[64] = "";
 			if (ImGuiMCP::BeginCombo(T("Adjust###simplehead"), cur.c_str())) {
-				if (ImGuiMCP::Selectable(T("All heads"), picked < 0))
+				// z87: a name search over the heads (COR, Argonian, a mod's name...)
+				ImGuiMCP::SetNextItemWidth(300.0f);
+				ImGuiMCP::InputTextWithHint("##simplefind", T("Search heads (e.g. COR, Khajiit, female)..."), findBuf, sizeof(findBuf));
+				const std::string want = FindLower(findBuf);
+				auto matches = [&](std::size_t i) {
+					if (want.empty()) return true;
+					const std::string hay = FindLower((label(i) + " " + heads[i].group + " " + heads[i].type + " " + heads[i].source + " " + heads[i].file).c_str());
+					return hay.find(want) != std::string::npos;
+				};
+				if (want.empty() && ImGuiMCP::Selectable(T("All heads"), picked < 0))
 					g_simpleHead.clear();
 				int gi = 0;
 				for (const auto& group : Heads::Groups()) {
 					std::vector<std::size_t> in;
 					for (std::size_t i = 0; i < heads.size(); ++i)
-						if (!heads[i].hidden && heads[i].group == group)
+						if (!heads[i].hidden && heads[i].group == group && matches(i))
 							in.push_back(i);
 					if (in.empty())
 						continue;
@@ -1687,6 +1771,17 @@ namespace DeepFit::Menu
 					++gi;
 				}
 				ImGuiMCP::EndCombo();
+			}
+			// z87: straight to the head of the character picked in the console (else yours)
+			{
+				const auto sel = DeepFit::GetSelectedNpc();
+				ImGuiMCP::SameLine();
+				if (sel.any && sel.profile >= 0 && sel.profile < static_cast<int>(heads.size())) {
+					if (ImGuiMCP::SmallButton(T("Selected character's head")))
+						g_simpleHead = DeepFit::SimpleKey(heads[sel.profile].file);
+					Help("Picks the head the character you clicked in the console (~) is fitted with, so you adjust exactly that one.");
+				} else
+					ImGuiMCP::TextDisabled("%s", T("(click a character in the console to jump to their head)"));
 			}
 			Help("All heads: one set of sliders for every head. Pick a head (grouped by mod - High Poly Head men, women, Argonian, Khajiit, the game's own heads, COR...) to adjust only that one, as heads are not all the same shape. A head's own sliders multiply with the All heads ones (All 120% x head 90% = 108%). Heads with their own set are marked *.");
 			DeepFit::SimpleSet  tmp;
@@ -1706,7 +1801,7 @@ namespace DeepFit::Menu
 			pct("Upper lip", &k.upper, 0.0f, 200.0f, "How far the upper lip comes down and closes onto the shaft, and how far it can move. Lower = it stays up off it; higher = pressed down onto it. Scales: upper lip close, down, most and onto, lip close most.");
 			pct("Lower lip", &k.lower, 0.0f, 200.0f, "How far the lower lip comes up and closes onto the shaft, and how far it can move. Lower = it hangs open below it; higher = pressed up onto it. Scales: lower lip close, up and most, lip close most.");
 			pct("Corners", &k.corners, 0.0f, 200.0f, "How hard the corners of the mouth close in onto the shaft's sides. Lower = a wider, rounder opening; higher = the corners pulled in tight. Scales: corner close (and its most), rig corner gain.");
-			pct("Opening shape (round - square)", &k.shape, 0.0f, 200.0f, "The shape of the opening round the shaft. Higher = squarer and fuller at the sides (the lower lip's sides come down with the jaw - no V); lower = rounder and narrower. Scales: ring square and spread (lip ring heads), lower lip round, lip round, mouth widening (the game's heads, fitted by their lip bones).");
+			pct("Opening shape (round - square)", &k.shape, 0.0f, 200.0f, "The shape of the opening round the shaft. Higher = squarer and fuller at the sides (the lower lip's sides come down with the jaw - no V); lower = rounder and narrower. Scales: lower lip round, lip round, mouth widening.");
 			pct("Lip fullness", &k.full, 0.0f, 200.0f, "How full and rounded the lips stay while stretched, and how far they turn out round the shaft. Scales: upper and lower lip fullness, lip press, ring roll.");
 			pct("Throat bulge", &k.throat, 0.0f, 200.0f, "How much the throat swells as it goes deep. Scales: throat shape gain and most.");
 			pct("Face reactions", &k.face, 0.0f, 200.0f, "How much his eyes and brows react to depth and gagging. Scales: eyes, brows, gag.");
@@ -1716,6 +1811,21 @@ namespace DeepFit::Menu
 				k = DeepFit::SimpleSet{};
 				ch = true;
 			}
+			// z87: one-click looks - every slider but the mouth opening set together
+			ImGuiMCP::Text("%s", T("Quick looks:"));
+			auto look = [&](const char* name, float v, float shape, const char* help) {
+				ImGuiMCP::SameLine();
+				if (ImGuiMCP::SmallButton(T(name))) {
+					k.upper = k.lower = k.corners = k.full = k.throat = k.face = k.inside = k.motion = v;
+					k.shape = shape;
+					ch = true;
+				}
+				Help(help);
+			};
+			look("Subtle", 0.7f, 0.9f, "Everything a little softer: the lips hug less, less fullness, a smaller throat bulge, calmer face and motion.");
+			look("As tuned", 1.0f, 1.0f, "Every slider (but the opening) back to 100%.");
+			look("Bold", 1.35f, 1.15f, "Everything stronger: lips sealed tight, fuller, a bigger throat bulge, more face reaction and motion.");
+			look("Extreme", 1.8f, 1.3f, "As far as it sensibly goes - for very large partners and exaggerated scenes.");
 			if (picked >= 0) {
 				const auto f = DeepFit::SimpleFor(heads[picked].file);
 				ImGuiMCP::TextDisabled(T("With All heads: opening %.0f%%, upper lip %.0f%%, lower lip %.0f%%, corners %.0f%%, shape %.0f%%, fullness %.0f%%, throat %.0f%%, face %.0f%%, inside %.0f%%, motion %.0f%%"),
@@ -1725,10 +1835,26 @@ namespace DeepFit::Menu
 				if (k.identity()) sk.heads.erase(g_simpleHead);
 				else sk.heads[g_simpleHead] = k;
 			}
+			// z88: whole features on or off, and big partners - for every head
+			ImGuiMCP::SeparatorText(T("Features (every head)"));
+			auto feature = [&](const char* label, bool* off, const char* help) {
+				bool on = !*off;
+				if (ImGuiMCP::Checkbox(T(label), &on)) { *off = !on; ch = true; }
+				Help(help);
+			};
+			feature("Throat bulge", &sk.throatOff, "The throat swelling with the shaft's shape as it goes deep. Off: the throat stays as it is.");
+			feature("Face reactions", &sk.faceOff, "The eyes closing and brows lifting with depth, and the face clenching in a gag.");
+			feature("Sounds", &sk.soundsOff, "Swallows, gags and gasps.");
+			feature("Cheeks fill round a thick shaft", &sk.cheekFillOff, "A very thick partner fills the cheeks and jaw out round it, instead of it and the inside of the mouth showing through them.");
+			{
+				float p = sk.big * 100.0f;
+				if (ImGuiMCP::SliderFloat(T("Very large partners: how far heads stretch"), &p, 50.0f, 200.0f, "%.0f%%")) { sk.big = p / 100.0f; ch = true; }
+				Help("How far a mouth may open and fill out for a very large partner. Lower = it stays natural-looking (some of the shaft may clip through); higher = the jaw opens past its full shape and the cheeks fill further, so nothing shows through. 100% = as tuned. Normal partners are hardly affected.");
+			}
 			ImGuiMCP::Separator();
 			if (ImGuiMCP::Checkbox(T("Show the Advanced settings"), &sk.advanced))
 				ch = true;
-			Help("Off (recommended): this page is all you need. On: the per-head pages (Search, Calibrate, Lips, Mouth, Schlong shaping, Face, Throat, Selected NPC, Testing) for fine-tuning one head at a time. These sliders still scale on top of anything changed there.");
+			Help("Off (recommended): the Quick Tuning page is all you need. On: the per-head pages (Search, Calibrate, Lips, Mouth, Schlong shaping, Face, Throat, Selected NPC, Testing) for fine-tuning one head at a time. These sliders still scale on top of anything changed there.");
 			if (ch)
 				DeepFit::SaveSimple();
 		}
@@ -1749,10 +1875,43 @@ namespace DeepFit::Menu
 			Page(SearchBody);
 		}
 		void __stdcall DrawLips() { if (!AdvancedHidden()) Page(LipsBody); }   // z79: Advanced only
-		void __stdcall DrawMouthPage() { if (!AdvancedHidden()) Page(MouthBody); }
-		void __stdcall DrawFace() { if (!AdvancedHidden()) Page(FaceBody); }
-		void __stdcall DrawThroat() { if (!AdvancedHidden()) Page(ThroatBody); }
-		void __stdcall DrawSounds() { Page(SoundsBody); }
+		// z91: a page's settings that are the same for every head, drawn once (the shared settings, saved to DeepFit.ini)
+		void SharedBlock(bool (*body)(Config&, bool), const char* title, bool open)
+		{
+			if (!ImGuiMCP::CollapsingHeader(T(title), open ? ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen : 0))
+				return;
+			auto& m = Config::get();
+			ImGuiMCP::PushID(title);
+			g_sharedBody = true;
+			if (Body(body, m, false, "Every head"))
+				m.save();
+			g_sharedBody = false;
+			ImGuiMCP::PopID();
+			ImGuiMCP::Spacing();
+		}
+		void __stdcall DrawMouthPage()
+		{
+			if (AdvancedHidden()) return;
+			SharedBlock(MouthBody, "Every head: after he pulls out", false);
+			Page(MouthBody);
+		}
+		void __stdcall DrawFace()
+		{
+			if (AdvancedHidden()) return;
+			ImGuiMCP::TextWrapped("%s", T("His face's reactions are the same for every head - set once here."));
+			SharedBlock(FaceBody, "Every head###faceshared", true);
+		}
+		void __stdcall DrawThroat()
+		{
+			if (AdvancedHidden()) return;
+			SharedBlock(ThroatBody, "Every head: extra push, swallows and gags", true);
+			Page(ThroatBody);
+		}
+		void __stdcall DrawSounds()
+		{
+			ImGuiMCP::TextWrapped("%s", T("The sounds are the same for every head - set once here."));
+			SharedBlock(SoundsBody, "Every head###soundshared", true);
+		}
 
 		// 0.6.9p: each beard with a Hide / Show button - that beard only (and its extra parts), on that character only
 		// 1.2.5: hidden in scenes only, or all the time
@@ -1854,6 +2013,17 @@ namespace DeepFit::Menu
 			ch |= Check("Finish in his mouth", &c.finishOn);
 			Help("When the man whose shaft is in his mouth comes (OStim's orgasm event, or DeepFit_Finish from another mod - Anatomica sends it with the amount), his face shows it: in his throat he swallows it down with a run of gulps; in his mouth his cheeks fill out, and once the shaft is out he swallows, spits it out or shows it first.");
 			if (c.finishOn) {
+				{   // z91: one-click styles (the sliders below still fine-tune them)
+					ImGuiMCP::Text("%s", T("Style:"));
+					auto pre = [&](const char* n, float spit, float show, float choke, bool gulps) {
+						ImGuiMCP::SameLine();
+						if (ImGuiMCP::SmallButton(T(n))) { c.finishSpitChance = spit; c.finishShowChance = show; c.finishChoke = choke; c.finishGulps = gulps; ch = true; }
+					};
+					pre("Swallows it all", 0.0f, 0.15f, 0.3f, true);
+					pre("Mixed", 0.25f, 0.3f, 0.8f, true);
+					pre("Messy", 0.5f, 0.35f, 1.4f, true);
+					Help("Swallows it all: rarely spits, rarely chokes. Mixed: sometimes spits it out or shows it first. Messy: often spits or chokes on it.");
+				}
 				ch |= Check("He swallows it", &c.finishGulps);
 				ch |= Slider("Cheeks puff out", &c.finishPuff, 0.0f, 2.0f, "%.2f units");
 				ch |= Slider("Chance he spits it out", &c.finishSpitChance, 0.0f, 1.0f, "%.2f");
@@ -2317,10 +2487,7 @@ namespace DeepFit::Menu
 				}
 				Help("Moves his teeth down and back so they sit clear of the shaft, only in scenes - with his jaw as his lips open, or fully the whole scene.");
 			}
-			ch |= Check("His face reacts", &c.faceReact);
-			Help("His eyes close and his brows lift the deeper it goes; in a gag his eyes clench and his brows knit.");
-			ch |= Check("Gags and swallows by itself", &c.autoGagGulp);
-			Help("DeepFit's own gags and swallows (Anatomica's come first).");
+			// (z91: face reactions and gags / swallows are set once for every head now - the Face and Throat pages)
 			if (ch)
 				c.save();
 			// every page's settings for this head
@@ -2831,7 +2998,7 @@ namespace DeepFit::Menu
 		}
 		// 0.4.4: a page each, in this order
 		SKSEMenuFramework::SetSection("DeepFit");
-		SKSEMenuFramework::AddSectionItem("Simple", DrawSimple);   // z79: first - one set of sliders for every head
+		SKSEMenuFramework::AddSectionItem("Quick Tuning", DrawSimple);   // z79: first - one set of sliders for every head (z87: was "Simple")
 		SKSEMenuFramework::AddSectionItem("Search", DrawSearch);   // z69
 		SKSEMenuFramework::AddSectionItem("Calibrate", DrawCalibrate);   // 1.2.15 (1.2.16: the first page)
 		SKSEMenuFramework::AddSectionItem("Lips", DrawLips);
