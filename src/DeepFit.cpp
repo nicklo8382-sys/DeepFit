@@ -4707,6 +4707,25 @@ namespace
 			const float wantF = (DeepFit::MouthNow() && inMouth) ? std::clamp(100.0f * in / 3.0f, 0.0f, 100.0f) : 0.0f;   // (in: the two corners' pull, averaged; the shape is 3 units at 100)
 			r.morph[kCornerFollow] += (wantF - r.morph[kCornerFollow]) * (1.0f - std::exp(-delta * 8.0f));
 		}
+		// z94: no V or peak in a lip - each lip's middle never closes further onto the shaft than its sides by more than 0.6
+		// units (the middle takes the pull-downs / push-ups in full and the sides only part, and strong settings drew the
+		// upper lip's middle down into a point and dragged the lower lip's middle up into a flap)
+		if (DeepFit::MouthNow() && inMouth) {
+			int ul = -1, ur = -1, bl = -1, br = -1;
+			for (int i = 0; i < r.nspecs(); ++i) {
+				const auto& n = r.specs[i].name;
+				if (n == "Upper Lip Left") ul = i; else if (n == "Upper Lip Right") ur = i;
+				else if (n == "Bottom Lip Left") bl = i; else if (n == "Bottom Lip Right") br = i;
+			}
+			constexpr float kMaxDip = 0.6f;
+			auto guard = [&](int c, int a, int b) {
+				if (c < 0 || a < 0 || b < 0 || !r.bones[c].valid || !r.bones[a].valid || !r.bones[b].valid) return;
+				const float side = std::min(target[a], target[b]);
+				if (target[c] < side - kMaxDip) target[c] = side - kMaxDip;   // (closing onto the shaft is below 0)
+			};
+			guard(kUpperCenter, ul, ur);
+			guard(kBottomCenter, bl, br);
+		}
 		// 0.5.4: the tongue (DeepFit's mouths): pushed down as far as the shaft's underside is below its top, between the
 		// middle and the front of the lower jaw
 		r.tongueWant = 0.0f;
@@ -13018,6 +13037,22 @@ namespace
 			}
 			s.profile = Heads::Find(race, s.headMesh, s.female);
 		}
+		// z95: your own head's profile too (Quick Tuning: you picked, or nobody picked) - found the same way
+		if (auto* me = PlayerCharacter::GetSingleton()) {
+			std::string race, mesh;
+			bool        fem = false;
+			if (auto* rc = me->GetRace(); rc && rc->GetFormEditorID())
+				race = rc->GetFormEditorID();
+			if (auto* base = me->GetActorBase()) {
+				fem = base->GetSex() == SEX::kFemale;
+				if (auto* hp = base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace); hp && hp->GetModel()) {
+					mesh = hp->GetModel();
+					if (hp->flags.any(BGSHeadPart::Flag::kFemale) && !hp->flags.any(BGSHeadPart::Flag::kMale))
+						fem = true;
+				}
+			}
+			s.myProfile = Heads::Find(race, mesh, fem);
+		}
 		std::lock_guard lk(g_selLock);
 		g_sel = s;
 	}
@@ -16390,7 +16425,18 @@ void DeepFit::OnFrame(float delta)
 				if (auto* base = recv->GetActorBase())
 					if (auto* hp = base->GetCurrentHeadPartByType(BGSHeadPart::HeadPartType::kFace); hp && hp->GetModel())
 						mesh = hp->GetModel();
-				logs::info("DeepFit: {:08X} ({}) race {} head {} - no mouth bones DeepFit can fit", recv->GetFormID(), recv->GetDisplayFullName(), race, mesh);
+				// z92: a head profile that covers him but has neither mouth bones nor DeepFit's rig (added by hand for a head
+				// DeepFit can rig - COR's, say): it keeps him from getting the rig. Said what to do.
+				std::string why;
+				{
+					const auto& hp = Heads::All();
+					const int pi = Heads::Find(race, mesh, recv->GetActorBase() && recv->GetActorBase()->GetSex() == RE::SEX::kFemale);
+					if (pi >= 0 && pi < static_cast<int>(hp.size()) && hp[pi].bones.empty() && hp[pi].rig.empty() && hp[pi].rigTri.empty())
+						why = std::format(" - its head profile \"{}\" ({}) has no mouth bones and no rig: delete that profile (Lips page > Custom heads > Delete) and "
+						                  "restart the game - DeepFit then makes this head's rig itself if it can (COR's heads, High Poly Head copies)",
+						                  hp[pi].name, std::filesystem::path(hp[pi].file).filename().string());
+				}
+				logs::info("DeepFit: {:08X} ({}) race {} head {} - no mouth bones DeepFit can fit{}", recv->GetFormID(), recv->GetDisplayFullName(), race, mesh, why);
 			}
 			continue;
 		}

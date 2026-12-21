@@ -1772,16 +1772,51 @@ namespace DeepFit::Menu
 				}
 				ImGuiMCP::EndCombo();
 			}
-			// z87: straight to the head of the character picked in the console (else yours)
+			// z87: straight to the head of the character picked in the console - z95: else (or you picked) your own head
 			{
 				const auto sel = DeepFit::GetSelectedNpc();
-				ImGuiMCP::SameLine();
-				if (sel.any && sel.profile >= 0 && sel.profile < static_cast<int>(heads.size())) {
-					if (ImGuiMCP::SmallButton(T("Selected character's head")))
+				const int  n = static_cast<int>(heads.size());
+				const bool npcHead = sel.profile >= 0 && sel.profile < n;
+				const bool myHead = sel.myProfile >= 0 && sel.myProfile < n;
+				if (npcHead) {
+					ImGuiMCP::SameLine();
+					const std::string b = std::string(T("Selected character's head")) + " (" + sel.name + ")###selhead";
+					if (ImGuiMCP::SmallButton(b.c_str()))
 						g_simpleHead = DeepFit::SimpleKey(heads[sel.profile].file);
 					Help("Picks the head the character you clicked in the console (~) is fitted with, so you adjust exactly that one.");
-				} else
-					ImGuiMCP::TextDisabled("%s", T("(click a character in the console to jump to their head)"));
+				}
+				if (myHead && !(npcHead && sel.myProfile == sel.profile)) {
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::SmallButton(T("Your head###myhead")))
+						g_simpleHead = DeepFit::SimpleKey(heads[sel.myProfile].file);
+					Help("Picks the head your own character is fitted with.");
+				}
+				if (!npcHead) {
+					if (sel.any && sel.why.find("That is you") == std::string::npos && sel.why.find("not a character") == std::string::npos)
+						ImGuiMCP::TextDisabled("%s", (sel.name + ": " + T("no head profile found for this character (it uses the fallback)")).c_str());
+					else if (!sel.any)
+						ImGuiMCP::TextDisabled("%s", T("(click a character in the console (~) to jump to their head)"));
+				}
+			}
+			// z94: fit a head to its own shape (the Calibrate page's head step, with its reach and closing settings too)
+			{
+				static int fitAsk = 0;
+				if (fitAsk == 0) {
+					if (ImGuiMCP::SmallButton(T("Fit this character's head automatically")))
+						fitAsk = 1;
+					Help("Measures the head of the character picked in the console (else yours) - where its lips are and how far its own jaw, lip and corner shapes move them - and sets that head's base settings from it, reach and closing included. The sliders and quick looks here then scale a head that fits. Undo is on the Calibrate page.");
+				} else {
+					ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.75f, 0.3f, 1.0f }, "%s", DeepFit::CalibrationTargetText().c_str());
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::SmallButton(T("Yes, fit it"))) {
+						DeepFit::RequestHeadCalibration(true, false, false);
+						fitAsk = 0;
+					}
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::SmallButton(T("No###fitno"))) fitAsk = 0;
+				}
+				if (const std::string st = DeepFit::HeadCalibrationStatus(); !st.empty())
+					ImGuiMCP::TextDisabled("%s", st.c_str());
 			}
 			Help("All heads: one set of sliders for every head. Pick a head (grouped by mod - High Poly Head men, women, Argonian, Khajiit, the game's own heads, COR...) to adjust only that one, as heads are not all the same shape. A head's own sliders multiply with the All heads ones (All 120% x head 90% = 108%). Heads with their own set are marked *.");
 			DeepFit::SimpleSet  tmp;
@@ -1839,7 +1874,10 @@ namespace DeepFit::Menu
 			ImGuiMCP::SeparatorText(T("Features (every head)"));
 			auto feature = [&](const char* label, bool* off, const char* help) {
 				bool on = !*off;
-				if (ImGuiMCP::Checkbox(T(label), &on)) { *off = !on; ch = true; }
+				// (z93: an id of its own - "Throat bulge" and "Face reactions" are also slider names above, and the same id
+				// made a click on the box drag the slider)
+				const std::string id = std::string(T(label)) + "###feat_" + label;
+				if (ImGuiMCP::Checkbox(id.c_str(), &on)) { *off = !on; ch = true; }
 				Help(help);
 			};
 			feature("Throat bulge", &sk.throatOff, "The throat swelling with the shaft's shape as it goes deep. Off: the throat stays as it is.");
