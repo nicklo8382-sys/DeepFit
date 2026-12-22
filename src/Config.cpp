@@ -88,6 +88,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 
 		if (k == "Enabled") bl(enabled);
 		else if (k == "DebugLog") bl(debugLog);
+		else if (k == "TimingLog") bl(timingLog);
 		else if (k == "MaxPartnerDistance") fl(maxPartnerDistance);
 		else if (k == "SmoothSpeed") fl(smoothSpeed);
 		else if (k == "CacheRefreshSeconds") fl(cacheRefreshSeconds);
@@ -430,7 +431,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 	auto c3 = [](const float* c) { char b[64]; std::snprintf(b, sizeof(b), "%.3f, %.3f, %.3f", c[0], c[1], c[2]); return std::string(b); };
 	auto m4 = [](const int* m) { return std::format("{}, {}, {}, {}, {}", m[0], m[1], m[2], m[3], m[4]); };
 	kv = {
-		{ "Enabled", b2(enabled) }, { "DebugLog", b2(debugLog) },
+		{ "Enabled", b2(enabled) }, { "DebugLog", b2(debugLog) }, { "TimingLog", b2(timingLog) },
 		{ "BeardFollow", b2(beardFollow) }, { "BeardBones", b2(beardBones) }, { "BeardStrength", f2(beardStrength) }, { "BeardReach", f2(beardReach) }, { "BeardShave", b2(beardShave) },
 		{ "LipMargin", f2(lipMargin) }, { "UpperLipMax", f2(upperLipMax) }, { "LowerLipMax", f2(lowerLipMax) }, { "CornerMax", f2(cornerMax) },
 		{ "Stretch", f2(stretch) }, { "MinOpen", f2(minOpen) }, { "MinCorner", f2(minCorner) },
@@ -625,7 +626,7 @@ std::string Config::defaultsFile(const std::string& a_own)
 void Config::resetDefaults()
 {
 	const int  key = megaKey, mods = megaKeyMods;
-	const bool dbg = debugLog;
+	const bool dbg = debugLog, tim = timingLog;
 	const std::string races = raceStrength;
 	const bool        fem = isFemale;
 	if (fem || !ownFile.empty()) {   // 0.4.4: the women's set (0.4.6: or a head profile's): the per-head settings back to as installed, the shared ones kept
@@ -670,5 +671,6 @@ void Config::resetDefaults()
 	megaKey = key;
 	megaKeyMods = mods;
 	debugLog = dbg;
+	timingLog = tim;
 	save();
 }

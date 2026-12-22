@@ -27,6 +27,7 @@ struct Config
 	// general
 	bool  enabled = true;
 	bool  debugLog = false;
+	bool  timingLog = false;   // z99: once a minute, what each part of DeepFit's frame took (for finding what is slow on a setup)
 	float maxPartnerDistance = 150.0f;  // units between receiver head and partner pelvis before we bother
 	float smoothSpeed = 25.0f;          // 1/s, how fast bones chase their target
 	float cacheRefreshSeconds = 2.0f;   // how often shaft vertex caches are rebuilt

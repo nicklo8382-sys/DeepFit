@@ -2787,6 +2787,8 @@ namespace DeepFit::Menu
 				}
 				ch |= Check("Debug log", &c.debugLog);
 				Help("Writes what DeepFit does to DeepFit.log (SKSE logs folder) - for finding problems.");
+				ch |= Check("What each part takes (timing in the log)", &c.timingLog);
+				Help("Adds a few lines to DeepFit.log once a minute: how long each part of DeepFit's work took each frame (on average and in the slowest frame), how many mouths it fitted, and the setup it ran on. Costs next to nothing. Turn it on and send the log if DeepFit seems slow on your game - it shows which part to look at.");
 				ImGuiMCP::Spacing();
 			}
 			if (ImGuiMCP::CollapsingHeader(T("While his mouth is full"), ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen)) {

@@ -353,6 +353,7 @@ namespace
 		bool                  mawJawNodeFromMesh = false;
 		float                 jawHold = 0.0f;       // z36: the jaw's drop, held near its widest through a stroke
 		double                jawHoldAt = -1.0;
+		float                 headLow = 0.0f;       // z98: how far above (+) or below (-) his mouth's middle the shaft runs (eased)
 		float                 headThick = 0.0f;     // z36: the shaft's height at his lips for the head's chin-up, held the same way   // z33: the nodes' places from the lining's own vertices
 		NiPoint3              ringJawN[3];         // 1.2.16z: each jaw node's move with the ring - his face's jaw shape where that node sits              // 1.2.16z: each of the maw lining's vertices - how much of it his jaw nodes carry (its skin)   // 1.2.16z: when it was last looked whether DeepFit's maw has been put on him since his ring was made
 		int                   ringTries = 0;
@@ -9392,7 +9393,7 @@ namespace
 				// read it as drawn and added the miss to the turn it had: on frames the game had posed him again the turn
 				// was counted twice, and it crept up to the limit (45 degrees, his face pushed off the shaft) and jittered)
 				const NiMatrix3& S = spine->world.rotate;
-				NiPoint3 Y = r.fy, X = r.fx, C = r.mouthC;
+				NiPoint3 Y = r.fy, X = r.fx, Z = r.fz, C = r.mouthC;
 				float    heldDeg = 0.0f;
 				std::unique_lock hwl(g_headWriteLock);
 				if (auto wit = g_headWrite.find(recv->GetFormID()); wit != g_headWrite.end() && wit->second.haveH &&
@@ -9404,6 +9405,7 @@ namespace
 						const NiPoint3  pivot = neck->world.translate;
 						Y = Ri * Y;
 						X = Ri * X;
+						Z = Ri * Z;
 						C = pivot + Ri * (C - pivot);
 						heldDeg = ang * 57.29578f;
 					}
@@ -9412,6 +9414,8 @@ namespace
 				// line back to its base: an Argonian's long snout read 65-90 degrees off that way, and his head was dragged
 				// down to the limit and set at a wrong angle
 				NiPoint3 B = wP(*p, p->chain.front().get()).translate;
+				NiPoint3 segA{}, segB{};   // z98: (the piece of the shaft at his lips - where it passes through his mouth)
+				bool     haveSeg = false;
 				{
 					float best = 1e9f;
 					int   bi = -1;
@@ -9427,6 +9431,7 @@ namespace
 					}
 					if (bi >= 0) {   // a point back along that piece's line, as far as the base is
 						const NiPoint3 a = wP(*p, p->chain[bi].get()).translate, b = wP(*p, p->chain[bi + 1].get()).translate;
+						segA = a; segB = b; haveSeg = true;
 						B = C + norm(a - b) * std::max(len(B - C), 6.0f);
 					}
 				}
@@ -9476,9 +9481,22 @@ namespace
 						r.headThick = r.lastH >= r.headThick ? r.headThick + (r.lastH - r.headThick) * std::min(1.0f, dt * 4.0f)
 						                                     : r.headThick + (r.lastH - r.headThick) * std::min(1.0f, dt * 0.4f);
 						const float thick = std::max(0.0f, r.headThick - 4.0f);
-						const float lift = std::clamp(cfg.headAimLipLift, 0.0f, 15.0f) + std::clamp(cfg.headAimThickLift, 0.0f, 10.0f) * thick;
-						if (lift > 0.0f)
-							t = t + X * (std::min(lift, 25.0f) * 0.01745329f);
+						float lift = std::clamp(cfg.headAimLipLift, 0.0f, 15.0f) + std::clamp(cfg.headAimThickLift, 0.0f, 10.0f) * thick;
+						// z98: only while the shaft rides high in his mouth. Where a scene has it low (through his lower lip - a
+						// horse in the hay scene ran 2-3 units under his mouth's middle) the chin-up lifted his mouth further off
+						// it, his lower lip was pushed out round it and his mouth spread wide at the corners. There: no lift,
+						// and his chin tipped down a little (up to 8 degrees) to bring his mouth onto it
+						if (haveSeg) {
+							const NiPoint3 ab = segB - segA;
+							const float    l2 = ab.Dot(ab);
+							const float    tt = l2 > 1e-6f ? std::clamp((mid - segA).Dot(ab) / l2, 0.0f, 1.0f) : 0.0f;
+							const float    up = dot(segA + ab * tt - mid, Z);   // (+ above his mouth's middle, - below)
+							r.headLow += (up - r.headLow) * std::min(1.0f, dt * 2.0f);   // (eased - not stroke by stroke)
+							lift *= std::clamp((r.headLow + 1.0f) / 1.5f, 0.0f, 1.0f);
+							if (r.headLow < -1.0f) lift -= std::min((-r.headLow - 1.0f) * 4.0f, 8.0f);
+						}
+						if (std::fabs(lift) > 0.0f)
+							t = t + X * (std::clamp(lift, -8.0f, 25.0f) * 0.01745329f);
 					}
 					const float mx = std::clamp(cfg.headAimMaxDeg, 0.0f, 90.0f) * 0.01745329f, lt = len(t);
 					if (lt > mx && lt > 1e-5f)
@@ -9874,7 +9892,10 @@ namespace
 		std::vector<GumLink>               gums;
 		int                                gumMoved = 0;
 		std::vector<float>                 binExcS;   // z54
-		std::vector<float>                 lipRestR, lipOpenS;   // z97: his lips' own distance from his mouth's middle (round it), and how far open they are now (eased)
+		std::vector<float>                 lipRestR, lipOpenS;
+		bool                               selBad = false;   // z98: his face read mid-rebuild (a handful of his lips found) - read again shortly
+		double                             selAt = 0.0;
+		int                                selTries = 0;   // z97: his lips' own distance from his mouth's middle (round it), and how far open they are now (eased)
 		// z57: the inside of his mouth attached - its rim to his lips as drawn, its gums to their teeth, its deep part on its bones,
 		// everything between spread smoothly from those (one rule for all of it, in place of the shapes, weld and spreading)
 		std::vector<NiPoint3>              mawRest;     // (its own vertices as made - on its bones alone)
@@ -10234,6 +10255,20 @@ namespace
 		}
 		if (Config::get().debugLog)
 			logs::info("DeepFit: shaft wrap - his face: {} points of his lower lip's red go with its line onto the shaft", redN);
+		// z98: read while his face was being rebuilt (SMP renaming his head's bones, FaceGen redoing it) only a handful of his lips
+		// came out (5 on the line, not 189) and nothing was gripped or pushed - his cheeks never moved for the whole scene. Kept
+		// against the best read of this head; a poor one is read again half a second later (a few times)
+		{
+			static std::mutex                           bestMx;
+			static std::unordered_map<std::string, int> bestOn;
+			std::lock_guard                             lk(bestMx);
+			int&                                        best = bestOn[r.beardHead.tri];
+			best = std::max(best, onLine);
+			w.selBad = (best >= 30 && onLine < best * 0.4f) || (best < 30 && onLine < 15 && haveLm);
+			w.selAt = g_clock;
+			if (w.selBad)
+				logs::info("DeepFit: shaft wrap - his face read badly ({} of his lips' line found, {} before) - read again shortly", onLine, best);
+		}
 		if (Config::get().debugLog)
 			logs::info("DeepFit: shaft wrap - his face ({}): {} vertices within {:.1f} of his mouth watched, {} along his lips' meeting line (within {:.2f} of it), {} his mouth's lining (not pushed){} (skin read {})",
 				r.beardHead.tri, w.sel.size(), c.wrapReach, onLine, lineBand, lining, haveLm ? (lmKept ? " - his lip points as found before" : "") : " - his lip points were not found, so nothing is gripped", local ? "by part" : "as one list");
@@ -10619,7 +10654,10 @@ namespace
 		}
 		auto& w = g_wrap[id];
 		g_wrapCount = static_cast<int>(g_wrap.size());
-		if (w.geo.get() != r.beardHead.geo.get() || std::fabs(w.selReach - c.wrapReach) > 0.01f) {
+		const bool again = w.selBad && w.selTries < 10 && g_clock - w.selAt > 0.5;   // z98
+		if (w.geo.get() != r.beardHead.geo.get()) w.selTries = 0;
+		if (w.geo.get() != r.beardHead.geo.get() || std::fabs(w.selReach - c.wrapReach) > 0.01f || again) {
+			if (again) ++w.selTries;
 			wrapRestore(w);
 			w.geo = r.beardHead.geo;
 			w.sel.clear();
@@ -10668,8 +10706,68 @@ namespace
 	}
 
 	// the pass itself: as his face's update ends
+	// z99: what each part of DeepFit's frame takes (the General page's "What each part takes") - once a minute in the log
+	namespace Prof {
+		enum S { Start, Maw, Gather, Idle, Find, Solve, Send, Aim, WrapPub, Effects, Shapes, Rig, Beards, Tail, Wrap, N };
+		const char* const kName[N] = { "menu requests and beard hiding", "maws (yours, NPCs', the selected one)", "finding who is loaded",
+			"mouths not in a scene (kept rigged, beards)", "finding the shaft", "fitting the mouth (jaw, lips, corners)", "sending the shapes",
+			"head aim", "shaft wrap set-up (reading his face)", "sounds, drool, finish, belly, chest", "teeth, brows, lip and ring shapes",
+			"mouth rig", "beards", "the rest", "shaft wrap (his face pushed round it, in his face's update)" };
+		std::array<double, N> us{}, frame{}, most{};
+		long frames = 0, recvs = 0, wraps = 0, actors = 0;
+		double from = -1.0;
+		std::mutex mx;
+		inline bool On() { return Config::get().timingLog; }
+		inline void Add(int s, double v) { std::lock_guard lk(mx); us[s] += v; frame[s] += v; }
+		struct Lap {
+			bool on; std::chrono::steady_clock::time_point t; int cur;
+			explicit Lap(int c) : on(On()), cur(c) { if (on) t = std::chrono::steady_clock::now(); }
+			void mark(int n) {
+				if (!on) return;
+				const auto x = std::chrono::steady_clock::now();
+				Add(cur, std::chrono::duration<double, std::micro>(x - t).count());
+				t = x; cur = n;
+			}
+			~Lap() { if (on) Add(cur, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count()); }
+		};
+		void EndFrame(std::size_t nAct) {
+			if (!On()) return;
+			std::lock_guard lk(mx);
+			for (int i = 0; i < N; ++i) { most[i] = std::max(most[i], frame[i]); frame[i] = 0.0; }
+			++frames; actors += static_cast<long>(nAct);
+			if (from < 0.0) from = g_clock;
+			if (g_clock - from < 60.0) return;
+			const double f = static_cast<double>(std::max(frames, 1L));
+			double total = 0.0;
+			for (int i = 0; i < N; ++i) total += us[i];
+			auto part = [&](int a, int b) {
+				std::string o;
+				for (int i = a; i <= b; ++i) {
+					if (us[i] / f < 1.0 && most[i] < 5.0) continue;   // (under a microsecond a frame: left out)
+					o += std::format("{}{} {:.3f} ms ({:.2f} at most)", o.empty() ? "" : ", ", kName[i], us[i] / f / 1000.0, most[i] / 1000.0);
+				}
+				return o.empty() ? std::string("-") : o;
+			};
+			const auto& c = Config::get();
+			logs::info("DeepFit timing (last {:.0f} s, {} frames): {:.3f} ms a frame on average, all parts together | {:.1f} actors looked at, {:.2f} mouths fitted a frame, {:.2f} shaft wraps a frame",
+				g_clock - from, frames, total / f / 1000.0, static_cast<double>(actors) / f, static_cast<double>(recvs) / f, static_cast<double>(wraps) / f);
+			logs::info("DeepFit timing - every frame: {}", part(Start, Idle));
+			logs::info("DeepFit timing - each mouth in a scene: {}", part(Find, Tail));
+			logs::info("DeepFit timing - in his face's update: {}", part(Wrap, Wrap));
+			logs::info("DeepFit timing - setup: shaft wrap {} | head aim {} | maw {} (NPCs {}) | beards follow {} | scenes only {} | far update past {:.0f}",
+				c.wrapOn ? "on" : "off", c.headAim ? "on" : "off", c.mawOn ? "on" : "off", c.npcMaws ? "on" : "off", c.beardFollow ? "on" : "off",
+				c.sceneOnly ? "yes" : "no", c.farUpdate);
+			us.fill(0.0); most.fill(0.0); frames = recvs = wraps = actors = 0; from = g_clock;
+		}
+	}
+
 	void wrapPass(BSFaceGenNiNode* n)
 	{
+		// z99: (timed as a whole - every way out)
+		struct WrapT {
+			bool on = Prof::On(); std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
+			~WrapT() { if (on) { Prof::Add(Prof::Wrap, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count()); std::lock_guard lk(Prof::mx); ++Prof::wraps; } }
+		} wrapT;
 		TESObjectREFR* ref = nullptr;
 		for (NiAVObject* o = n; o && !ref; o = o->parent)
 			ref = o->GetUserData();
@@ -11439,6 +11537,32 @@ namespace
 				}
 			}
 			want.swap(sm2);
+		}
+		// z99: his chin keeps its round shape - below his lower lip and towards the middle, the moves above (the lower lip pushed
+		// out round a thick shaft and smoothed into what is next to it, his jaw swelled over the inside of his mouth, his cheeks
+		// following his lips) are let through only in part. All of them together pulled his chin forward into a ridge (a duck's bill)
+		if (w.headNode && nS) {
+			const NiTransform& Hh = w.headNode->world;
+			const NiPoint3     C = Hh * w.mouthLocal;
+			const NiPoint3     f = norm(Hh.rotate * w.fwdLocal), u0 = norm(Hh.rotate * w.upLocal);
+			const NiPoint3     rg = norm(NiPoint3(f.y * u0.z - f.z * u0.y, f.z * u0.x - f.x * u0.z, f.x * u0.y - f.y * u0.x));
+			const NiPoint3     u = norm(NiPoint3(rg.y * f.z - rg.z * f.y, rg.z * f.x - rg.x * f.z, rg.x * f.y - rg.y * f.x));
+			float zLow = 1e9f;   // his lower lip's line at its middle (as the game has his face)
+			for (std::size_t k = 0; k < nS; ++k) {
+				if (!okA[k] || w.sel[k].dLine > 0.45f) continue;
+				const NiPoint3 dd = Xw[k] - C;
+				if (std::fabs(dot(dd, rg)) < 1.2f) zLow = std::min(zLow, dot(dd, u));
+			}
+			if (zLow < 1e8f)
+				for (std::size_t k = 0; k < nS; ++k) {
+					if (!okA[k] || w.sel[k].dLine <= 0.45f) continue;   // (his lips themselves move as they did)
+					const NiPoint3 dd = Xw[k] - C;
+					const float below = zLow - dot(dd, u);              // (how far under his lower lip)
+					const float x = std::fabs(dot(dd, rg));
+					const float tb = std::clamp((below - 0.6f) / 1.2f, 0.0f, 1.0f), tx = std::clamp(1.0f - (x - 1.5f) / 2.0f, 0.0f, 1.0f);
+					const float chin = tb * tb * (3.0f - 2.0f * tb) * tx;
+					if (chin > 0.0f) want[k] = want[k] * (1.0f - 0.8f * chin);
+				}
 		}
 		for (std::size_t k = 0; k < nS; ++k) {
 			auto& s = w.sel[k];
@@ -16303,6 +16427,7 @@ void DeepFit::SetBeardHidden(const std::string& a_faceKey, const std::string& a_
 
 void DeepFit::OnFrame(float delta)
 {
+	Prof::Lap lap(Prof::Start);   // z99
 	hiddenBeardPass();
 	if (g_beardHandOver.exchange(false)) {   // 0.6.4: the Beards page's button - his beards made again and all handed to MFEE
 		if (auto* pc = RE::PlayerCharacter::GetSingleton()) {
@@ -16430,12 +16555,14 @@ void DeepFit::OnFrame(float delta)
 		askTng();
 	}   // 0.4.0: TNG's sizes (again when the test page asks)
 
+	lap.mark(Prof::Maw);
 	if (!g_gameLoading.load()) {   // 0.6.9c: not while a save loads
 		updateMaw();   // 0.6.5
 		updateNpcMaws();   // 0.6.8
 		updateSelectedNpc();   // 0.6.9k
 	}
 	// collect loaded actors
+	lap.mark(Prof::Gather);
 	std::vector<Actor*> actors;
 	if (auto* pc = PlayerCharacter::GetSingleton())
 		actors.push_back(pc);
@@ -16466,6 +16593,7 @@ void DeepFit::OnFrame(float delta)
 
 	int nRecv = 0, nShaft = 0;
 	for (auto* recv : actors) {
+		lap.mark(Prof::Idle);
 		if (cfg.malesOnly) {   // 0.3.7: only men's mouths (a woman's SMP Head is left to its own physics and PPA)
 			auto* base = recv->GetActorBase();
 			if (!base || base->GetSex() != SEX::kMale) {
@@ -16499,6 +16627,8 @@ void DeepFit::OnFrame(float delta)
 			}
 			continue;
 		}
+		lap.mark(Prof::Find);
+		if (lap.on) { std::lock_guard pl(Prof::mx); ++Prof::recvs; }
 		auto* r = getReceiver(recv, delta);
 		if (!r) {
 			// 0.5.5: once a minute, who has no mouth DeepFit can fit and why (race, face mesh) - not only the player
@@ -16592,18 +16722,23 @@ void DeepFit::OnFrame(float delta)
 				step = r->farAcc;
 			}
 		r->farAcc = 0.0f;
+		lap.mark(Prof::Solve);
 		if (g_preview.on && recv->IsPlayerRef())
 			solve(*r, shaft, step, true);   // 0.4.0: the test page
 		else if (shaft.empty())
 			relax(*r, step);
 		else
 			solve(*r, shaft, step);
+		lap.mark(Prof::Send);
 		sendMouth(*r, delta);
 		turnJaw(*r);   // 0.5.5
+		lap.mark(Prof::Aim);
 		headAimFor(*r, recv, mainP, shaft, step, g_preview.on && recv->IsPlayerRef());   // 1.2.16
+		lap.mark(Prof::WrapPub);
 		if (mainP)   // z43: the shaft wrap's tube, learned from his shaft's mesh, and handed to the pass at his face's update
 			learnTube(*mainP);
 		wrapPublish(*r, recv, mainP, !shaft.empty() && !(g_preview.on && recv->IsPlayerRef()));
+		lap.mark(Prof::Effects);
 		headTurnNow(recv);   // z32: also here, at the frame's start - a frame the animation update skipped kept the turn (it flickered without)
 		soundsFor(*r, recv);   // 0.4.4
 		if (!shaft.empty()) {   // 0.6.9i: the shaft's point nearest his lips (its tip once it is out)
@@ -16720,6 +16855,7 @@ void DeepFit::OnFrame(float delta)
 			std::lock_guard lk(g_mouthFrameLock);
 			g_mouthFrames[recv->GetFormID()] = m;
 		}
+		lap.mark(Prof::Shapes);
 		updateTeeth(*r, recv, delta);
 		hideTeeth(*r, recv, delta);
 		hideBrows(*r, recv, delta);   // 1.2.14
@@ -16742,8 +16878,11 @@ void DeepFit::OnFrame(float delta)
 			std::lock_guard lk(g_kindLock);   // (the last scene's kind not read back next time)
 			g_kindOf.erase(recv->GetFormID());
 		}
+		lap.mark(Prof::Rig);
 		rigMouth(*r, recv, delta);   // 0.5.4
+		lap.mark(Prof::Beards);
 		beardsFor(*r, recv, delta);   // 0.5.0
+		lap.mark(Prof::Tail);
 		if (recv->IsPlayerRef())
 			updateTestShaft(*r);   // 0.4.0: the test schlong, shown
 		if (r->full && main && mainP) {   // 0.4.0: what the menu shows
@@ -16764,6 +16903,7 @@ void DeepFit::OnFrame(float delta)
 			g_status.at = g_clock;
 		}
 	}
+	lap.mark(Prof::Tail);
 	static float heartbeat = 0.0f;
 	heartbeat += delta;
 	if (cfg.debugLog && heartbeat > 5.0f) {
@@ -16780,6 +16920,8 @@ void DeepFit::OnFrame(float delta)
 	}
 	if (g_logTimer > 1.0f)
 		g_logTimer = 0.0f;
+	lap.mark(Prof::Tail);
+	Prof::EndFrame(actors.size());   // z99
 }
 
 void DeepFit::CaptureKey(bool a_on) { g_capture = a_on; }
