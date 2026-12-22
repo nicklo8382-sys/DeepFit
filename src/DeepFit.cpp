@@ -4717,14 +4717,15 @@ namespace
 				if (n == "Upper Lip Left") ul = i; else if (n == "Upper Lip Right") ur = i;
 				else if (n == "Bottom Lip Left") bl = i; else if (n == "Bottom Lip Right") br = i;
 			}
-			constexpr float kMaxDip = 0.6f;
-			auto guard = [&](int c, int a, int b) {
+			// z96: tighter on the upper lip (its middle still caught on a calibrated High Poly Head at 0.6); the lower lip's middle
+			// may wrap a little more round the shaft
+			auto guard = [&](int c, int a, int b, float maxDip) {
 				if (c < 0 || a < 0 || b < 0 || !r.bones[c].valid || !r.bones[a].valid || !r.bones[b].valid) return;
 				const float side = std::min(target[a], target[b]);
-				if (target[c] < side - kMaxDip) target[c] = side - kMaxDip;   // (closing onto the shaft is below 0)
+				if (target[c] < side - maxDip) target[c] = side - maxDip;   // (closing onto the shaft is below 0)
 			};
-			guard(kUpperCenter, ul, ur);
-			guard(kBottomCenter, bl, br);
+			guard(kUpperCenter, ul, ur, 0.3f);
+			guard(kBottomCenter, bl, br, 0.45f);
 		}
 		// 0.5.4: the tongue (DeepFit's mouths): pushed down as far as the shaft's underside is below its top, between the
 		// middle and the front of the lower jaw
@@ -9873,6 +9874,7 @@ namespace
 		std::vector<GumLink>               gums;
 		int                                gumMoved = 0;
 		std::vector<float>                 binExcS;   // z54
+		std::vector<float>                 lipRestR, lipOpenS;   // z97: his lips' own distance from his mouth's middle (round it), and how far open they are now (eased)
 		// z57: the inside of his mouth attached - its rim to his lips as drawn, its gums to their teeth, its deep part on its bones,
 		// everything between spread smoothly from those (one rule for all of it, in place of the shapes, weld and spreading)
 		std::vector<NiPoint3>              mawRest;     // (its own vertices as made - on its bones alone)
@@ -10992,11 +10994,13 @@ namespace
 				if (okA[k] && w.sel[k].dLine < 1.0f) yFront = std::max(yFront, dot(Xw[k] - C, f) + 0.3f);
 			const float kY0 = std::min(yFront, 5.0f);
 			constexpr int kA = 24;
-			const int     kD = static_cast<int>(std::ceil((kY0 + 6.0f) / kDy));   // (z64: from his lips' middle back 6 units - his lip corners sit a unit or two back, and the inside of his mouth came out just behind them)
-			auto binOf = [&](const NiPoint3& P, float& r, NiPoint3& dir) {
+			// z97: back 9 units (was 6) - round a very thick shaft (a horse's) the inside of a woman's mouth spread out past her cheeks
+			// further back than 6, where it was never looked at
+			const int     kD = static_cast<int>(std::ceil((kY0 + 9.0f) / kDy));   // (z64: from his lips' middle back - his lip corners sit a unit or two back, and the inside of his mouth came out just behind them)
+			auto binOf = [&](const NiPoint3& P, float& r, NiPoint3& dir, bool deepToo = false) {
 				const NiPoint3 dd = P - C;
 				const float    y = dot(dd, f);
-				if (y > kY0 || y < kY0 - kD * kDy) return -1;
+				if (y > kY0 || (!deepToo && y < kY0 - kD * kDy)) return -1;   // (z97: the inside of his mouth further back still is held by the last ring)
 				const float x = dot(dd, rg), z = dot(dd, u);
 				r = std::sqrt(x * x + z * z);
 				if (r < 0.2f) return -1;
@@ -11020,6 +11024,25 @@ namespace
 			}
 			for (int b = 0; b < kA * kD; ++b)
 				if (skinMax[b] > 0.0f) skinR[b] = skinMax[b];
+			// z97: a part with none of his face's outside in it (few vertices there - a woman's smaller head, or past what is watched)
+			// takes its neighbours' (round, then from in front): the inside of his mouth there was never held in, and came out
+			// through her cheeks as a fin
+			for (int pass = 0; pass < 4; ++pass) {
+				std::vector<float> nx = skinR;
+				for (int id = 0; id < kD; ++id)
+					for (int ia = 0; ia < kA; ++ia) {
+						const int b = id * kA + ia;
+						if (skinR[b] < 1e8f) continue;
+						float best = 1e9f;
+						for (int da = -2; da <= 2; ++da) {
+							const int j = id * kA + ((ia + da) % kA + kA) % kA;
+							if (skinR[j] < 1e8f) best = std::min(best, skinR[j]);
+						}
+						if (best > 1e8f && id > 0 && skinR[b - kA] < 1e8f) best = skinR[b - kA];
+						nx[b] = best;
+					}
+				skinR.swap(nx);
+			}
 			// the inside of his mouth now (drawn), and how far past his face each part of it is
 			auto* msi = md->GetGeometryRuntimeData().skinInstance.get();
 			auto* msd = msi ? msi->skinData.get() : nullptr;
@@ -11216,9 +11239,10 @@ namespace
 					// z71: its gums stay with their teeth - pulled in on their own (a snout's lower jaw front) they went up over his teeth
 					if (j < w.mawByTeeth.size() && w.mawByTeeth[j]) continue;
 					float r; NiPoint3 dir;
-					const int b = binOf(tgt[j], r, dir);
+					const int b = binOf(tgt[j], r, dir, true);
 					if (b < 0 || skinR[b] > 1e8f) continue;
-					const float e = r - (skinR[b] - 0.25f);   // (kept a quarter of a unit inside his skin)
+					const bool  deep = dot(tgt[j] - C, f) < kY0 - kD * kDy;   // z97: (past the last ring: his head widens back there - a unit of leeway)
+					const float e = r - (skinR[b] - 0.25f) - (deep ? 1.0f : 0.0f);   // (kept a quarter of a unit inside his skin)
 					if (e <= 0.0f) continue;
 					if (e > 6.0f) {   // z84 (z85: past 6 - his cheeks now cover up to 4): far past his face (a very thick shaft spread it): not one for his cheek to cover - pulled straight back inside (it was left poking out through his jaw)
 						mawMove[j] += dir * (-e);
@@ -11318,6 +11342,69 @@ namespace
 					}
 				}
 			}
+		}
+		// z97: his cheeks follow his lips open - as his lips spread round the shaft (his jaw and lip bones, the rig's shapes, the
+		// push above) the face round them goes out with them, most at his lips and less further off, most at his cheeks (the sides)
+		// - his cheeks stayed where they were and the inside of his mouth showed past them (a woman's most)
+		if (w.cheekFill && w.headNode && nS) {   // (his lips' own place read all through the scene; his cheeks pushed with the shaft at his mouth)
+			constexpr int kA2 = 24;
+			const NiTransform& Hh = w.headNode->world;
+			const NiPoint3     C = Hh * w.mouthLocal;
+			const NiPoint3     f = norm(Hh.rotate * w.fwdLocal), u0 = norm(Hh.rotate * w.upLocal);
+			const NiPoint3     rg = norm(NiPoint3(f.y * u0.z - f.z * u0.y, f.z * u0.x - f.x * u0.z, f.x * u0.y - f.y * u0.x));
+			const NiPoint3     u = norm(NiPoint3(rg.y * f.z - rg.z * f.y, rg.z * f.x - rg.x * f.z, rg.x * f.y - rg.y * f.x));
+			auto angOf = [&](float x, float z) {
+				int ia = static_cast<int>(std::floor((std::atan2(z, x) + kRingPi) / (2.0f * kRingPi) * kA2));
+				return (ia % kA2 + kA2) % kA2;
+			};
+			std::array<float, kA2> now{};
+			std::array<int, kA2>   nN{};
+			for (std::size_t k = 0; k < nS; ++k) {   // his lips' line now, round his mouth
+				if (!okA[k] || w.sel[k].dLine > 0.45f) continue;
+				const NiPoint3 dd = Xw[k] - C;   // (his face as the game has it - his bones and shapes, not this pass's push)
+				const float x = dot(dd, rg), z = dot(dd, u), r = std::sqrt(x * x + z * z);
+				if (r < 0.1f) continue;
+				const int a = angOf(x, z);
+				now[a] += r; ++nN[a];
+			}
+			if (w.lipRestR.size() != kA2) { w.lipRestR.assign(kA2, 1e9f); w.lipOpenS.assign(kA2, 0.0f); }
+			std::array<float, kA2> open{};
+			for (int a = 0; a < kA2; ++a) {
+				if (!nN[a]) continue;
+				const float r = now[a] / static_cast<float>(nN[a]);
+				// his lips' own place: the closest they have been (it creeps out very slowly, in case that was a squeeze)
+				w.lipRestR[a] = std::min(w.lipRestR[a] + 0.02f * dt, r);
+				open[a] = std::max(r - w.lipRestR[a], 0.0f);
+			}
+			// filled round (a part with none of his lips' line in it takes its neighbours') and eased
+			for (int a = 0; a < kA2; ++a) {
+				float o = open[a];
+				if (!nN[a]) { const int l = (a + kA2 - 1) % kA2, rr = (a + 1) % kA2; o = 0.5f * (open[l] + open[rr]); }
+				w.lipOpenS[a] += (o - w.lipOpenS[a]) * (1.0f - std::exp(-dt / 0.12f));
+			}
+			const float gain = 0.75f * std::clamp(w.big, 0.5f, 2.0f);
+			int nF = 0;
+			for (std::size_t k = 0; nearM && k < nS; ++k) {
+				const auto& sk = w.sel[k];
+				if (!okA[k] || !sk.outer || sk.dLine <= 0.45f || sk.dLine > 6.0f) continue;   // (his face's outside round his lips - not his lips' line, not his mouth's lining)
+				const NiPoint3 dd = Xw[k] - C;
+				const float y = dot(dd, f);
+				if (y < -7.0f || y > 3.0f) continue;
+				const float x = dot(dd, rg), z = dot(dd, u), r = std::sqrt(x * x + z * z);
+				if (r < 0.3f) continue;
+				const int a = angOf(x, z);
+				const float o = 0.25f * w.lipOpenS[(a + kA2 - 1) % kA2] + 0.5f * w.lipOpenS[a] + 0.25f * w.lipOpenS[(a + 1) % kA2];
+				if (o < 0.02f) continue;
+				const float fall = std::exp(-(sk.dLine - 0.45f) / 2.2f);   // (most next to his lips, half about 1.5 units off)
+				const float side = 0.15f + 0.85f * std::fabs(x) / r;        // (most at his cheeks; little above and below - his nose and chin stay)
+				const float e = std::min(o * gain * fall * side, 3.0f * std::max(w.big, 1.0f));
+				if (e < 0.01f) continue;
+				const NiPoint3 dir = (rg * x + u * z) * (1.0f / r);
+				want[k] += Ainv[k] * (dir * e);
+				++nF;
+				w.cheekMost = std::max(w.cheekMost, e);
+			}
+			w.cheekN += nF;
 		}
 		// z47: smoothed with its neighbours (no tears, no spikes) - a pushed-out one still ends at least out of the shaft
 		if (nearM && w.nbr.size() == nS) {
