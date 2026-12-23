@@ -29,3 +29,7 @@ target("DeepFit")
     add_includedirs("src")
     add_includedirs("extern/SKSEMenuFramework")
     set_pcxxheader("src/pch.h")
+    -- 1.2.16 (z99): DeepFit.cpp holds more sections than the compiler's default object format allows (C1128)
+    if is_plat("windows") then
+        add_cxflags("/bigobj")
+    end
