@@ -1109,6 +1109,8 @@ namespace DeepFit::Menu
 				ch |= Slider("Turn at most", &c.headAimMaxDeg, 5.0f, 90.0f, "%.0f degrees");
 				ch |= Slider("Strength", &c.headAimStrength, 0.0f, 1.0f, "%.2f");
 				Help("Share of the miss taken out: 1 = all of it (up to the limit above), 0.5 = half way.");
+				ch |= Slider("Keep his mouth on the middle of it", &c.headAimCentre, 0.0f, 1.0f, "%.2f");
+				Help("Where the animation has the shaft off the middle of his mouth (low towards his chin, high under his nose or to one side), his head also moves his mouth onto it, so it stays centred on the shaft instead of only facing the same way. 1 = all the way (at most 12 degrees of turn), 0 = off.");
 				ch |= Slider("Lift his upper lip off it", &c.headAimLipLift, 0.0f, 15.0f, "%.1f degrees");
 				Help("While the shaft is in, his chin goes up this much more, so his upper lip rides higher on a thick one instead of clipping through its top on a thrust. 0 = off.");
 				SubFold("More: head turning");

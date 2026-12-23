@@ -202,6 +202,7 @@ struct Config
 	float headAimThickLift = 2.0f; // z34: ... and this many more a unit the shaft is over 4 units tall at his lips
 	float headAimLipLift = 3.0f;   // z31: his chin up this many degrees more while the shaft is in (his upper lip off a thick one)
 	float headAimNeck = 0.35f;     // share of the turn his neck takes (the rest his head)
+	float headAimCentre = 1.0f;    // z99e: his mouth also brought onto the shaft's middle line (share of the offset; 0 = only faces along it)
 	float upperLipClose = 1.0f;    // 0.4.5: the upper lip comes down onto a shaft lower than it this many times harder (its bones are
 	                               // only half weighted, so a 2-unit move shows as 1)
 	bool  beardFollow = true;      // 0.5.0: beards move with the mouth (DeepFit's morphs and lip bones, from the face under them)

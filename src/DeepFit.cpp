@@ -354,6 +354,7 @@ namespace
 		float                 jawHold = 0.0f;       // z36: the jaw's drop, held near its widest through a stroke
 		double                jawHoldAt = -1.0;
 		float                 headLow = 0.0f;       // z98: how far above (+) or below (-) his mouth's middle the shaft runs (eased)
+		float                 headCentre = 0.0f;    // z99e: (for the log - how far his mouth's middle was off the shaft's line)
 		float                 headThick = 0.0f;     // z36: the shaft's height at his lips for the head's chin-up, held the same way   // z33: the nodes' places from the lining's own vertices
 		NiPoint3              ringJawN[3];         // 1.2.16z: each jaw node's move with the ring - his face's jaw shape where that node sits              // 1.2.16z: each of the maw lining's vertices - how much of it his jaw nodes carry (its skin)   // 1.2.16z: when it was last looked whether DeepFit's maw has been put on him since his ring was made
 		int                   ringTries = 0;
@@ -9400,6 +9401,9 @@ namespace
 				const NiMatrix3& S = spine->world.rotate;
 				NiPoint3 Y = r.fy, X = r.fx, Z = r.fz, C = r.mouthC;
 				float    heldDeg = 0.0f;
+				NiMatrix3 Run;   // z99e: (last frame's turn taken back off - for the middle of his mouth too)
+				bool      haveRun = false;
+				NiPoint3  pivotRun{};
 				std::unique_lock hwl(g_headWriteLock);
 				if (auto wit = g_headWrite.find(recv->GetFormID()); wit != g_headWrite.end() && wit->second.haveH &&
 																	  sameM(r.head->local.rotate, wit->second.wroteH)) {
@@ -9413,6 +9417,7 @@ namespace
 						Z = Ri * Z;
 						C = pivot + Ri * (C - pivot);
 						heldDeg = ang * 57.29578f;
+						Run = Ri; haveRun = true; pivotRun = pivot;
 					}
 				}
 				// z33: along the shaft where it goes in - the line of its own piece nearest his lips (as PPA bends it), not the
@@ -9451,6 +9456,7 @@ namespace
 					for (int q : spec)
 						if (q < r.nspecs() && r.bones[q].valid && r.bones[q].parent) { acc += r.bones[q].parent->world * r.bones[q].restLocal; ++n; }
 					if (n == 4) mid = acc * 0.25f;
+					if (n == 4 && haveRun) mid = pivotRun + Run * (mid - pivotRun);   // z99e: (as the animation has it, like C)
 				}
 				const NiPoint3 P = mid - Y * cfg.headAimInset;
 				const NiPoint3 toB = B - P;
@@ -9478,6 +9484,34 @@ namespace
 						const float x = std::clamp((missDeg - 2.0f) / 4.0f, 0.0f, 1.0f);
 						t = t * (x * x * (3.0f - 2.0f * x));
 					}
+					// z99e: and his mouth brought onto the shaft's middle line - turned only to face along it, a shaft the animation
+					// has low in his mouth (a horse ran 1.2-2 units under its middle) stayed low: his upper lip hung open over it,
+					// his lower lip and jaw were pushed out round it (the "duck bill") and his cheeks could not close on it. The
+					// turn about his neck that moves the middle of his mouth across onto the line (its part off the line, across
+					// the shaft - not along it), at most 12 degrees, with "keep his mouth on the middle of it" as its share
+					r.headCentre = 0.0f;
+					if (haveSeg && cfg.headAimCentre > 0.0f) {
+						const NiPoint3 ab = segB - segA;
+						const float    l2 = ab.Dot(ab);
+						if (l2 > 1e-6f) {
+							const NiPoint3 u = ab * (1.0f / std::sqrt(l2));
+							const NiPoint3 Q = segA + ab * ((mid - segA).Dot(ab) / l2);   // (on the line, not clamped to the piece)
+							NiPoint3       off = Q - mid;
+							off = off - u * dot(off, u);
+							const float lo = len(off);
+							const NiPoint3 lev = mid - neck->world.translate;
+							const float    l2v = lev.Dot(lev);
+							if (lo > 0.25f && lo < cfg.headAimNear + 2.0f && l2v > 1.0f) {
+								const NiPoint3 offE = off * ((lo - 0.25f) / lo);   // (a quarter of a unit is left as it is)
+								NiPoint3 w(lev.y * offE.z - lev.z * offE.y, lev.z * offE.x - lev.x * offE.z, lev.x * offE.y - lev.y * offE.x);
+								w = w * (std::clamp(cfg.headAimCentre, 0.0f, 1.0f) / l2v);
+								const float lw = len(w), mxw = 12.0f * 0.01745329f;
+								if (lw > mxw) w = w * (mxw / lw);
+								t = t + w;
+								r.headCentre = lo;
+							}
+						}
+					}
 					// z31: his chin up a little more while the shaft is in - his upper lip lifted off its top (a thick one clipped
 					// through it on a thrust): about his face's right axis, forward turned towards up
 					{   // z34: and more for a thick one - past 4 units tall at his lips, this many degrees a unit (a big one went
@@ -9498,7 +9532,7 @@ namespace
 							const float    up = dot(segA + ab * tt - mid, Z);   // (+ above his mouth's middle, - below)
 							r.headLow += (up - r.headLow) * std::min(1.0f, dt * 2.0f);   // (eased - not stroke by stroke)
 							lift *= std::clamp((r.headLow + 1.0f) / 1.5f, 0.0f, 1.0f);
-							if (r.headLow < -1.5f) lift -= std::min((-r.headLow - 1.5f) * 3.0f, 6.0f);   // (z99b: gentler - from 1.5 under, at most 6 degrees)
+							if (r.headLow < -1.5f && cfg.headAimCentre <= 0.0f) lift -= std::min((-r.headLow - 1.5f) * 3.0f, 6.0f);   // (z99b: gentler - from 1.5 under, at most 6 degrees; z99e: only with the centring off - it moves his mouth onto it now)
 						}
 						if (std::fabs(lift) > 0.0f)
 							t = t + X * (std::clamp(lift, -8.0f, 25.0f) * 0.01745329f);
@@ -9536,8 +9570,8 @@ namespace
 			if (active && g_clock - r.headToldAt > 2.0) {
 				r.headToldAt = g_clock;
 				r.headOn = true;
-				logs::info("DeepFit: head aim - {:08X}'s head turned {:.0f} degrees to face along the shaft (as the animation has it, {:.0f} off; at most {:.0f}, strength {:.2f}, aimed {:.1f} behind his lips, neck {:.0f}%)",
-					recv->GetFormID(), len(r.headRv) * 57.29578f, missDeg, cfg.headAimMaxDeg, cfg.headAimStrength, cfg.headAimInset, cfg.headAimNeck * 100.0f);
+				logs::info("DeepFit: head aim - {:08X}'s head turned {:.0f} degrees to face along the shaft (as the animation has it, {:.0f} off; at most {:.0f}, strength {:.2f}, aimed {:.1f} behind his lips, neck {:.0f}%; his mouth's middle {:.1f} off the shaft's, as the animation has it)",
+					recv->GetFormID(), len(r.headRv) * 57.29578f, missDeg, cfg.headAimMaxDeg, cfg.headAimStrength, cfg.headAimInset, cfg.headAimNeck * 100.0f, r.headCentre);
 			} else if (!active && r.headOn && !on) {
 				r.headOn = false;
 				logs::info("DeepFit: head aim - {:08X}'s head let go ({})", recv->GetFormID(), why ? why : "?");
@@ -9898,6 +9932,7 @@ namespace
 		int                                gumMoved = 0;
 		std::vector<float>                 binExcS;   // z54
 		std::vector<float>                 lipRestR, lipOpenS;
+		double                             idleAt = -1.0;    // z99d: the shaft left his lips at (his face put back; what was read of it kept a while)
 		double                             fullAt = 0.0;     // z99c: when the last full pass ran (a second pass on the same frame only puts its result back)
 		long                               replays = 0;
 		bool                               selBad = false;   // z98: his face read mid-rebuild (a handful of his lips found) - read again shortly
@@ -10653,15 +10688,35 @@ namespace
 		const FormID    id = recv->GetFormID();
 		std::lock_guard lk(g_wrapLock);
 		auto            it = g_wrap.find(id);
+		// z99d: what was read of a face kept 15 s after the shaft leaves his lips (his face is put back at once) - read again each
+		// time it came back, a group scene's mouths set it up again on every stroke (spikes of 14-23 ms)
+		{
+			static double sweepAt = 0.0;
+			if (g_clock - sweepAt > 5.0) {
+				sweepAt = g_clock;
+				for (auto s2 = g_wrap.begin(); s2 != g_wrap.end();)
+					if (s2->second.idleAt > 0.0 && g_clock - s2->second.idleAt > 15.0) { wrapRestore(s2->second); s2 = g_wrap.erase(s2); }
+					else ++s2;
+				it = g_wrap.find(id);
+			}
+		}
 		if (!c.wrapOn || !p || !inMouth || !r.head || !r.beardHead.geo || p->chain.size() < 2 || p->tubeN < 3 || p->tubeR.size() != p->chain.size() + 1) {
 			if (it != g_wrap.end()) {
-				wrapRestore(it->second);
-				g_wrap.erase(it);
+				auto& w0 = it->second;
+				if (!c.wrapOn || !r.beardHead.geo || w0.geo.get() != r.beardHead.geo.get()) {   // (off, or his face is another one now: let go)
+					wrapRestore(w0);
+					g_wrap.erase(it);
+				} else if (w0.idleAt < 0.0) {
+					wrapRestore(w0);
+					w0.on = false;
+					w0.idleAt = g_clock;
+				}
 				g_wrapCount = static_cast<int>(g_wrap.size());
 			}
 			return;
 		}
 		auto& w = g_wrap[id];
+		w.idleAt = -1.0;
 		g_wrapCount = static_cast<int>(g_wrap.size());
 		// z98 (z99b: a few tries per head a minute at most - the wrap is made again each time the shaft comes back to his lips, and
 		// its tries started again with it)
@@ -10734,16 +10789,26 @@ namespace
 		std::mutex mx;
 		inline bool On() { return Config::get().timingLog; }
 		inline void Add(int s, double v) { std::lock_guard lk(mx); us[s] += v; frame[s] += v; }
+		FormID who = 0;   // z99d: (whose mouth the frame's part was for)
+		void Slow(int s, double v) {   // z99d: one part over 10 ms in one frame - named in the log, with whose mouth
+			static double toldAt = -100.0;
+			if (v < 10000.0 || g_clock - toldAt < 5.0) return;
+			toldAt = g_clock;
+			auto* a = who ? TESForm::LookupByID<Actor>(who) : nullptr;
+			logs::info("DeepFit timing: one slow part - {} took {:.1f} ms in one frame ({})", kName[s], v / 1000.0,
+				a ? std::format("{} {:08X}", a->GetDisplayFullName() ? a->GetDisplayFullName() : "?", who) : std::string("-"));
+		}
 		struct Lap {
 			bool on; std::chrono::steady_clock::time_point t; int cur;
 			explicit Lap(int c) : on(On()), cur(c) { if (on) t = std::chrono::steady_clock::now(); }
 			void mark(int n) {
 				if (!on) return;
 				const auto x = std::chrono::steady_clock::now();
-				Add(cur, std::chrono::duration<double, std::micro>(x - t).count());
+				const double v = std::chrono::duration<double, std::micro>(x - t).count();
+				Add(cur, v); Slow(cur, v);
 				t = x; cur = n;
 			}
-			~Lap() { if (on) Add(cur, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count()); }
+			~Lap() { if (on) { const double v = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count(); Add(cur, v); Slow(cur, v); } }
 		};
 		void EndFrame(std::size_t nAct) {
 			if (!On()) return;
@@ -16713,6 +16778,7 @@ void DeepFit::OnFrame(float delta)
 			continue;
 		}
 		lap.mark(Prof::Find);
+		Prof::who = recv->GetFormID();
 		if (lap.on) { std::lock_guard pl(Prof::mx); ++Prof::recvs; }
 		auto* r = getReceiver(recv, delta);
 		if (!r) {
