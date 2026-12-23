@@ -251,6 +251,8 @@ struct Config
 	float wrapMaxPush = 3.0f;   // pushed out at most (units) - further in, it fades off (a misfit, not a lip)
 	float wrapGrip = 0.8f;      // his lips' meeting line pulled onto the shaft (0 - 1)
 	float wrapGripDist = 1.5f;  // ... from this far off it (units)
+	float wrapUpperGrip = 3.0f; // z99h: his upper lip's line gripped from this much further off (a shaft riding low in his mouth)
+	float lowerLipCap = 2.5f;   // z99h: his lower lip's bones never pulled down more than this (0 = no cap) - past it the chin went with them
 	float wrapShift = 0.0f;     // the shaft's shape slid along it (units; + towards the tip)
 	float wrapDrag = 0.2f;      // his lips dragged along with the shaft as it moves (0 - 1)
 	float wrapRipple = 0.3f;    // ... and how much they spring back past where they sit (0 - 1)

@@ -857,6 +857,10 @@ namespace DeepFit::Menu
 				ch |= Slider("Wrap: grip", &c.wrapGrip, 0.0f, 1.0f, "%.2f");
 				Help("How strongly his lips' meeting line is pulled onto the shaft when it sits just off it (within the distance below). 0 = only pushed out, never pulled in.");
 				ch |= Slider("Wrap: grip from", &c.wrapGripDist, 0.1f, 3.0f, "%.2f units off it");
+				ch |= Slider("Wrap: upper lip reaches down", &c.wrapUpperGrip, 0.0f, 6.0f, "%.1f units further");
+				Help("Where the shaft rides low in the mouth, the upper lip's line is drawn down onto it from this much further off (the inside of the mouth showed in the gap above the shaft). 0 = only from the distance above.");
+				ch |= Slider("Lower lip: pulled down at most", &c.lowerLipCap, 0.0f, 8.0f, "%.1f units");
+				Help("The lower lip's bones are never moved further down than this - past it they drag the chin out with them (the \"duck bill\"). The shaft wrap still keeps the lip on the outside of the shaft. 0 = no cap.");
 				ch |= Slider("Wrap: drag along the shaft", &c.wrapDrag, 0.0f, 1.0f, "%.2f");
 				Help("His lips are carried a little along with the shaft as it moves - drawn in on a thrust, pulled out after it as it withdraws.");
 				ch |= Slider("Wrap: ripple", &c.wrapRipple, 0.0f, 1.0f, "%.2f");
@@ -1110,7 +1114,7 @@ namespace DeepFit::Menu
 				ch |= Slider("Strength", &c.headAimStrength, 0.0f, 1.0f, "%.2f");
 				Help("Share of the miss taken out: 1 = all of it (up to the limit above), 0.5 = half way.");
 				ch |= Slider("Keep his mouth on the middle of it", &c.headAimCentre, 0.0f, 1.0f, "%.2f");
-				Help("Where the animation has the shaft off the middle of his mouth (low towards his chin, high under his nose or to one side), his head also moves his mouth onto it, so it stays centred on the shaft instead of only facing the same way. 1 = all the way (at most 12 degrees of turn), 0 = off.");
+				Help("Where the animation has the shaft off the middle of his mouth (low towards his chin, high under his nose or to one side), his head also moves his mouth onto it, so it stays centred on the shaft instead of only facing the same way. 1 = all the way (at most 15 degrees of turn), 0 = off.");
 				ch |= Slider("Lift his upper lip off it", &c.headAimLipLift, 0.0f, 15.0f, "%.1f degrees");
 				Help("While the shaft is in, his chin goes up this much more, so his upper lip rides higher on a thick one instead of clipping through its top on a thrust. 0 = off.");
 				SubFold("More: head turning");

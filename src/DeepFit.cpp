@@ -355,6 +355,7 @@ namespace
 		double                jawHoldAt = -1.0;
 		float                 headLow = 0.0f;       // z98: how far above (+) or below (-) his mouth's middle the shaft runs (eased)
 		float                 headCentre = 0.0f;    // z99e: (for the log - how far his mouth's middle was off the shaft's line)
+		bool                  headMesh = false;     // z99g: (for the log - measured from the shaft's mesh, not its bones)
 		float                 headThick = 0.0f;     // z36: the shaft's height at his lips for the head's chin-up, held the same way   // z33: the nodes' places from the lining's own vertices
 		NiPoint3              ringJawN[3];         // 1.2.16z: each jaw node's move with the ring - his face's jaw shape where that node sits              // 1.2.16z: each of the maw lining's vertices - how much of it his jaw nodes carry (its skin)   // 1.2.16z: when it was last looked whether DeepFit's maw has been put on him since his ring was made
 		int                   ringTries = 0;
@@ -1987,9 +1988,17 @@ namespace
 		// z99c: read again when his body changed, else every 8 s at least (2 s read the whole schlong mesh again every 2 s - the
 		// spikes of up to 12 ms in "finding the shaft"; his bones carry it between reads either way)
 		bool gone = false;   // (a piece of his schlong taken off - an outfit or TNG swapping it: read again at once)
-		for (auto& sh : p.shapes)
+		for (auto& sh : p.shapes) {
 			if (!sh.geom || !sh.geom->parent) { gone = true; break; }
-		if (p.root != root || gone || p.age > std::max(Config::get().cacheRefreshSeconds, 8.0f)) {
+			// z99f: or hidden now (a soft / hard swap that keeps the old piece attached)
+			for (NiAVObject* up = sh.geom.get(); up && up != root->parent && !gone; up = up->parent)
+				if (up->GetAppCulled()) gone = true;
+			if (gone) break;
+		}
+		// z99f: with his schlong read and still shown, every 60 s (every 8 s read his whole body's meshes again: 11 ms each
+		// time, "finding the shaft" in the timing log); nothing read yet - looked for every 8 s as before
+		const float every = p.shapes.empty() ? std::max(Config::get().cacheRefreshSeconds, 8.0f) : std::max(Config::get().cacheRefreshSeconds, 60.0f);
+		if (p.root != root || gone || p.age > every) {
 			std::size_t before = p.shapes.size();
 			// 1.2.16c: what he wears on body slot 52 - every schlong framework's slot (TNG, SOS and their add-ons): a mesh
 			// under it is his schlong's own piece (as Anatomica finds it). The addon's name alone was not enough - the
@@ -4884,6 +4893,11 @@ namespace
 			// of every scene)
 			if (cfg.lipsNoClip && r.full && g_clock - r.inAt > 0.75 && (r.specs[i].kind == Kind::Lip || r.specs[i].kind == Kind::Corner) && clearT[i] > b.cur)
 				b.cur = clearT[i];
+			// z99h: his lower lip's bones pulled down no further than "lower lip: pulled down at most" - a shaft riding 4-5 under
+			// his mouth took them 5.5 down, the skin under them went too and his chin stood out like a duck's bill (the shaft wrap
+			// keeps the lip itself on the outside of the shaft)
+			if (cfg.lowerLipCap > 0.0f && r.specs[i].kind == Kind::Lip && r.dir(i).z < 0.0f && b.cur > cfg.lowerLipCap)
+				b.cur = cfg.lowerLipCap;
 			if (std::fabs(b.cur) < 1e-4f)
 				b.cur = 0.0f;
 			NiPoint3 d = norm(r.dir(i));
@@ -9490,22 +9504,49 @@ namespace
 					// turn about his neck that moves the middle of his mouth across onto the line (its part off the line, across
 					// the shaft - not along it), at most 12 degrees, with "keep his mouth on the middle of it" as its share
 					r.headCentre = 0.0f;
+					r.headMesh = false;
 					if (haveSeg && cfg.headAimCentre > 0.0f) {
 						const NiPoint3 ab = segB - segA;
 						const float    l2 = ab.Dot(ab);
 						if (l2 > 1e-6f) {
 							const NiPoint3 u = ab * (1.0f / std::sqrt(l2));
-							const NiPoint3 Q = segA + ab * ((mid - segA).Dot(ab) / l2);   // (on the line, not clamped to the piece)
+							NiPoint3 Q = segA + ab * ((mid - segA).Dot(ab) / l2);   // (on the line, not clamped to the piece)
+							// z99g: the middle of the shaft as it is drawn there - the ring of its mesh in a thin slice across it at his
+							// mouth. Its bone line is not where it is drawn: a horse's mesh hung 2-3 units under its bones, so his mouth
+							// was centred on the bones (1.0-1.3 off) while the shaft ran 3.6 under its middle - his jaw dropped to 105%
+							// round it, his upper lip hung 3.6 over it and the inside of his mouth parted from his lower lip
+							{
+								NiPoint3 acc{};
+								int      n = 0;
+								for (const auto& q : shaft) {
+									const NiPoint3 dq = q - Q;
+									const float    al = dot(dq, u);
+									if (std::fabs(al) > 0.75f) continue;
+									if (len(dq - u * al) > 8.0f) continue;
+									acc += q - u * dot(q - Q, u);   // (onto the slice's plane)
+									++n;
+								}
+								if (n >= 16) {
+									const NiPoint3 cm = acc * (1.0f / static_cast<float>(n));
+									if (len(cm - Q) < 6.0f) { Q = cm; r.headMesh = true; }
+								}
+							}
 							NiPoint3       off = Q - mid;
 							off = off - u * dot(off, u);
 							const float lo = len(off);
-							const NiPoint3 lev = mid - neck->world.translate;
-							const float    l2v = lev.Dot(lev);
-							if (lo > 0.25f && lo < cfg.headAimNear + 2.0f && l2v > 1.0f) {
+							// z99f: the turn's pivot - his neck's share of it there, his head's at his head bone - and only how far his
+							// mouth sits from it along the shaft moves it across the shaft (z99e used the whole distance: his neck is
+							// mostly under his mouth, so a shaft 2 units low got 1-2 degrees and his mouth stayed where it was)
+							const float    nk = std::clamp(cfg.headAimNeck, 0.0f, 1.0f);
+							const NiPoint3 pivot = neck->world.translate * nk + r.head->world.translate * (1.0f - nk);
+							const NiPoint3 lev = mid - pivot;
+							const float    la = dot(lev, u);
+							if (lo > 0.25f && lo < cfg.headAimNear + 2.0f && std::fabs(la) > 2.0f) {
 								const NiPoint3 offE = off * ((lo - 0.25f) / lo);   // (a quarter of a unit is left as it is)
-								NiPoint3 w(lev.y * offE.z - lev.z * offE.y, lev.z * offE.x - lev.x * offE.z, lev.x * offE.y - lev.y * offE.x);
-								w = w * (std::clamp(cfg.headAimCentre, 0.0f, 1.0f) / l2v);
-								const float lw = len(w), mxw = 12.0f * 0.01745329f;
+								// w x lev has offE as its part across the shaft: w = (u x offE) / (u . lev)
+								NiPoint3 w(u.y * offE.z - u.z * offE.y, u.z * offE.x - u.x * offE.z, u.x * offE.y - u.y * offE.x);
+								w = w * (std::clamp(cfg.headAimCentre, 0.0f, 1.0f) / la);
+								const float lw = len(w), mxw = 15.0f * 0.01745329f;   // (z99g: 15 - a 3.6 offset needs more than 12)
 								if (lw > mxw) w = w * (mxw / lw);
 								t = t + w;
 								r.headCentre = lo;
@@ -9570,8 +9611,8 @@ namespace
 			if (active && g_clock - r.headToldAt > 2.0) {
 				r.headToldAt = g_clock;
 				r.headOn = true;
-				logs::info("DeepFit: head aim - {:08X}'s head turned {:.0f} degrees to face along the shaft (as the animation has it, {:.0f} off; at most {:.0f}, strength {:.2f}, aimed {:.1f} behind his lips, neck {:.0f}%; his mouth's middle {:.1f} off the shaft's, as the animation has it)",
-					recv->GetFormID(), len(r.headRv) * 57.29578f, missDeg, cfg.headAimMaxDeg, cfg.headAimStrength, cfg.headAimInset, cfg.headAimNeck * 100.0f, r.headCentre);
+				logs::info("DeepFit: head aim - {:08X}'s head turned {:.0f} degrees to face along the shaft (as the animation has it, {:.0f} off; at most {:.0f}, strength {:.2f}, aimed {:.1f} behind his lips, neck {:.0f}%; his mouth's middle {:.1f} off the shaft's ({}), as the animation has it)",
+					recv->GetFormID(), len(r.headRv) * 57.29578f, missDeg, cfg.headAimMaxDeg, cfg.headAimStrength, cfg.headAimInset, cfg.headAimNeck * 100.0f, r.headCentre, r.headMesh ? "its mesh" : "its bones");
 			} else if (!active && r.headOn && !on) {
 				r.headOn = false;
 				logs::info("DeepFit: head aim - {:08X}'s head let go ({})", recv->GetFormID(), why ? why : "?");
@@ -9978,6 +10019,7 @@ namespace
 		NiPoint3                           up{ 0, 0, 1 };   // z45: his face's up (world)
 		float                              upperReach = 0.0f, upperClear = 0.0f;
 		float                              pad = 0, maxPush = 3, grip = 0, gripDist = 1, shift = 0, drag = 0, ripple = 0, lead = 1, thick = 1;
+		float                              upperGrip = 0;   // z99h
 		double                             published = 0.0;
 		bool                               on = false;
 		// the pass's own
@@ -10753,6 +10795,7 @@ namespace
 		w.maxPush = c.wrapMaxPush;
 		w.grip = c.wrapGrip;
 		w.gripDist = c.wrapGripDist;
+		w.upperGrip = c.wrapUpperGrip;
 		w.shift = c.wrapShift;
 		w.drag = c.wrapDrag;
 		w.ripple = c.wrapRipple;
@@ -11149,7 +11192,10 @@ namespace
 			const float    pen = rad + w.pad - dist;
 			// z55: his lower lip's line reaches 1.5 further for the shaft (his jaw opens wider than it, and the gap under it was
 			// past the grip's reach - nothing at all was gripped)
-			const float reachK = w.gripDist + (dot(outDir, w.up) < -0.2f ? 1.5f : 0.0f);
+			// z99h: and his upper lip's "upper lip reaches down" further (a shaft riding low: his upper lip stood 2-4 off it and the
+			// inside of his mouth showed above the shaft), the pull eased in over that extra reach so it does not snap down
+			const float upOut = dot(outDir, w.up);
+			const float reachK = w.gripDist + (upOut < -0.2f ? 1.5f : 0.0f) + (upOut > 0.2f ? w.upperGrip : 0.0f);
 			if (s.grip > 0.5f) {
 				if (pen > 0.0f) ++w.lineIn;
 				else if (-pen < reachK) ++w.lineNear;
@@ -11172,7 +11218,9 @@ namespace
 				// the shaft, the middle of his upper lip folded down over it
 				const float upK0 = std::clamp((dot(outDir, w.up) - 0.2f) / 0.4f, 0.0f, 1.0f);
 				const float gap = std::max(0.0f, -pen - w.upperClear * upK0);
-				const float kk = w.grip * s.grip * s.cornerK * std::clamp((reachK - gap) / 0.3f, 0.0f, 1.0f);
+				float kk = w.grip * s.grip * s.cornerK * std::clamp((reachK - gap) / 0.3f, 0.0f, 1.0f);
+				if (upOut > 0.2f && w.upperGrip > 0.0f && gap > w.gripDist)   // z99h: (the further reach pulls a little softer)
+					kk *= 1.0f - 0.4f * std::clamp((gap - w.gripDist) / w.upperGrip, 0.0f, 1.0f);
 				move = outDir * (-gap * kk);
 				contact = kk;
 				++w.gripped;
