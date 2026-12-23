@@ -1983,7 +1983,12 @@ namespace
 			return nullptr;
 		auto& p = g_partners[actor->GetFormID()];
 		p.age += delta;
-		if (p.root != root || p.age > Config::get().cacheRefreshSeconds) {
+		// z99c: read again when his body changed, else every 8 s at least (2 s read the whole schlong mesh again every 2 s - the
+		// spikes of up to 12 ms in "finding the shaft"; his bones carry it between reads either way)
+		bool gone = false;   // (a piece of his schlong taken off - an outfit or TNG swapping it: read again at once)
+		for (auto& sh : p.shapes)
+			if (!sh.geom || !sh.geom->parent) { gone = true; break; }
+		if (p.root != root || gone || p.age > std::max(Config::get().cacheRefreshSeconds, 8.0f)) {
 			std::size_t before = p.shapes.size();
 			// 1.2.16c: what he wears on body slot 52 - every schlong framework's slot (TNG, SOS and their add-ons): a mesh
 			// under it is his schlong's own piece (as Anatomica finds it). The addon's name alone was not enough - the
@@ -9493,7 +9498,7 @@ namespace
 							const float    up = dot(segA + ab * tt - mid, Z);   // (+ above his mouth's middle, - below)
 							r.headLow += (up - r.headLow) * std::min(1.0f, dt * 2.0f);   // (eased - not stroke by stroke)
 							lift *= std::clamp((r.headLow + 1.0f) / 1.5f, 0.0f, 1.0f);
-							if (r.headLow < -1.0f) lift -= std::min((-r.headLow - 1.0f) * 4.0f, 8.0f);
+							if (r.headLow < -1.5f) lift -= std::min((-r.headLow - 1.5f) * 3.0f, 6.0f);   // (z99b: gentler - from 1.5 under, at most 6 degrees)
 						}
 						if (std::fabs(lift) > 0.0f)
 							t = t + X * (std::clamp(lift, -8.0f, 25.0f) * 0.01745329f);
@@ -9893,6 +9898,8 @@ namespace
 		int                                gumMoved = 0;
 		std::vector<float>                 binExcS;   // z54
 		std::vector<float>                 lipRestR, lipOpenS;
+		double                             fullAt = 0.0;     // z99c: when the last full pass ran (a second pass on the same frame only puts its result back)
+		long                               replays = 0;
 		bool                               selBad = false;   // z98: his face read mid-rebuild (a handful of his lips found) - read again shortly
 		double                             selAt = 0.0;
 		int                                selTries = 0;   // z97: his lips' own distance from his mouth's middle (round it), and how far open they are now (eased)
@@ -10264,7 +10271,9 @@ namespace
 			std::lock_guard                             lk(bestMx);
 			int&                                        best = bestOn[r.beardHead.tri];
 			best = std::max(best, onLine);
-			w.selBad = (best >= 30 && onLine < best * 0.4f) || (best < 30 && onLine < 15 && haveLm);
+			// (z99b: only against this head's own best, and only a big drop - a fixed "at least 15" took a head with 12-28 points
+			// on its lips' line as read badly every time, and its face was put back and read again twice a second all scene)
+			w.selBad = best >= 20 && onLine < best * 0.3f;
 			w.selAt = g_clock;
 			if (w.selBad)
 				logs::info("DeepFit: shaft wrap - his face read badly ({} of his lips' line found, {} before) - read again shortly", onLine, best);
@@ -10654,7 +10663,13 @@ namespace
 		}
 		auto& w = g_wrap[id];
 		g_wrapCount = static_cast<int>(g_wrap.size());
-		const bool again = w.selBad && w.selTries < 10 && g_clock - w.selAt > 0.5;   // z98
+		// z98 (z99b: a few tries per head a minute at most - the wrap is made again each time the shaft comes back to his lips, and
+		// its tries started again with it)
+		static std::unordered_map<std::string, std::pair<double, int>> triesOf;   // (this head: the minute's start, its tries)
+		auto& tm = triesOf[r.beardHead.tri];
+		if (g_clock - tm.first > 60.0) tm = { g_clock, 0 };
+		const bool again = w.selBad && w.selTries < 4 && tm.second < 6 && g_clock - w.selAt > 0.5;
+		if (again) ++tm.second;
 		if (w.geo.get() != r.beardHead.geo.get()) w.selTries = 0;
 		if (w.geo.get() != r.beardHead.geo.get() || std::fabs(w.selReach - c.wrapReach) > 0.01f || again) {
 			if (again) ++w.selTries;
@@ -10842,6 +10857,50 @@ namespace
 			}
 		w.prevNode = raw;
 		w.prevAt = now;
+		// z99c: the pass runs about twice a frame on the same snapshot (FaceGen writes his face again between them). A second
+		// pass with his shaft where it was moments ago only puts the moves it worked out back on (over FaceGen's new face),
+		// instead of working them all out again - the whole of it took 1.8 ms a frame
+		if (moving && !changed && w.fullAt > 0.0 && now - w.fullAt < 0.03) {
+			auto* d0 = w.geo->AsDynamicTriShape();
+			if (d0) {
+				auto& rd0 = d0->GetDynamicTrishapeRuntimeData();
+				if (rd0.dynamicData && rd0.dataSize >= 16) {
+					BSSpinLockGuard     dl0(rd0.lock);
+					const std::uint32_t nv0 = rd0.dataSize / 16;
+					float*              v0 = static_cast<float*>(rd0.dynamicData);
+					for (auto& s : w.sel) {
+						if (!s.have || s.i >= nv0 || !s.k.ok) continue;
+						float*         q = v0 + static_cast<std::size_t>(s.i) * 4;
+						const NiPoint3 cur(q[0], q[1], q[2]);
+						if (samePt(cur, s.wrote)) continue;   // (still ours)
+						s.base = cur;                          // (FaceGen's new face under it)
+						const NiPoint3 out = s.base + s.disp;
+						q[0] = out.x; q[1] = out.y; q[2] = out.z;
+						s.wrote = out;
+					}
+				}
+			}
+			if (auto* md0 = w.maw ? w.maw->AsDynamicTriShape() : nullptr) {
+				auto& mrd0 = md0->GetDynamicTrishapeRuntimeData();
+				if (mrd0.dynamicData && mrd0.dataSize >= 16) {
+					BSSpinLockGuard     ml0(mrd0.lock);
+					const std::uint32_t mnv0 = mrd0.dataSize / 16;
+					float*              mv0 = static_cast<float*>(mrd0.dynamicData);
+					for (auto& s : w.mawSel) {
+						if (!s.have || s.i >= mnv0) continue;
+						float*         q = mv0 + static_cast<std::size_t>(s.i) * 4;
+						const NiPoint3 cur(q[0], q[1], q[2]);
+						if (samePt(cur, s.wrote)) continue;
+						s.base = cur;
+						const NiPoint3 out = s.base + s.disp;
+						q[0] = out.x; q[1] = out.y; q[2] = out.z;
+						s.wrote = out;
+					}
+				}
+			}
+			++w.replays;
+			return;
+		}
 		std::size_t nn = m + 1;
 		if (len(P[m] - P[m - 1]) < 0.05f)
 			nn = m;   // (no tip past his last bone)
@@ -11609,6 +11668,7 @@ namespace
 			wrapRestoreSel(md, w.mawSel);
 		if (rewrote)
 			++w.rewrote;
+		w.fullAt = now;   // z99c
 		if (Config::get().debugLog && now - w.toldAt > 5.0 && w.passes > 0) {
 			std::string rs;
 			for (std::size_t b = 0; b < nn; ++b)
@@ -13748,7 +13808,32 @@ bool DeepFit::GameFileHas(const std::string& a_relToMeshes, const std::string& a
 namespace
 {
 	// a .tri file: its header and geometry (rebuilt without the modifier vertices), and its morphs (all, or those named)
+	bool readTriFullDisk(const std::string& rel, TriFull& t, const std::vector<std::string>* only);
+	// z99c: a .tri read once and kept (it was read from disk again each time the shaft came back to his lips and his face was
+	// read for the wrap - a few ms each time). Kept by file and the shapes asked for; the files never change while the game runs
 	bool readTriFull(const std::string& rel, TriFull& t, const std::vector<std::string>* only)
+	{
+		static std::mutex                                                     mx;
+		static std::unordered_map<std::string, std::shared_ptr<const TriFull>> cache;
+		std::string key = lowerPath(rel) + "|";
+		if (only) { key += std::to_string(only->size()); for (auto& o : *only) key += "|" + o; } else key += "*";
+		{
+			std::lock_guard lk(mx);
+			if (auto it = cache.find(key); it != cache.end()) {
+				if (!it->second) return false;
+				t = *it->second;
+				return true;
+			}
+		}
+		TriFull     fresh;
+		const bool  ok = readTriFullDisk(rel, fresh, only);
+		std::lock_guard lk(mx);
+		if (cache.size() > 64) cache.clear();   // (heads come and go - kept from growing without end)
+		cache[key] = ok ? std::make_shared<const TriFull>(fresh) : nullptr;
+		if (ok) t = std::move(fresh);
+		return ok;
+	}
+	bool readTriFullDisk(const std::string& rel, TriFull& t, const std::vector<std::string>* only)
 	{
 		const std::vector<char> b = readGameFile(lowerPath(rel));
 		if (b.size() < 64 || std::memcmp(b.data(), "FRTRI003", 8) != 0)
