@@ -9530,7 +9530,9 @@ namespace
 					// lifted). His lips' rest places are his mouth shut: on a game head the rig opens it with shapes, not its bones' parents,
 					// so the shut middle sat high above the open mouth the shaft was in, and centring nodded his head DOWN onto it (an
 					// Argonian's upper snout through the shaft). Across and along are kept from rest (they follow the shaft as it fits)
-					if (r.bones[kUpperCenter].node && r.bones[kBottomCenter].node) {
+					// z99o: game heads only (the rig) - on a High Poly Head his lip bones' offsets aren't his mouth opening (they carry the
+					// fit's own moves): his mouth's middle read ~6 high, and his head was turned 20-24 degrees up and off the shaft
+					if (!r.rig.empty() && r.bones[kUpperCenter].node && r.bones[kBottomCenter].node) {
 						const NiPoint3 Uc = r.bones[kUpperCenter].parent->world * r.bones[kUpperCenter].node->local.translate;
 						const NiPoint3 Bc = r.bones[kBottomCenter].parent->world * r.bones[kBottomCenter].node->local.translate;
 						const float    dz = 0.5f * (dot(Uc - U0, r.fz) + dot(Bc - B0, r.fz));
@@ -10545,12 +10547,27 @@ namespace
 			// z99n: each piece's vertices are in its own space - a game-head beard on a High Poly Head sat ~120 apart from the face's
 			// numbers and nothing was found within 1.2 (his beard never rode on the wrap and tore at his mouth). Both are read into
 			// his skeleton's space (the space each piece's skin is built from) before they are compared
+			// z99o: through his head bone, as each piece is skinned to it (the skeleton's root space read from each piece's skin data
+			// put every beard ~108 away - even the ones that matched before)
 			auto toRoot = [](RE::BSGeometry* x) {
 				NiTransform t;   // (identity)
-				auto* si = x ? x->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-				if (si && si->skinData) t = si->skinData->rootParentToSkin.Invert();
-				else if (x) t = x->local;
-				return t;
+				if (!x) return t;
+				auto* si = x->GetGeometryRuntimeData().skinInstance.get();
+				auto* sd = si ? si->skinData.get() : nullptr;
+				if (si && sd && si->bones && sd->boneData && sd->bones > 0) {
+					std::uint32_t k = 0;
+					for (std::uint32_t i = 0; i < sd->bones; ++i) {
+						auto* b = si->bones[i];
+						const char* nm = b && b->name.c_str() ? b->name.c_str() : "";
+						if (std::strstr(nm, "NPC Head")) { k = i; break; }
+					}
+					if (auto* b = si->bones[k]) {
+						const NiTransform* dt = si->boneWorldTransforms ? si->boneWorldTransforms[k] : nullptr;
+						t = (dt ? tOf(dt) : wOf(b)) * sd->boneData[k].skinToBone;
+						return t;
+					}
+				}
+				return x->world;
 			};
 			std::vector<NiPoint3> fv;
 			const NiTransform fX = toRoot(g);
