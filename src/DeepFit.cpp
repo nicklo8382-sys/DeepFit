@@ -694,6 +694,8 @@ namespace
 		NiAVObject*             root = nullptr;
 		std::vector<ShaftShape> shapes;
 		float                   age = 0.0f;  // seconds since built
+		std::uint64_t           sig = 0;     // z99i: what his body is made of when read (its pieces, their skins, hidden or not)
+		float                   sigAge = 0.0f;
 		std::vector<NiPoint3>   world;       // skinned this frame
 		bool                    skinnedThisFrame = false;
 		int                     looked = 0, genital = 0;  // last scan, for the log
@@ -1997,8 +1999,36 @@ namespace
 		}
 		// z99f: with his schlong read and still shown, every 60 s (every 8 s read his whole body's meshes again: 11 ms each
 		// time, "finding the shaft" in the timing log); nothing read yet - looked for every 8 s as before
-		const float every = p.shapes.empty() ? std::max(Config::get().cacheRefreshSeconds, 8.0f) : std::max(Config::get().cacheRefreshSeconds, 60.0f);
-		if (p.root != root || gone || p.age > every) {
+		// z99i: and only when his body is really made of something else now - every 60 s (or every 8 s with nothing found) read
+		// his whole body again even when nothing had changed: a 12 ms hitch a minute for each partner in a scene ("finding the
+		// shaft" in the timing log). Every 2 s now a quick look at what his body is made of (its pieces, their skins, hidden or
+		// not - a few microseconds); read again only when that changed, and every 10 minutes at the most
+		auto sigOf = [&]() {
+			std::uint64_t h = 1469598103934665603ull;
+			auto mix = [&](std::uint64_t v) { h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); };
+			traverse(root, [&](NiAVObject* o) {
+				auto* g = o ? o->AsGeometry() : nullptr;
+				if (!g) return;
+				auto* si = g->GetGeometryRuntimeData().skinInstance.get();
+				mix(reinterpret_cast<std::uintptr_t>(g));
+				mix(o->GetAppCulled() ? 1u : 0u);
+				// (a piece's skin rebuilt counts only for his schlong's own pieces - RaceMenu rebuilds his body's every few seconds)
+				for (auto& sh : p.shapes)
+					if (sh.geom.get() == g) { mix(reinterpret_cast<std::uintptr_t>(si ? si->skinPartition.get() : nullptr)); break; }
+			});
+			const auto& biped = actor->GetBiped2();
+			mix(reinterpret_cast<std::uintptr_t>(biped ? biped->objects[BIPED_OBJECTS::kModPelvisSecondary].partClone.get() : nullptr));
+			return h;
+		};
+		bool changed = false;
+		p.sigAge += delta;
+		if (p.root == root && !gone && p.sigAge >= 2.0f) {
+			p.sigAge = 0.0f;
+			const std::uint64_t now = sigOf();
+			changed = now != p.sig;
+		}
+		const float every = std::max(Config::get().cacheRefreshSeconds, 600.0f);
+		if (p.root != root || gone || changed || p.age > every) {
 			std::size_t before = p.shapes.size();
 			// 1.2.16c: what he wears on body slot 52 - every schlong framework's slot (TNG, SOS and their add-ons): a mesh
 			// under it is his schlong's own piece (as Anatomica finds it). The addon's name alone was not enough - the
@@ -2009,6 +2039,8 @@ namespace
 			}
 			buildPartner(p, root);
 			p.slotRoot = nullptr;
+			p.sig = sigOf();   // z99i
+			p.sigAge = 0.0f;
 			// 0.4.0: how he was read (the menu shows it)
 			if (p.anyMesh)
 				p.source = "anything at his lips (no schlong bones found)";
@@ -10003,8 +10035,8 @@ namespace
 		float                              cheekMax = 0.0f;
 		bool                               cheekFill = true;   // z88: (Quick Tuning: cheeks fill round a thick shaft)
 		float                              big = 1.0f;         // z88: (Quick Tuning: big-partner stretch)
-		int                                cheekN = 0, mawPulled = 0;
-		float                              cheekMost = 0.0f, mawMost = 0.0f;
+		int                                cheekN = 0, mawPulled = 0, mawFront = 0;   // (z99i: mawFront - kept behind his lips' front)
+		float                              cheekMost = 0.0f, mawMost = 0.0f, mawFrontMost = 0.0f;
 		std::vector<WrapSel>               sel;
 		std::vector<std::vector<int>>      nbr;   // z47: each one's neighbours on his face (its triangles), in sel
 		float                              selReach = 0.0f;
@@ -11610,6 +11642,61 @@ namespace
 						++w.mawPulled;
 						w.mawMost = std::max(w.mawMost, e);
 					}
+					// z99i: and never in front of his lips. The tests above look outward from his mouth's middle line (through his
+					// cheeks and jaw, past his lips' edge); where his lower lip rolls out round the shaft its front faces forward, and
+					// the lining stretched from its pinned edge (up to 5 units off its bones) came through the front of the lip - grey
+					// patches over his lower lip and flaps at its corners. Each part round his lips (angle and distance from the
+					// middle line): how far forward his face's front reaches there; the lining is kept 0.25 behind it
+					constexpr int kRB = 40;   // (0.3 units each, out to 12)
+					std::vector<float> frontY(static_cast<std::size_t>(kA) * kRB, -1e9f);
+					for (std::size_t k = 0; k < nS && k < w.sel.size(); ++k) {
+						if (!okA[k] || w.sel[k].dLine > 3.0f) continue;
+						const NiPoint3 dd = Xw[k] - C;
+						const float x = dot(dd, rg), z = dot(dd, u), r = std::sqrt(x * x + z * z);
+						if (r < 0.2f) continue;
+						int ia = static_cast<int>(std::floor((std::atan2(z, x) + kRingPi) / (2.0f * kRingPi) * kA));
+						ia = (ia % kA + kA) % kA;
+						const int rb = static_cast<int>(r / 0.3f);
+						if (rb >= kRB) continue;
+						float& fy = frontY[static_cast<std::size_t>(ia) * kRB + rb];
+						fy = std::max(fy, dot(dd, f));
+					}
+					for (std::size_t j = 0; j < nM; ++j) {
+						if (!mawOk[j] || (j < w.mawByTeeth.size() && w.mawByTeeth[j])) continue;
+						const NiPoint3 P = mawX[j] + mawMove[j];
+						const NiPoint3 dd = P - C;
+						const float x = dot(dd, rg), z = dot(dd, u), r = std::sqrt(x * x + z * z);
+						if (r < 0.2f) continue;
+						int ia = static_cast<int>(std::floor((std::atan2(z, x) + kRingPi) / (2.0f * kRingPi) * kA));
+						ia = (ia % kA + kA) % kA;
+						float lr = 1e9f, ly = 0.0f;
+						for (int da = -1; da <= 1; ++da) {
+							const int a = ((ia + da) % kA + kA) % kA;
+							if (lipN[a] && lipR[a] < lr) { lr = lipR[a]; ly = lipY[a]; }
+						}
+						if (lr > 1e8f || r < lr - 0.2f || r > lr + 4.0f) continue;   // (round his lips only - not in the mouth's opening)
+						const float y = dot(dd, f);
+						if (y < ly - 1.5f) continue;   // (deep inside: not near his lips' front)
+						const int rb = static_cast<int>(r / 0.3f);
+						if (rb >= kRB) continue;
+						float fy = -1e9f;   // (its part and those beside it - the front's lowest there, to be safe at their edges)
+						int   nF = 0;
+						for (int da = -1; da <= 1; ++da)
+							for (int dr = -1; dr <= 1; ++dr) {
+								const int a = ((ia + da) % kA + kA) % kA, b2 = rb + dr;
+								if (b2 < 0 || b2 >= kRB) continue;
+								const float v = frontY[static_cast<std::size_t>(a) * kRB + b2];
+								if (v < -1e8f) continue;
+								fy = nF ? std::min(fy, v) : v;
+								++nF;
+							}
+						if (!nF) continue;
+						const float e = y - (fy - 0.25f);
+						if (e <= 0.0f) continue;
+						mawMove[j] += f * (-std::min(e, 2.0f));
+						++w.mawFront;
+						w.mawFrontMost = std::max(w.mawFrontMost, e);
+					}
 				}
 			}
 		}
@@ -11794,8 +11881,10 @@ namespace
 			logs::info("DeepFit: shaft wrap - {:08X}: his lips' line per pass: {:.1f} off the shaft's part at his lips, {:.1f} in the shaft, {:.1f} within grip reach, {:.1f} further ({:.1f} of them his upper lip; nearest {:.2f}); grip {:.2f}, reach {:.2f} (his lower lip's +1.5)",
 				ref->GetFormID(), static_cast<float>(w.lineOff) / w.passes, static_cast<float>(w.lineIn) / w.passes, static_cast<float>(w.lineNear) / w.passes,
 				static_cast<float>(w.lineFar) / w.passes, static_cast<float>(w.lineFarUp) / w.passes, w.lineFar ? w.lineFarMin : 0.0f, w.grip, w.gripDist);
-			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones at most {:.2f}",
-				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimMost);
+			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones at most {:.2f}; kept behind his lips' front {:.1f} a pass (at most {:.2f})",
+				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimMost, static_cast<float>(w.mawFront) / w.passes, w.mawFrontMost);
+			w.mawFront = 0;
+			w.mawFrontMost = 0.0f;
 			w.mawPinN = 0;
 			w.mawRimMost = 0.0f;
 			w.lineOff = w.lineIn = w.lineNear = w.lineFar = w.lineFarUp = 0;
