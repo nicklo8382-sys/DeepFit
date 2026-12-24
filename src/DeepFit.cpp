@@ -4331,8 +4331,11 @@ namespace
 				}
 			}
 			{   // 0.4.4: the extra push eases in quickly and back out slowly
+				// z99j: and ends as soon as he pulls back (and goes quickly then) - held for its whole time, the throat stayed
+				// swollen that much deeper while the shaft was already on its way out
+				if (r.vel < -2.0f) r.extraUntil = 0.0;
 				const float to = (cfg.extraPush && r.full && g_clock < r.extraUntil) ? cfg.extraDepth : 0.0f;
-				r.extraCur += (to - r.extraCur) * (1.0f - std::exp(-delta * (to > r.extraCur ? 10.0f : 3.0f)));
+				r.extraCur += (to - r.extraCur) * (1.0f - std::exp(-delta * (to > r.extraCur ? 10.0f : (r.vel < -2.0f ? 12.0f : 3.0f))));
 				if (r.extraCur < 0.01f)
 					r.extraCur = 0.0f;
 			}
