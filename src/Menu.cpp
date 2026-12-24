@@ -859,6 +859,8 @@ namespace DeepFit::Menu
 				ch |= Slider("Wrap: grip from", &c.wrapGripDist, 0.1f, 3.0f, "%.2f units off it");
 				ch |= Slider("Wrap: upper lip reaches down", &c.wrapUpperGrip, 0.0f, 6.0f, "%.1f units further");
 				Help("Where the shaft rides low in the mouth, the upper lip's line is drawn down onto it from this much further off (the inside of the mouth showed in the gap above the shaft). 0 = only from the distance above.");
+				ch |= Check("Teeth ride with his lips", &c.teethOnLips);   // z99m
+				Help("In a scene, DeepFit's teeth are carried along with his lips (upper teeth with his upper lip, lower with his lower) instead of moving on their own - for a head whose teeth float off its jaw as the mouth opens. The tongue is left as it is.");
 				ch |= Slider("Lower lip: pulled down at most", &c.lowerLipCap, 0.0f, 8.0f, "%.1f units");
 				Help("The lower lip's bones are never moved further down than this - past it they drag the chin out with them (the \"duck bill\"). The shaft wrap still keeps the lip on the outside of the shaft. 0 = no cap.");
 				ch |= Slider("Wrap: drag along the shaft", &c.wrapDrag, 0.0f, 1.0f, "%.2f");
@@ -1352,6 +1354,10 @@ namespace DeepFit::Menu
 			const bool running = DeepFit::SceneCalibrationRunning();
 			static bool asDefault = false, allHeads = false, throat = true;
 
+			// z99l: what this page is for - run on a head that was already right, it replaced the tuned settings with measured ones
+			ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.75f, 0.3f, 1.0f }, "%s", T("Only use this if his mouth is out of proportion for his head (it opens far too wide or far too small)."));
+			ImGuiMCP::TextWrapped("%s", T("Every head DeepFit knows already comes with tuned settings - calibrating replaces them with measured ones, which can be worse. For a mouth that is only a little off, use the Quick Tuning page instead. Undo below puts the settings back."));
+			ImGuiMCP::Separator();
 			ImGuiMCP::TextWrapped("%s", DeepFit::CalibrationTargetText().c_str());
 			Help("Calibration works on one character: the one picked in the console (open it, click him, close it), else you. His head is the one he really has on - vanilla, High Poly Head, COR, UBE... - and the settings go to that head's profile.");
 			if (tp < 0)
@@ -1804,26 +1810,8 @@ namespace DeepFit::Menu
 						ImGuiMCP::TextDisabled("%s", T("(click a character in the console (~) to jump to their head)"));
 				}
 			}
-			// z94: fit a head to its own shape (the Calibrate page's head step, with its reach and closing settings too)
-			{
-				static int fitAsk = 0;
-				if (fitAsk == 0) {
-					if (ImGuiMCP::SmallButton(T("Fit this character's head automatically")))
-						fitAsk = 1;
-					Help("Measures the head of the character picked in the console (else yours) - where its lips are and how far its own jaw, lip and corner shapes move them - and sets that head's base settings from it, reach and closing included. The sliders and quick looks here then scale a head that fits. Undo is on the Calibrate page.");
-				} else {
-					ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.75f, 0.3f, 1.0f }, "%s", DeepFit::CalibrationTargetText().c_str());
-					ImGuiMCP::SameLine();
-					if (ImGuiMCP::SmallButton(T("Yes, fit it"))) {
-						DeepFit::RequestHeadCalibration(true, false, false);
-						fitAsk = 0;
-					}
-					ImGuiMCP::SameLine();
-					if (ImGuiMCP::SmallButton(T("No###fitno"))) fitAsk = 0;
-				}
-				if (const std::string st = DeepFit::HeadCalibrationStatus(); !st.empty())
-					ImGuiMCP::TextDisabled("%s", st.c_str());
-			}
+			// (z99l: "Fit this character's head automatically" taken off this page - calibrating is on the Calibrate page only, at the
+			// bottom of the menu: run on a head that was already right, it replaced its tuned settings)
 			Help("All heads: one set of sliders for every head. Pick a head (grouped by mod - High Poly Head men, women, Argonian, Khajiit, the game's own heads, COR...) to adjust only that one, as heads are not all the same shape. A head's own sliders multiply with the All heads ones (All 120% x head 90% = 108%). Heads with their own set are marked *.");
 			DeepFit::SimpleSet  tmp;
 			DeepFit::SimpleSet* set = &sk.all;
@@ -3046,7 +3034,6 @@ namespace DeepFit::Menu
 		SKSEMenuFramework::SetSection("DeepFit");
 		SKSEMenuFramework::AddSectionItem("Quick Tuning", DrawSimple);   // z79: first - one set of sliders for every head (z87: was "Simple")
 		SKSEMenuFramework::AddSectionItem("Search", DrawSearch);   // z69
-		SKSEMenuFramework::AddSectionItem("Calibrate", DrawCalibrate);   // 1.2.15 (1.2.16: the first page)
 		SKSEMenuFramework::AddSectionItem("Lips", DrawLips);
 		SKSEMenuFramework::AddSectionItem("Mouth", DrawMouthPage);
 		SKSEMenuFramework::AddSectionItem("Tongue, teeth & mouth look", DrawMawColour);   // 0.6.5 (1.2.16c: was "Mouth colour", last but a few - moved up and named for what is on it)
@@ -3060,6 +3047,7 @@ namespace DeepFit::Menu
 		SKSEMenuFramework::AddSectionItem("Race defaults", DrawRaceMaws);   // 0.6.9k
 		SKSEMenuFramework::AddSectionItem("Testing", DrawTesting);
 		SKSEMenuFramework::AddSectionItem("Info", DrawInfo);
+		SKSEMenuFramework::AddSectionItem("Calibrate", DrawCalibrate);   // 1.2.15 (z99l: last - only for a head whose mouth is out of proportion)
 		logs::info("DeepFit: settings pages added to the SKSE Menu Framework");
 	}
 }
