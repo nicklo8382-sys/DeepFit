@@ -9537,6 +9537,12 @@ namespace
 						const NiPoint3 Bc = r.bones[kBottomCenter].parent->world * r.bones[kBottomCenter].node->local.translate;
 						const float    dz = 0.5f * (dot(Uc - U0, r.fz) + dot(Bc - B0, r.fz));
 						if (std::isfinite(dz)) midC += r.fz * std::clamp(dz, -8.0f, 4.0f);
+					} else if (r.rig.empty() && r.headThick > 0.5f) {
+						// z99p: a High Poly Head - his upper lip rests on the shaft's top: the shaft's middle belongs half its height under
+						// his upper lip, not at his shut lips' middle (the shaft 2.3 under that, and his head nodded 12-13 degrees down onto
+						// it). Only ever lowered - never raised above his shut mouth
+						const float dz = dot(U0 - midC, r.fz) - 0.5f * std::clamp(r.headThick, 1.0f, 10.0f);
+						if (std::isfinite(dz)) midC += r.fz * std::clamp(dz, -5.0f, 0.0f);
 					}
 					if (haveRun) midC = pivotRun + Run * (midC - pivotRun);
 				}
@@ -10069,6 +10075,7 @@ namespace
 		std::vector<NiPointer<BSGeometry>> beardG;     // z99l: his beard (and anything else lying on his face round his mouth) ...
 		std::vector<std::vector<WrapSel>>  beardSel;   // ... its vertices there ...
 		std::vector<std::vector<int>>      beardK;     // ... and the point of his face each one rides on (in sel)
+		std::vector<std::vector<NiPoint3>> beardRest, beardFaceRest;   // z99q: each beard vertex and the face point it rides on, as both were when chosen
 		std::vector<NiTransform>           beardX;     // z99n: ... and his face's space turned into the beard's (a beard made for the game's head on a High Poly Head)
 		struct GumLink { int sel = -1; std::uint32_t t = 0; LmSkin tk; NiPoint3 off; float g = 0.0f; bool up = false; };
 		std::vector<std::vector<int>>      mawNbr;   // z55: the inside of his mouth's neighbours (in mawSel) - its gums' moves spread into the lining round them
@@ -10542,7 +10549,7 @@ namespace
 		// z99l: his beard rides on his face - it followed his face's shapes and bones but not the wrap's moves (pushed out round the
 		// shaft, his cheeks swelled), so his face came out through it and it tore at his mouth's corners. Each of its vertices
 		// within 1.2 of his face round his mouth takes the move of the point of his face it sits on
-		w.beardG.clear(); w.beardSel.clear(); w.beardK.clear(); w.beardX.clear();
+		w.beardG.clear(); w.beardSel.clear(); w.beardK.clear(); w.beardX.clear(); w.beardRest.clear(); w.beardFaceRest.clear();
 		{
 			// z99n: each piece's vertices are in its own space - a game-head beard on a High Poly Head sat ~120 apart from the face's
 			// numbers and nothing was found within 1.2 (his beard never rode on the wrap and tore at his mouth). Both are read into
@@ -10572,6 +10579,7 @@ namespace
 			std::vector<NiPoint3> fv;
 			const NiTransform fX = toRoot(g);
 			if (dynVerts(g, fv) && !fv.empty() && g->parent) {
+				const std::vector<NiPoint3> fvRaw = fv;   // z99q
 				for (auto& p : fv) p = fX * p;
 				for (auto& ch : g->parent->GetChildren()) {
 					auto* bg = ch ? ch->AsGeometry() : nullptr;
@@ -10589,12 +10597,14 @@ namespace
 						continue;
 					std::vector<NiPoint3> bv;
 					if (!dynVerts(bg, bv) || bv.empty()) continue;
+					const std::vector<NiPoint3> bvRaw = bv;   // z99q
 					const NiTransform bX = toRoot(bg);
 					for (auto& p : bv) p = bX * p;
 					std::vector<WrapSel> bs; std::vector<int> bk;
 					float nearest = 1e30f;
+					const float reachB = nm.find("beard") != std::string::npos ? 2.0f : 1.2f;   // z99q: (a beard sits a little off his skin)
 					for (std::uint32_t i = 0; i < bv.size(); ++i) {
-						float best = 1.2f * 1.2f; int bi = -1;
+						float best = reachB * reachB; int bi = -1;
 						for (std::size_t k = 0; k < w.sel.size(); ++k) {
 							if (w.sel[k].i >= fv.size()) continue;
 							const NiPoint3 d = bv[i] - fv[w.sel[k].i];
@@ -10614,6 +10624,14 @@ namespace
 					}
 					if (Config::get().debugLog)
 						logs::info("DeepFit: shaft wrap - his face: {} ({} of its {} vertices) rides on it round his mouth", bg->name.c_str() ? bg->name.c_str() : "?", bs.size(), bv.size());
+					{   // z99q
+						std::vector<NiPoint3> br, fr;
+						for (std::size_t j = 0; j < bs.size(); ++j) {
+							br.push_back(bvRaw[bs[j].i]);
+							fr.push_back(fvRaw[w.sel[static_cast<std::size_t>(bk[j])].i]);
+						}
+						w.beardRest.push_back(std::move(br)); w.beardFaceRest.push_back(std::move(fr));
+					}
 					w.beardG.emplace_back(bg); w.beardSel.push_back(std::move(bs)); w.beardK.push_back(std::move(bk));
 					w.beardX.push_back(bX.Invert() * fX);
 				}
@@ -12141,9 +12159,15 @@ namespace
 				float*         q = bvv + static_cast<std::size_t>(bs.i) * 4;
 				const NiPoint3 cur(q[0], q[1], q[2]);
 				if (!(bs.have && samePt(cur, bs.wrote))) bs.base = cur;   // (FaceGen / MFEE wrote it again: its own place now)
-				bs.disp = w.sel[static_cast<std::size_t>(k)].disp;
+				const auto& fs = w.sel[static_cast<std::size_t>(k)];
+				bs.disp = fs.disp;
+				// z99q: and every other move of the face point it sits on since it was chosen (his cheeks' shapes, his jaw's and lips'
+				// shapes): the beard took only the wrap's pushes, and his swelled cheeks came out through it - the beard went by its
+				// own shapes (through MFEE, which doesn't always take it on a High Poly Head). It is put where its face point took it
+				const bool rest = b < w.beardRest.size() && j < w.beardRest[b].size() && b < w.beardFaceRest.size() && j < w.beardFaceRest[b].size();
+				if (rest && fs.have) bs.disp = bs.disp + (fs.base - w.beardFaceRest[b][j]);
 				if (b < w.beardX.size()) bs.disp = (w.beardX[b].rotate * bs.disp) * w.beardX[b].scale;   // z99n: (his face's move in the beard's own space)
-				const NiPoint3 out = bs.base + bs.disp;
+				const NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + bs.disp : bs.base + bs.disp;
 				if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 				bs.wrote = out;
 				bs.have = true;
