@@ -2009,6 +2009,9 @@ namespace
 			traverse(root, [&](NiAVObject* o) {
 				auto* g = o ? o->AsGeometry() : nullptr;
 				if (!g) return;
+				// z99k: not RaceMenu's overlay copies ("Body [Ovl0]" ...) - they are made again every few seconds (dirt, cum and
+				// paint overlays changing), and each time his whole body was read again: 11 ms every 6-8 s for a partner
+				if (const char* gn = g->name.c_str(); gn && std::strstr(gn, "Ovl")) return;
 				auto* si = g->GetGeometryRuntimeData().skinInstance.get();
 				mix(reinterpret_cast<std::uintptr_t>(g));
 				mix(o->GetAppCulled() ? 1u : 0u);
