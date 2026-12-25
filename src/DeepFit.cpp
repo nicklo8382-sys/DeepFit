@@ -9512,6 +9512,34 @@ namespace
 						B = C + norm(a - b) * std::max(len(B - C), 6.0f);
 					}
 				}
+				// z99t: no bone piece at his lips (a horse: its shaft's bones are not where its mesh is, or too few to give a
+				// piece) - the line of the shaft's own mesh where it passes his mouth: its points within 10 of his lips, their
+				// middle and the way they run. Without it his mouth was never centred on a horse (his head turned 0-1 degrees
+				// and an HPH Argonian's snout missed it)
+				if (!haveSeg && shaft.size() >= 24) {
+					NiPoint3 m(0, 0, 0); int n = 0;
+					for (const auto& q : shaft) if (len(q - C) < 10.0f) { m += q; ++n; }
+					if (n >= 24) {
+						m = m * (1.0f / static_cast<float>(n));
+						float cxx = 0, cxy = 0, cxz = 0, cyy = 0, cyz = 0, czz = 0;
+						for (const auto& q : shaft)
+							if (len(q - C) < 10.0f) {
+								const NiPoint3 d = q - m;
+								cxx += d.x * d.x; cxy += d.x * d.y; cxz += d.x * d.z; cyy += d.y * d.y; cyz += d.y * d.z; czz += d.z * d.z;
+							}
+						NiPoint3 ax = norm(B - C);
+						if (!(len(ax) > 0.5f)) ax = NiPoint3(0, 1, 0);
+						for (int it = 0; it < 12; ++it) {
+							const NiPoint3 w2(cxx * ax.x + cxy * ax.y + cxz * ax.z, cxy * ax.x + cyy * ax.y + cyz * ax.z, cxz * ax.x + cyz * ax.y + czz * ax.z);
+							const float lw = len(w2);
+							if (lw < 1e-6f) break;
+							ax = w2 * (1.0f / lw);
+						}
+						if (dot(ax, B - C) < 0.0f) ax = ax * -1.0f;   // (pointing back out of his mouth, towards its base)
+						segA = m + ax * 5.0f; segB = m - ax * 5.0f; haveSeg = true;   // (as the bones' piece: segA nearer the base)
+						B = C + ax * std::max(len(B - C), 6.0f);
+					}
+				}
 				// z35: aimed through the middle of his mouth - the middle of his four lip points (upper, lower, both corners) -
 				// then "aim point behind his lips" further in. On a snout the corners sit far back, so it is well inside the
 				// snout, not at its tip
@@ -11002,10 +11030,16 @@ namespace
 				};
 				std::vector<int> upA, loA;
 				w.lineSet.assign(w.sel.size(), NiPoint3(0, 0, 0));
-				for (std::size_t k = 0; k < w.sel.size(); ++k) {
-					if (w.sel[k].dLine > 0.45f || w.sel[k].i >= v.size()) continue;
-					w.lineSet[k] = v[w.sel[k].i];
-					(lower(v[w.sel[k].i]) ? loA : upA).push_back(static_cast<int>(k));
+				// z99t: wider if too few - a game head's lips' line is a few points only (a vanilla Argonian's had under four on a
+				// side within 0.45, and none of its teeth were attached)
+				for (const float band : { 0.45f, 1.0f, 2.0f }) {
+					upA.clear(); loA.clear();
+					for (std::size_t k = 0; k < w.sel.size(); ++k) {
+						if (w.sel[k].dLine > band || w.sel[k].i >= v.size()) continue;
+						w.lineSet[k] = v[w.sel[k].i];
+						(lower(v[w.sel[k].i]) ? loA : upA).push_back(static_cast<int>(k));
+					}
+					if (upA.size() >= 4 && loA.size() >= 4) break;
 				}
 				float nearSum = 0.0f; int nn = 0;
 				if (upA.size() >= 4 && loA.size() >= 4)
@@ -11020,7 +11054,7 @@ namespace
 							bd[at] = d; bi[at] = k;
 						}
 						if (bi[3] < 0) continue;
-						if (bd[0] > 3.0f) continue;   // z99n: (deep in his mouth - his tongue and back teeth stay as they are)
+						if (bd[0] > 5.0f) continue;   // z99n: (deep in his mouth - his tongue and back teeth stay as they are; z99t: 5 - a snout's teeth sit further from its lips)
 						std::array<float, 4> wt{}; float ws = 0.0f;
 						for (int q = 0; q < 4; ++q) { wt[q] = 1.0f / (bd[q] + 0.3f); ws += wt[q]; }
 						for (auto& x : wt) x /= ws;
@@ -11031,7 +11065,7 @@ namespace
 				// (the same space as his face - his teeth within a few units of his lips' line - else left alone)
 				w.teethOn = nn > 20 && nearSum / static_cast<float>(nn) < 4.0f;
 				if (Config::get().debugLog)
-					logs::info("DeepFit: shaft wrap - its teeth ride with his lips: {} ({} of their {} vertices, {:.1f} from his lips' line on average)", w.teethOn ? "yes" : "no (not nearSum his lips' line)", nn, tv.size(), nn ? nearSum / static_cast<float>(nn) : 0.0f);
+					logs::info("DeepFit: shaft wrap - its teeth ride with his lips: {} ({} of their {} vertices, {:.1f} from his lips' line on average; his lips' line {} upper / {} lower points)", w.teethOn ? "yes" : "no (not near his lips' line)", nn, tv.size(), nn ? nearSum / static_cast<float>(nn) : 0.0f, upA.size(), loA.size());
 				if (!w.teethOn) { w.teethSel.clear(); w.teethA.clear(); w.teethW.clear(); w.teethSet.clear(); }
 			}
 		}
