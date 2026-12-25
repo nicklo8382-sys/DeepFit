@@ -9716,7 +9716,8 @@ namespace
 							NiPoint3 off = cQ - mid2;
 							off = off - cU * dot(off, cU);
 							const float lo = len(off);
-							if (lo < 0.2f || lo > cfg.headAimNear + 2.0f) break;
+							if (lo < 0.2f || lo > cfg.headAimNear + 12.0f) break;   // (z99y: + 12 - the turn to face along a horse's shaft swung an
+							// Argonian's snout 8-10 off it, past the old + 2, and nothing brought it back: his head pushed about, his mouth off it)
 							const NiPoint3 lev2 = mid2 - cPivot;
 							float la = dot(lev2, cU);
 							if (std::fabs(la) < 3.0f) la = la < 0.0f ? -3.0f : 3.0f;   // (a short lever: gently, not a jump)
@@ -9729,11 +9730,21 @@ namespace
 							r.headCentre = lo;
 						}
 						{   // z99w: what is really left after the last step (the log read the step before it)
-							const float tl = len(t);
-							const NiPoint3 mid2 = tl > 1e-6f ? cPivot + axisAngle(t * (1.0f / tl), tl) * (midC - cPivot) : midC;
-							NiPoint3 off = cQ - mid2;
-							off = off - cU * dot(off, cU);
-							r.headCentre = len(off);
+							auto leftOf = [&](const NiPoint3& tt) {
+								const float tl = len(tt);
+								const NiPoint3 mid2 = tl > 1e-6f ? cPivot + axisAngle(tt * (1.0f / tl), tl) * (midC - cPivot) : midC;
+								NiPoint3 off = cQ - mid2;
+								off = off - cU * dot(off, cU);
+								return len(off);
+							};
+							r.headCentre = leftOf(t);
+							// z99y: and never worse than the animation had it - if every turn together still leaves his mouth further off the
+							// shaft than it was, the turn is cut back (halved, a few times) until it isn't
+							const float was = leftOf(NiPoint3(0, 0, 0));
+							for (int cut = 0; cut < 4 && r.headCentre > was + 0.3f; ++cut) {
+								t = t * 0.5f;
+								r.headCentre = leftOf(t);
+							}
 						}
 					}
 					const float mx = std::clamp(cfg.headAimMaxDeg, 0.0f, 90.0f) * 0.01745329f, lt = len(t);
@@ -12249,6 +12260,8 @@ namespace
 				BSSpinLockGuard     tl(trd.lock);
 				const std::uint32_t tnv = trd.dataSize / 16;
 				float*              tvv = static_cast<float*>(trd.dynamicData);
+				const NiTransform   tFHx = headXf(w.geo.get());               // z99y
+				const NiTransform   tTHi = headXf(w.teeth.get()).Invert();
 				for (std::size_t j = 0; j < w.teethSel.size(); ++j) {
 					auto& ts = w.teethSel[j];
 					if (ts.i >= tnv) continue;
@@ -12257,14 +12270,25 @@ namespace
 					if (!(ts.have && samePt(cur, ts.wrote))) ts.base = cur;
 					NiPoint3 want(0, 0, 0);
 					if (nearM) {
-						NiPoint3 mv(0, 0, 0);
+						NiPoint3 mv(0, 0, 0), bw(0, 0, 0);
 						for (int a = 0; a < 4; ++a) {
 							const int k = w.teethA[j][a];
 							if (k < 0 || static_cast<std::size_t>(k) >= nS || w.sel[static_cast<std::size_t>(k)].i >= nv) continue;
-							const float* fq = v + static_cast<std::size_t>(w.sel[static_cast<std::size_t>(k)].i) * 4;
-							mv += (NiPoint3(fq[0], fq[1], fq[2]) - w.lineSet[static_cast<std::size_t>(k)]) * w.teethW[j][a];
+							const auto&  fs = w.sel[static_cast<std::size_t>(k)];
+							const float* fq = v + static_cast<std::size_t>(fs.i) * 4;
+							const NiPoint3 fNow(fq[0], fq[1], fq[2]);
+							mv += (fNow - w.lineSet[static_cast<std::size_t>(k)]) * w.teethW[j][a];
+							// z99y: and what his face's bones do to that point - on a High Poly Head his jaw drops by DeepFit's bones, not
+							// shapes: his lower teeth saw nothing of it and hung in his open mouth
+							if (fs.k.ok) {
+								NiPoint3 X; NiMatrix3 A;
+								if (skinnedNow(w.geo.get(), fNow, fs.k, X, A)) {
+									const NiPoint3 d = X - tFHx * fNow;
+									if (std::isfinite(d.x) && len(d) < 15.0f) bw += d * w.teethW[j][a];
+								}
+							}
 						}
-						want = (w.teethSet[j] + (w.teethX.rotate * mv) * w.teethX.scale) - ts.base;   // (z99s: in its own space)
+						want = (w.teethSet[j] + (w.teethX.rotate * mv) * w.teethX.scale + (tTHi.rotate * bw) * tTHi.scale) - ts.base;   // (z99s: in its own space)
 					}
 					const float tau = dot(want, want) > dot(ts.disp, ts.disp) ? 0.05f : 0.15f;
 					ts.disp += (want - ts.disp) * (1.0f - std::exp(-dt / tau));
