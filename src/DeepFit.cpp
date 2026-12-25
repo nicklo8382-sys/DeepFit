@@ -3798,6 +3798,11 @@ namespace
 				break;
 			}
 		}
+		// z99s: or deep in it - 8 units and more behind his lips, near his mouth's line (his lips at the shaft's base, where its
+		// mesh ends, read nothing at his lips at the deepest part of a stroke)
+		if (!inMouth && r.lastH > 0.5f)
+			for (auto& p : hs)
+				if (p.y < -8.0f && p.y > -40.0f && p.x * p.x + p.z * p.z < 25.0f) { inMouth = true; break; }
 		// 1.2.16z: "Lips feel the shaft" - no fresh reading of his lips (the shaft out, or it off): the nudges ease away
 		if (!Config::get().lipLoop) {
 			r.loopU = r.loopL = r.loopC = 0.0f;
@@ -3838,7 +3843,10 @@ namespace
 			bool through = zTop > zBot;
 			// 0.4.5: lost for a frame or two (a thin part, a gap in his mesh) - keep the mouth as it was for a moment instead
 			// of letting it snap shut and open again
-			if (!through && inMouth && g_clock - r.lastThroughAt < 0.35) {
+			// z99s: or the shaft's tip deep in him (over 8 units in) - at the deepest part of a climax his lips reached the shaft's
+			// base, where its mesh ends: nothing to read at his lips, his mouth wasn't counted as having it, and his jaw snapped
+			// between open and part-shut every stroke (the "chattering")
+			if (!through && (inMouth || depth > 8.0f) && r.lastH > 0.5f && g_clock - r.lastThroughAt < 0.35) {
 				through = true;
 				zTop = 0.5f * r.lastH; zBot = -0.5f * r.lastH;
 				xL = -0.5f * r.lastW; xR = 0.5f * r.lastW;
@@ -10075,7 +10083,8 @@ namespace
 		std::vector<NiPointer<BSGeometry>> beardG;     // z99l: his beard (and anything else lying on his face round his mouth) ...
 		std::vector<std::vector<WrapSel>>  beardSel;   // ... its vertices there ...
 		std::vector<std::vector<int>>      beardK;     // ... and the point of his face each one rides on (in sel)
-		std::vector<std::vector<NiPoint3>> beardRest, beardFaceRest;   // z99q: each beard vertex and the face point it rides on, as both were when chosen
+		std::vector<std::vector<NiPoint3>> beardRest, beardFaceRest;
+		NiTransform                        teethX;     // z99s: his face's space turned into its teeth's (the game's mouth piece sits in its own)   // z99q: each beard vertex and the face point it rides on, as both were when chosen
 		std::vector<NiTransform>           beardX;     // z99n: ... and his face's space turned into the beard's (a beard made for the game's head on a High Poly Head)
 		struct GumLink { int sel = -1; std::uint32_t t = 0; LmSkin tk; NiPoint3 off; float g = 0.0f; bool up = false; };
 		std::vector<std::vector<int>>      mawNbr;   // z55: the inside of his mouth's neighbours (in mawSel) - its gums' moves spread into the lining round them
@@ -10256,6 +10265,26 @@ namespace
 			wt += k.w[c];
 		}
 		return wt > 0.5f;
+	}
+	// z99r: a skinned piece's mesh -> world through his head bone alone (how a beard, skinned to his head only, is drawn)
+	NiTransform headXf(BSGeometry* x)
+	{
+		NiTransform t;
+		if (!x) return t;
+		auto* si = x->GetGeometryRuntimeData().skinInstance.get();
+		auto* sd = si ? si->skinData.get() : nullptr;
+		if (si && sd && si->bones && sd->boneData && sd->bones > 0) {
+			std::uint32_t k = 0;
+			for (std::uint32_t i = 0; i < sd->bones; ++i) {
+				auto* b = si->bones[i];
+				if (b && b->name.c_str() && std::strstr(b->name.c_str(), "NPC Head")) { k = i; break; }
+			}
+			if (auto* b = si->bones[k]) {
+				const NiTransform& bw = (si->boneWorldTransforms && si->boneWorldTransforms[k]) ? *si->boneWorldTransforms[k] : b->world;
+				return bw * sd->boneData[k].skinToBone;
+			}
+		}
+		return x->world;
 	}
 	// z55: a skinned mesh's bone list read as one list, or per partition - the way that puts it on his head bone (the inside
 	// of his mouth and its teeth were read as one list only: with more than one partition each vertex got another one's
@@ -10956,6 +10985,12 @@ namespace
 		if (c.teethOnLips && w.teeth && haveLm) {
 			std::vector<NiPoint3> tv;
 			if (dynVerts(w.teeth.get(), tv) && !tv.empty()) {
+				// z99s: read in his face's space - the game's mouth piece (a vanilla Argonian's) keeps its vertices in its own: none
+				// was within 3 of his lips' line ("0 of their 478 vertices") and the option did nothing
+				const std::vector<NiPoint3> tvRaw = tv;
+				const NiTransform tF = headXf(g).Invert() * headXf(w.teeth.get());
+				for (auto& p : tv) p = tF * p;
+				w.teethX = tF.Invert();
 				const NiPoint3 &U = v[lm[0]], &D = v[lm[1]], &A = v[lm[2]], &Bc = v[lm[3]];
 				auto lower = [&](const NiPoint3& p) {   // (nearest of his lips' four half-lines is one of the lower two)
 					float best = 1e30f; int bi = -1, cc = 0;
@@ -10990,7 +11025,7 @@ namespace
 						for (int q = 0; q < 4; ++q) { wt[q] = 1.0f / (bd[q] + 0.3f); ws += wt[q]; }
 						for (auto& x : wt) x /= ws;
 						WrapSel ts; ts.i = i;
-						w.teethSel.push_back(ts); w.teethA.push_back(bi); w.teethW.push_back(wt); w.teethSet.push_back(tv[i]);
+						w.teethSel.push_back(ts); w.teethA.push_back(bi); w.teethW.push_back(wt); w.teethSet.push_back(tvRaw[i]);
 						nearSum += bd[0]; ++nn;
 					}
 				// (the same space as his face - his teeth within a few units of his lips' line - else left alone)
@@ -11948,6 +11983,10 @@ namespace
 						if (!nF) continue;
 						const float e = y - (fy - 0.25f);
 						if (e <= 0.0f) continue;
+						// z99s: a little only - lining far in front of his lips' front there is a snout's own (an Argonian's opens
+						// long and wide): pulled back up to 5 units it came away from his jaw and teeth (the inside of his mouth hung
+						// apart from them). What comes through a lip is a little in front of it
+						if (e > 1.5f) continue;
 						mawMove[j] += f * (-std::min(e, 2.0f));
 						// z99m: moved back, it can come out through his cheek behind his lip's corner (his face is narrower there and
 						// the cheek test above has already run - a patch of the lining showed on a woman's cheek): kept inside his
@@ -12132,7 +12171,7 @@ namespace
 							const float* fq = v + static_cast<std::size_t>(w.sel[static_cast<std::size_t>(k)].i) * 4;
 							mv += (NiPoint3(fq[0], fq[1], fq[2]) - w.lineSet[static_cast<std::size_t>(k)]) * w.teethW[j][a];
 						}
-						want = (w.teethSet[j] + mv) - ts.base;
+						want = (w.teethSet[j] + (w.teethX.rotate * mv) * w.teethX.scale) - ts.base;   // (z99s: in its own space)
 					}
 					const float tau = dot(want, want) > dot(ts.disp, ts.disp) ? 0.05f : 0.15f;
 					ts.disp += (want - ts.disp) * (1.0f - std::exp(-dt / tau));
@@ -12151,6 +12190,10 @@ namespace
 			if (!brd.dynamicData || brd.dataSize < 16) continue;
 			BSSpinLockGuard     bl(brd.lock);
 			const std::uint32_t bnv = brd.dataSize / 16;
+			// z99r: his face's bones' share - on a High Poly Head his lips and jaw move by DeepFit's bones, not shapes; the beard
+			// (on his head bone only) stayed put and his lips came out over it. What those bones add to each face point is added
+			const NiTransform fHx = headXf(w.geo.get());
+			const NiTransform bHi = headXf(w.beardG[b].get()).Invert();
 			float*              bvv = static_cast<float*>(brd.dynamicData);
 			for (std::size_t j = 0; j < w.beardSel[b].size(); ++j) {
 				auto& bs = w.beardSel[b][j];
@@ -12167,6 +12210,14 @@ namespace
 				const bool rest = b < w.beardRest.size() && j < w.beardRest[b].size() && b < w.beardFaceRest.size() && j < w.beardFaceRest[b].size();
 				if (rest && fs.have) bs.disp = bs.disp + (fs.base - w.beardFaceRest[b][j]);
 				if (b < w.beardX.size()) bs.disp = (w.beardX[b].rotate * bs.disp) * w.beardX[b].scale;   // z99n: (his face's move in the beard's own space)
+				if (rest && fs.have && fs.k.ok) {   // z99r
+					NiPoint3 X; NiMatrix3 A;
+					const NiPoint3 mp = fs.base + fs.disp;
+					if (skinnedNow(w.geo.get(), mp, fs.k, X, A)) {
+						const NiPoint3 d = X - fHx * mp;
+						if (std::isfinite(d.x) && len(d) < 15.0f) bs.disp = bs.disp + (bHi.rotate * d) * bHi.scale;
+					}
+				}
 				const NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + bs.disp : bs.base + bs.disp;
 				if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 				bs.wrote = out;
