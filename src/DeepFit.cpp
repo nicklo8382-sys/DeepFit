@@ -9710,7 +9710,7 @@ namespace
 					// COR woman: 10 degrees off, turned 2, her mouth's middle 1-2 off the shaft and it went in at her lip's corner).
 					// What is still off is turned across, a few times over, so his mouth ends up on the shaft's middle line
 					if (cOk) {
-						for (int it = 0; it < 4; ++it) {
+						for (int it = 0; it < 8; ++it) {   // (z99w: 8 - four stopped 1-2 short on a snout with a horse)
 							const float tl = len(t);
 							const NiPoint3 mid2 = tl > 1e-6f ? cPivot + axisAngle(t * (1.0f / tl), tl) * (midC - cPivot) : midC;
 							NiPoint3 off = cQ - mid2;
@@ -9727,6 +9727,13 @@ namespace
 							if (lw > mxw) w = w * (mxw / lw);
 							t = t + w;
 							r.headCentre = lo;
+						}
+						{   // z99w: what is really left after the last step (the log read the step before it)
+							const float tl = len(t);
+							const NiPoint3 mid2 = tl > 1e-6f ? cPivot + axisAngle(t * (1.0f / tl), tl) * (midC - cPivot) : midC;
+							NiPoint3 off = cQ - mid2;
+							off = off - cU * dot(off, cU);
+							r.headCentre = len(off);
 						}
 					}
 					const float mx = std::clamp(cfg.headAimMaxDeg, 0.0f, 90.0f) * 0.01745329f, lt = len(t);
@@ -10168,6 +10175,8 @@ namespace
 		float                              cheekMax = 0.0f;
 		bool                               cheekFill = true;   // z88: (Quick Tuning: cheeks fill round a thick shaft)
 		float                              big = 1.0f;         // z88: (Quick Tuning: big-partner stretch)
+		float                              bdWrap = 0.0f, bdShape = 0.0f, bdBone = 0.0f, bdRewrote = 0.0f;   // z99v: (the log - the beard's largest moves, and how far it was off what DeepFit wrote)
+		long                               bdN = 0, bdOver = 0;
 		int                                cheekN = 0, mawPulled = 0, mawFront = 0;   // (z99i: mawFront - kept behind his lips' front)
 		float                              cheekMost = 0.0f, mawMost = 0.0f, mawFrontMost = 0.0f;
 		std::vector<WrapSel>               sel;
@@ -11067,26 +11076,29 @@ namespace
 				for (auto& p : tv) p = tF * p;
 				w.teethX = tF.Invert();
 				const NiPoint3 &U = v[lm[0]], &D = v[lm[1]], &A = v[lm[2]], &Bc = v[lm[3]];
-				auto lower = [&](const NiPoint3& p) {   // (nearest of his lips' four half-lines is one of the lower two)
-					float best = 1e30f; int bi = -1, cc = 0;
-					for (const NiPoint3& q : { segP(p, A, U), segP(p, U, Bc), segP(p, A, D), segP(p, D, Bc) }) {
-						if (const float e = len(p - q); e < best) { best = e; bi = cc; }
-						++cc;
-					}
-					return bi >= 2;
-				};
+				// z99x: upper or lower by which side of his mouth's closing line it lies - the plane through his lips' corners and the
+				// middle of his lips' front, facing up his face (the side his eyes are). The nearest-half-line test put most of a
+				// snout's teeth with his upper lip (117 upper, 27 lower), and the lower teeth floated over his dropped jaw. Each tooth
+				// rides on the four nearest points of his face on its own side - not only his lips' line: his lower jaw's inside too,
+				// so the lower teeth go down with his jaw
+				const NiPoint3 Mf = (U + D) * 0.5f, Mc = (A + Bc) * 0.5f;
+				NiPoint3       fwdF = Mf - Mc;
+				NiPoint3       acr = Bc - A;
+				NiPoint3       upF(acr.y * fwdF.z - acr.z * fwdF.y, acr.z * fwdF.x - acr.x * fwdF.z, acr.x * fwdF.y - acr.y * fwdF.x);
+				if (len(upF) < 1e-4f) upF = NiPoint3(0, 0, 1);
+				upF = norm(upF);
+				{   // (pointing up his face: the most of his face lies that way)
+					float sgn = 0.0f;
+					for (std::size_t q2 = 0; q2 < v.size(); q2 += 7) sgn += dot(v[q2] - Mf, upF);
+					if (sgn < 0.0f) upF = upF * -1.0f;
+				}
+				auto lower = [&](const NiPoint3& p) { return dot(p - Mf, upF) < 0.0f; };
 				std::vector<int> upA, loA;
 				w.lineSet.assign(w.sel.size(), NiPoint3(0, 0, 0));
-				// z99t: wider if too few - a game head's lips' line is a few points only (a vanilla Argonian's had under four on a
-				// side within 0.45, and none of its teeth were attached)
-				for (const float band : { 0.45f, 1.0f, 2.0f }) {
-					upA.clear(); loA.clear();
-					for (std::size_t k = 0; k < w.sel.size(); ++k) {
-						if (w.sel[k].dLine > band || w.sel[k].i >= v.size()) continue;
-						w.lineSet[k] = v[w.sel[k].i];
-						(lower(v[w.sel[k].i]) ? loA : upA).push_back(static_cast<int>(k));
-					}
-					if (upA.size() >= 4 && loA.size() >= 4) break;
+				for (std::size_t k = 0; k < w.sel.size(); ++k) {
+					if (w.sel[k].i >= v.size()) continue;
+					w.lineSet[k] = v[w.sel[k].i];
+					(lower(v[w.sel[k].i]) ? loA : upA).push_back(static_cast<int>(k));
 				}
 				float nearSum = 0.0f; int nn = 0;
 				if (upA.size() >= 4 && loA.size() >= 4)
@@ -12284,19 +12296,22 @@ namespace
 				const NiPoint3 cur(q[0], q[1], q[2]);
 				if (!(bs.have && samePt(cur, bs.wrote))) bs.base = cur;   // (FaceGen / MFEE wrote it again: its own place now)
 				const auto& fs = w.sel[static_cast<std::size_t>(k)];
+				if (bs.have) { const float off = len(cur - bs.wrote); if (off > 1e-4f) { ++w.bdOver; w.bdRewrote = std::max(w.bdRewrote, off); } }   // z99v
+				++w.bdN;
+				w.bdWrap = std::max(w.bdWrap, len(fs.disp));
 				bs.disp = fs.disp;
 				// z99q: and every other move of the face point it sits on since it was chosen (his cheeks' shapes, his jaw's and lips'
 				// shapes): the beard took only the wrap's pushes, and his swelled cheeks came out through it - the beard went by its
 				// own shapes (through MFEE, which doesn't always take it on a High Poly Head). It is put where its face point took it
 				const bool rest = b < w.beardRest.size() && j < w.beardRest[b].size() && b < w.beardFaceRest.size() && j < w.beardFaceRest[b].size();
-				if (rest && fs.have) bs.disp = bs.disp + (fs.base - w.beardFaceRest[b][j]);
+				if (rest && fs.have) { bs.disp = bs.disp + (fs.base - w.beardFaceRest[b][j]); w.bdShape = std::max(w.bdShape, len(fs.base - w.beardFaceRest[b][j])); }
 				if (b < w.beardX.size()) bs.disp = (w.beardX[b].rotate * bs.disp) * w.beardX[b].scale;   // z99n: (his face's move in the beard's own space)
 				if (rest && fs.have && fs.k.ok) {   // z99r
 					NiPoint3 X; NiMatrix3 A;
 					const NiPoint3 mp = fs.base + fs.disp;
 					if (skinnedNow(w.geo.get(), mp, fs.k, X, A)) {
 						const NiPoint3 d = X - fHx * mp;
-						if (std::isfinite(d.x) && len(d) < 15.0f) bs.disp = bs.disp + (bHi.rotate * d) * bHi.scale;
+						if (std::isfinite(d.x) && len(d) < 15.0f) { bs.disp = bs.disp + (bHi.rotate * d) * bHi.scale; w.bdBone = std::max(w.bdBone, len(d)); }
 					}
 				}
 				const NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + bs.disp : bs.base + bs.disp;
@@ -12369,6 +12384,10 @@ namespace
 				static_cast<float>(w.lineFar) / w.passes, static_cast<float>(w.lineFarUp) / w.passes, w.lineFar ? w.lineFarMin : 0.0f, w.grip, w.gripDist);
 			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones at most {:.2f}; kept behind his lips' front {:.1f} a pass (at most {:.2f})",
 				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimMost, static_cast<float>(w.mawFront) / w.passes, w.mawFrontMost);
+			if (!w.beardG.empty())   // z99v
+				logs::info("DeepFit: shaft wrap - {:08X}: his beard ({} vertices a pass): moved at most {:.2f} by the wrap, {:.2f} by his face's shapes, {:.2f} by his face's bones; found moved by something else after DeepFit wrote it {:.0f}% of the time (by up to {:.2f})",
+					ref->GetFormID(), w.passes ? w.bdN / w.passes : 0, w.bdWrap, w.bdShape, w.bdBone, w.bdN ? 100.0f * static_cast<float>(w.bdOver) / static_cast<float>(w.bdN) : 0.0f, w.bdRewrote);
+			w.bdWrap = w.bdShape = w.bdBone = w.bdRewrote = 0.0f; w.bdN = w.bdOver = 0;
 			w.mawFront = 0;
 			w.mawFrontMost = 0.0f;
 			w.mawPinN = 0;
