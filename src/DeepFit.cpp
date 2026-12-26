@@ -10166,7 +10166,7 @@ namespace
 		// DeepFit's offsets put into it: as it was, the offset now, and the game's own latest result without DeepFit's offset
 		std::vector<NiPointer<BSFaceGenBaseMorphExtraData>> beardFod;   // (z99z4: held - a raw pointer was written through after the beard was freed)
 		std::vector<std::vector<NiPoint3>>        fodOrig, fodOff, fodRaw;
-		struct BeardFar { std::uint32_t bi = 0, fi = 0; NiPoint3 rest{}, faceRest{}; LmSkin k{}; bool have = false; NiPoint3 wrote{}; };
+		struct BeardFar { std::uint32_t bi = 0, fi = 0; NiPoint3 rest{}, faceRest{}; LmSkin k{}; bool have = false; NiPoint3 wrote{}; float w = 1.0f; };   // (z99z6: w - less the further it hangs off his face)
 		std::vector<std::vector<BeardFar>> beardFar;   // z99u: the rest of the beard on his face (his cheeks, jaw, chin past the wrap's reach)
 		NiTransform                        teethX;     // z99s: his face's space turned into its teeth's (the game's mouth piece sits in its own)   // z99q: each beard vertex and the face point it rides on, as both were when chosen
 		std::vector<NiTransform>           beardX;     // z99n: ... and his face's space turned into the beard's (a beard made for the game's head on a High Poly Head)
@@ -10780,7 +10780,9 @@ namespace
 						}
 						if (bi < 0) {   // z99u: past the wrap's reach - on the nearest point of his whole face, if near one
 							if (nm.find("beard") == std::string::npos) continue;
-							float bf = reachB * reachB; int fi = -1;
+							// z99z6: out to 6 (the back of the beard under his jaw hangs past 2 off his face - it stayed where it was while his
+							// jaw dropped, and his chin came out of it at the bottom), following less the further off it hangs
+							float bf = 6.0f * 6.0f; int fi = -1;
 							for (std::uint32_t f = 0; f < fv.size(); ++f) {
 								const NiPoint3 d = bv[i] - fv[f];
 								const float dd = dot(d, d);
@@ -10789,6 +10791,7 @@ namespace
 							if (fi >= 0) {
 								WrapState::BeardFar bf2;
 								bf2.bi = i; bf2.fi = static_cast<std::uint32_t>(fi); bf2.rest = bvRaw[i]; bf2.faceRest = fvRaw[static_cast<std::size_t>(fi)];
+								bf2.w = std::clamp((6.0f - std::sqrt(bf)) / (6.0f - reachB), 0.0f, 1.0f);   // z99z6
 								vertSkin(g, bf2.fi, false, bf2.k);
 								farB.push_back(bf2);
 							}
@@ -12512,6 +12515,7 @@ namespace
 						}
 					}
 					if (!(len(d) < 20.0f)) continue;
+					d = d * f.w; boneD = boneD * f.w;   // z99z6
 					const NiPoint3 out = guard(f.bi, f.rest, f.rest + overRide(f.rest, d), boneD);   // (z99z)
 					hold(f.bi, cur, f.have && samePt(cur, f.wrote), out);   // z99z
 					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
