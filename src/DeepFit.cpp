@@ -9741,7 +9741,9 @@ namespace
 							// z99y: and never worse than the animation had it - if every turn together still leaves his mouth further off the
 							// shaft than it was, the turn is cut back (halved, a few times) until it isn't
 							const float was = leftOf(NiPoint3(0, 0, 0));
-							for (int cut = 0; cut < 4 && r.headCentre > was + 0.3f; ++cut) {
+							// (z99z: only when it is really worse - 1.5 past the animation and over 2.5 in all. At + 0.3 a turn of 24 degrees
+							// that left his mouth 0.9 off instead of the animation's 0.5 was halved four times to 3 degrees: no head aim at all)
+							for (int cut = 0; cut < 4 && r.headCentre > was + 1.5f && r.headCentre > 2.5f; ++cut) {
 								t = t * 0.5f;
 								r.headCentre = leftOf(t);
 							}
@@ -12312,6 +12314,23 @@ namespace
 			const NiTransform fHx = headXf(w.geo.get());
 			const NiTransform bHi = headXf(w.beardG[b].get()).Invert();
 			float*              bvv = static_cast<float*>(brd.dynamicData);
+			// z99z: a beard's vertices are far fewer than his face's - between two of them his swelled cheek bulged out past the
+			// straight line the beard's triangle drew, and came out through it in patches (with beard-follow off too: the beard
+			// was where DeepFit put it). Every move outward is taken a third further (at most 1 unit more), so the beard rides
+			// over the bulge between its points. Outward: away from the middle of the beard's own rest shape (inside his head)
+			NiPoint3 bCen(0, 0, 0);
+			if (b < w.beardRest.size() && !w.beardRest[b].empty()) {
+				for (const auto& p0 : w.beardRest[b]) bCen += p0;
+				bCen = bCen * (1.0f / static_cast<float>(w.beardRest[b].size()));
+			}
+			auto overRide = [&](const NiPoint3& rest0, NiPoint3 d) {
+				const NiPoint3 outDir = rest0 - bCen;
+				const float    od = len(outDir);
+				if (od < 1e-4f) return d;
+				const float along = dot(d, outDir) / od;   // (how far it moves outward)
+				if (along <= 0.0f) return d;
+				return d + outDir * (std::min(along * 0.35f, 1.0f) / od);
+			};
 			for (std::size_t j = 0; j < w.beardSel[b].size(); ++j) {
 				auto& bs = w.beardSel[b][j];
 				const int k = w.beardK[b][j];
@@ -12338,7 +12357,7 @@ namespace
 						if (std::isfinite(d.x) && len(d) < 15.0f) { bs.disp = bs.disp + (bHi.rotate * d) * bHi.scale; w.bdBone = std::max(w.bdBone, len(d)); }
 					}
 				}
-				const NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + bs.disp : bs.base + bs.disp;
+				const NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + overRide(w.beardRest[b][j], bs.disp) : bs.base + bs.disp;   // (z99z: over the bulge)
 				if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 				bs.wrote = out;
 				bs.have = true;
@@ -12362,7 +12381,7 @@ namespace
 						}
 					}
 					if (!(len(d) < 20.0f)) continue;
-					const NiPoint3 out = f.rest + d;
+					const NiPoint3 out = f.rest + overRide(f.rest, d);   // (z99z)
 					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 					f.wrote = out;
 					f.have = true;
