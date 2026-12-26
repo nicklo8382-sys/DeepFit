@@ -333,6 +333,7 @@ void Config::applyKey(const std::string& k, const std::string& v)
 		else if (k == "BeardStrength") fl(beardStrength);
 		else if (k == "BeardReach") fl(beardReach);
 		else if (k == "BeardShave") bl(beardShave);
+		else if (k == "BeardHold") bl(beardHold);   // z99z
 		else if (k == "UpperJawDown") fl(upperJawDown);
 		else if (k == "LipWave") { fl(lipWave); lipWave = std::clamp(lipWave, 0.0f, 2.0f); }   // 1.2.16
 		else if (k == "LipBounce") { fl(lipBounce); lipBounce = std::clamp(lipBounce, 0.0f, 1.0f); }
@@ -436,7 +437,7 @@ std::vector<std::pair<std::string, std::string>> Config::keyValues(bool lookOnly
 	auto m4 = [](const int* m) { return std::format("{}, {}, {}, {}, {}", m[0], m[1], m[2], m[3], m[4]); };
 	kv = {
 		{ "Enabled", b2(enabled) }, { "DebugLog", b2(debugLog) }, { "TimingLog", b2(timingLog) },
-		{ "BeardFollow", b2(beardFollow) }, { "BeardBones", b2(beardBones) }, { "BeardStrength", f2(beardStrength) }, { "BeardReach", f2(beardReach) }, { "BeardShave", b2(beardShave) },
+		{ "BeardFollow", b2(beardFollow) }, { "BeardBones", b2(beardBones) }, { "BeardStrength", f2(beardStrength) }, { "BeardReach", f2(beardReach) }, { "BeardShave", b2(beardShave) }, { "BeardHold", b2(beardHold) },
 		{ "LipMargin", f2(lipMargin) }, { "UpperLipMax", f2(upperLipMax) }, { "LowerLipMax", f2(lowerLipMax) }, { "CornerMax", f2(cornerMax) },
 		{ "Stretch", f2(stretch) }, { "MinOpen", f2(minOpen) }, { "MinCorner", f2(minCorner) },
 		{ "ThroatEnabled", b2(throatEnabled) }, { "ThroatGain", f2(throatGain) }, { "ThroatMax", f2(throatMax) },

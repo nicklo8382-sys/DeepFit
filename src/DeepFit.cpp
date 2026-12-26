@@ -10152,6 +10152,10 @@ namespace
 		std::vector<std::vector<NiPoint3>> beardRest, beardFaceRest;
 		std::vector<std::vector<std::vector<std::uint32_t>>> beardNb;   // z99z: per beard, per beard vertex: his face's vertices under it (within 1.6)
 		std::vector<NiPoint3>              faceRestAll;                 // z99z: his whole face as it was when the beard was bound (its own space)
+		// z99z: the beard's base shape (FaceGen's "FOD" extra data - what the game rebuilds the beard from with its expressions) and
+		// DeepFit's offsets put into it: as it was, the offset now, and the game's own latest result without DeepFit's offset
+		std::vector<BSFaceGenBaseMorphExtraData*> beardFod;
+		std::vector<std::vector<NiPoint3>>        fodOrig, fodOff, fodRaw;
 		struct BeardFar { std::uint32_t bi = 0, fi = 0; NiPoint3 rest{}, faceRest{}; LmSkin k{}; bool have = false; NiPoint3 wrote{}; };
 		std::vector<std::vector<BeardFar>> beardFar;   // z99u: the rest of the beard on his face (his cheeks, jaw, chin past the wrap's reach)
 		NiTransform                        teethX;     // z99s: his face's space turned into its teeth's (the game's mouth piece sits in its own)   // z99q: each beard vertex and the face point it rides on, as both were when chosen
@@ -10282,8 +10286,20 @@ namespace
 			s.disp = NiPoint3(0, 0, 0);
 		}
 	}
+	// z99z: the beards' base shapes put back as they were (a scene's end, the wrap set up again)
+	void fodRestore(WrapState& w)
+	{
+		for (std::size_t b = 0; b < w.beardFod.size() && b < w.fodOrig.size(); ++b) {
+			auto* fd = w.beardFod[b];
+			if (!fd || !fd->vertexData) continue;
+			const std::size_t n = std::min<std::size_t>(fd->vertexCount, w.fodOrig[b].size());
+			for (std::size_t i = 0; i < n; ++i) fd->vertexData[i] = w.fodOrig[b][i];
+			if (b < w.fodOff.size()) std::fill(w.fodOff[b].begin(), w.fodOff[b].end(), NiPoint3(0, 0, 0));
+		}
+	}
 	void wrapRestore(WrapState& w)
 	{
+		fodRestore(w);   // z99z
 		wrapRestoreSel(w.maw.get(), w.mawSel);   // z52
 		if (w.teethOn) { wrapRestoreSel(w.teeth.get(), w.teethSel); for (auto& ts : w.teethSel) { ts.have = false; ts.disp = NiPoint3(0, 0, 0); } }   // z99m
 		for (std::size_t b = 0; b < w.beardG.size() && b < w.beardSel.size(); ++b) {   // z99l
@@ -10668,6 +10684,8 @@ namespace
 		// within 1.2 of his face round his mouth takes the move of the point of his face it sits on
 		w.beardG.clear(); w.beardSel.clear(); w.beardK.clear(); w.beardX.clear(); w.beardRest.clear(); w.beardFaceRest.clear(); w.beardFar.clear();
 		w.beardNb.clear(); w.faceRestAll.clear();   // z99z
+		fodRestore(w);   // z99z: (never left in the beard's base shape)
+		w.beardFod.clear(); w.fodOrig.clear(); w.fodOff.clear(); w.fodRaw.clear();
 		{
 			// z99n: each piece's vertices are in its own space - a game-head beard on a High Poly Head sat ~120 apart from the face's
 			// numbers and nothing was found within 1.2 (his beard never rode on the wrap and tore at his mouth). Both are read into
@@ -10768,6 +10786,20 @@ namespace
 					}
 					w.beardG.emplace_back(bg); w.beardSel.push_back(std::move(bs)); w.beardK.push_back(std::move(bk));
 					w.beardX.push_back(bX.Invert() * fX);
+					{   // z99z: its base shape (FOD), if it has one of the same size
+						BSFaceGenBaseMorphExtraData* fd = nullptr;
+						if (auto* ed = bg->GetExtraData("FOD"))
+							fd = netimmerse_cast<BSFaceGenBaseMorphExtraData*>(ed);
+						if (fd && (!fd->vertexData || fd->vertexCount != bv.size())) fd = nullptr;
+						w.beardFod.push_back(fd);
+						std::vector<NiPoint3> orig;
+						if (fd) orig.assign(fd->vertexData, fd->vertexData + fd->vertexCount);
+						w.fodOff.emplace_back(orig.size(), NiPoint3(0, 0, 0));
+						w.fodRaw.emplace_back(bvRaw.begin(), bvRaw.end());
+						w.fodOrig.push_back(std::move(orig));
+						if (Config::get().debugLog)
+							logs::info("DeepFit: shaft wrap - his face: {} - its base shape {}", bg->name.c_str() ? bg->name.c_str() : "?", fd ? "found (DeepFit's moves go into it too)" : "not found (written as it is drawn only)");
+					}
 					w.beardFar.push_back(std::move(farB));   // z99u
 					{   // z99z: the face vertices under each beard vertex (the nearest, up to 10, within 1.6) - the guard below keeps the beard
 						// over all of them, not only over the one it rides on: between two beard points his face bulged out through it
@@ -12384,6 +12416,19 @@ namespace
 				w.bdGuard = std::max(w.bdGuard, std::min(most, 2.0f));
 				return out + outDir * std::min(most, 2.0f);
 			};
+			// z99z: the move also put in the beard's base shape (FOD) - the game rebuilt the beard from it after DeepFit had written it
+			// (97% of passes) and drew its own: its result without DeepFit's offset is kept, and the offset made what DeepFit wants
+			BSFaceGenBaseMorphExtraData* fod = (Config::get().beardHold && b < w.beardFod.size()) ? w.beardFod[b] : nullptr;
+			auto hold = [&](std::uint32_t bvi, const NiPoint3& cur, bool sameAsWrote, const NiPoint3& out) {
+				if (!fod || b >= w.fodOrig.size() || bvi >= w.fodOrig[b].size() || bvi >= fod->vertexCount) return;
+				auto& off = w.fodOff[b][bvi];
+				auto& raw = w.fodRaw[b][bvi];
+				if (!sameAsWrote) raw = cur - off;   // (the game's own, without DeepFit's offset)
+				NiPoint3 want = out - raw;
+				if (!(len(want) < 6.0f)) want = NiPoint3(0, 0, 0);
+				off = want;
+				fod->vertexData[bvi] = w.fodOrig[b][bvi] + off;
+			};
 			for (std::size_t j = 0; j < w.beardSel[b].size(); ++j) {
 				auto& bs = w.beardSel[b][j];
 				const int k = w.beardK[b][j];
@@ -12413,6 +12458,7 @@ namespace
 				}
 				NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + overRide(w.beardRest[b][j], bs.disp) : bs.base + bs.disp;   // (z99z: over the bulge)
 				if (rest && fs.have) out = guard(bs.i, w.beardRest[b][j], out, boneD);   // z99z
+				hold(bs.i, cur, bs.have && samePt(cur, bs.wrote), out);   // z99z
 				if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 				bs.wrote = out;
 				bs.have = true;
@@ -12438,6 +12484,7 @@ namespace
 					}
 					if (!(len(d) < 20.0f)) continue;
 					const NiPoint3 out = guard(f.bi, f.rest, f.rest + overRide(f.rest, d), boneD);   // (z99z)
+					hold(f.bi, cur, f.have && samePt(cur, f.wrote), out);   // z99z
 					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 					f.wrote = out;
 					f.have = true;

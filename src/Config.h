@@ -210,6 +210,7 @@ struct Config
 	float beardReach = 3.0f;       // 0.5.0: beard further than this from the face follows less (none past twice as far)
 	bool  beardBones = true;       // 0.5.4: beards also follow DeepFit's lip bones (two morphs per bone in the beard's .tri)
 	bool  beardShave = false;      // 0.5.0: the player's beard hidden while he is in a scene
+	bool  beardHold = true;        // z99z: in a scene the wrap's beard moves also put in the beard's own base shape (what the game rebuilds it from)
 	float lowerLipInward = 0.0f;   // 0.5.1: the lower lip feels the shaft this far further into the mouth (a shaft sloping down draws it down)
 	float jawFollow = 1.0f;        // 0.5.1: a head's "Lower Jaw" bone drops this many times as far as the front of the lower lip has to
 	float jawFollowMax = 2.5f;     // 0.5.1: ... at most this far
