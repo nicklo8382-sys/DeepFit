@@ -9656,6 +9656,11 @@ namespace
 									if (len(cm - Q) < 6.0f) { Q = cm; r.headMesh = true; }
 								}
 							}
+							// z99z: his mouth's middle aimed a little ABOVE the shaft (about a third of its height, at most 2.5): centred
+							// on it exactly, his upper lip stretched as far as his lower and clipped over a thick one, while it is his lower
+							// jaw that opens - with the shaft lower in his mouth his jaw drops round it and his upper lip rests on its top
+							const float    jawBias = std::clamp(0.3f * r.headThick, 0.0f, 2.5f);
+							Q = Q + Z * jawBias;
 							NiPoint3       off = Q - midC;
 							off = off - u * dot(off, u);
 							const float lo = len(off);
@@ -10145,6 +10150,8 @@ namespace
 		std::vector<std::vector<WrapSel>>  beardSel;   // ... its vertices there ...
 		std::vector<std::vector<int>>      beardK;     // ... and the point of his face each one rides on (in sel)
 		std::vector<std::vector<NiPoint3>> beardRest, beardFaceRest;
+		std::vector<std::vector<std::vector<std::uint32_t>>> beardNb;   // z99z: per beard, per beard vertex: his face's vertices under it (within 1.6)
+		std::vector<NiPoint3>              faceRestAll;                 // z99z: his whole face as it was when the beard was bound (its own space)
 		struct BeardFar { std::uint32_t bi = 0, fi = 0; NiPoint3 rest{}, faceRest{}; LmSkin k{}; bool have = false; NiPoint3 wrote{}; };
 		std::vector<std::vector<BeardFar>> beardFar;   // z99u: the rest of the beard on his face (his cheeks, jaw, chin past the wrap's reach)
 		NiTransform                        teethX;     // z99s: his face's space turned into its teeth's (the game's mouth piece sits in its own)   // z99q: each beard vertex and the face point it rides on, as both were when chosen
@@ -10190,6 +10197,7 @@ namespace
 		float                              big = 1.0f;         // z88: (Quick Tuning: big-partner stretch)
 		float                              bdWrap = 0.0f, bdShape = 0.0f, bdBone = 0.0f, bdRewrote = 0.0f;   // z99v: (the log - the beard's largest moves, and how far it was off what DeepFit wrote)
 		long                               bdN = 0, bdOver = 0;
+		float                              bdGuard = 0.0f;   // z99z: the most the guard lifted a beard point over his face
 		int                                cheekN = 0, mawPulled = 0, mawFront = 0;   // (z99i: mawFront - kept behind his lips' front)
 		float                              cheekMost = 0.0f, mawMost = 0.0f, mawFrontMost = 0.0f;
 		std::vector<WrapSel>               sel;
@@ -10659,6 +10667,7 @@ namespace
 		// shaft, his cheeks swelled), so his face came out through it and it tore at his mouth's corners. Each of its vertices
 		// within 1.2 of his face round his mouth takes the move of the point of his face it sits on
 		w.beardG.clear(); w.beardSel.clear(); w.beardK.clear(); w.beardX.clear(); w.beardRest.clear(); w.beardFaceRest.clear(); w.beardFar.clear();
+		w.beardNb.clear(); w.faceRestAll.clear();   // z99z
 		{
 			// z99n: each piece's vertices are in its own space - a game-head beard on a High Poly Head sat ~120 apart from the face's
 			// numbers and nothing was found within 1.2 (his beard never rode on the wrap and tore at his mouth). Both are read into
@@ -10760,6 +10769,28 @@ namespace
 					w.beardG.emplace_back(bg); w.beardSel.push_back(std::move(bs)); w.beardK.push_back(std::move(bk));
 					w.beardX.push_back(bX.Invert() * fX);
 					w.beardFar.push_back(std::move(farB));   // z99u
+					{   // z99z: the face vertices under each beard vertex (the nearest, up to 10, within 1.6) - the guard below keeps the beard
+						// over all of them, not only over the one it rides on: between two beard points his face bulged out through it
+						std::vector<std::vector<std::uint32_t>> nb(bv.size());
+						if (nm.find("beard") != std::string::npos) {
+							std::vector<std::pair<float, std::uint32_t>> cand;
+							for (std::uint32_t i = 0; i < bv.size(); ++i) {
+								cand.clear();
+								for (std::uint32_t f = 0; f < fv.size(); ++f) {
+									const NiPoint3 d = bv[i] - fv[f];
+									const float    dd = dot(d, d);
+									if (dd < 1.6f * 1.6f) cand.emplace_back(dd, f);
+								}
+								if (cand.size() > 10) {
+									std::partial_sort(cand.begin(), cand.begin() + 10, cand.end());
+									cand.resize(10);
+								}
+								for (auto& [dd, f] : cand) nb[i].push_back(f);
+							}
+						}
+						w.beardNb.push_back(std::move(nb));
+						if (w.faceRestAll.empty()) w.faceRestAll = fvRaw;
+					}
 				}
 			}
 		}
@@ -12331,6 +12362,28 @@ namespace
 				if (along <= 0.0f) return d;
 				return d + outDir * (std::min(along * 0.35f, 1.0f) / od);
 			};
+			// z99z: the beard kept over every face vertex under it - how far each has come out past the beard point since it was bound
+			// (its move against the beard point's own, along the beard's outward facing there), the most of them added outward (at
+			// most 2). The beard is far coarser than his face: its points followed the face points they ride on, and the face between
+			// them still bulged out through it in patches
+			auto guard = [&](std::uint32_t bvi, const NiPoint3& rest0, const NiPoint3& out, const NiPoint3& boneD) {
+				if (b >= w.beardNb.size() || bvi >= w.beardNb[b].size() || w.beardNb[b][bvi].empty() || b >= w.beardX.size()) return out;
+				NiPoint3    outDir = rest0 - bCen;
+				const float od = len(outDir);
+				if (od < 1e-4f) return out;
+				outDir = outDir * (1.0f / od);
+				const NiPoint3 mine = out - rest0 - boneD;   // (the beard point's own move, without his face bones' share - the face's numbers have none)
+				float          most = 0.0f;
+				for (const auto f : w.beardNb[b][bvi]) {
+					if (f >= nv || f >= w.faceRestAll.size()) continue;
+					const float*   fq = v + static_cast<std::size_t>(f) * 4;
+					const NiPoint3 fm = (w.beardX[b].rotate * (NiPoint3(fq[0], fq[1], fq[2]) - w.faceRestAll[f])) * w.beardX[b].scale;
+					most = std::max(most, dot(fm - mine, outDir));
+				}
+				if (!(most > 0.0f)) return out;
+				w.bdGuard = std::max(w.bdGuard, std::min(most, 2.0f));
+				return out + outDir * std::min(most, 2.0f);
+			};
 			for (std::size_t j = 0; j < w.beardSel[b].size(); ++j) {
 				auto& bs = w.beardSel[b][j];
 				const int k = w.beardK[b][j];
@@ -12349,15 +12402,17 @@ namespace
 				const bool rest = b < w.beardRest.size() && j < w.beardRest[b].size() && b < w.beardFaceRest.size() && j < w.beardFaceRest[b].size();
 				if (rest && fs.have) { bs.disp = bs.disp + (fs.base - w.beardFaceRest[b][j]); w.bdShape = std::max(w.bdShape, len(fs.base - w.beardFaceRest[b][j])); }
 				if (b < w.beardX.size()) bs.disp = (w.beardX[b].rotate * bs.disp) * w.beardX[b].scale;   // z99n: (his face's move in the beard's own space)
+				NiPoint3 boneD(0, 0, 0);   // z99z
 				if (rest && fs.have && fs.k.ok) {   // z99r
 					NiPoint3 X; NiMatrix3 A;
 					const NiPoint3 mp = fs.base + fs.disp;
 					if (skinnedNow(w.geo.get(), mp, fs.k, X, A)) {
 						const NiPoint3 d = X - fHx * mp;
-						if (std::isfinite(d.x) && len(d) < 15.0f) { bs.disp = bs.disp + (bHi.rotate * d) * bHi.scale; w.bdBone = std::max(w.bdBone, len(d)); }
+						if (std::isfinite(d.x) && len(d) < 15.0f) { boneD = (bHi.rotate * d) * bHi.scale; bs.disp = bs.disp + boneD; w.bdBone = std::max(w.bdBone, len(d)); }
 					}
 				}
-				const NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + overRide(w.beardRest[b][j], bs.disp) : bs.base + bs.disp;   // (z99z: over the bulge)
+				NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + overRide(w.beardRest[b][j], bs.disp) : bs.base + bs.disp;   // (z99z: over the bulge)
+				if (rest && fs.have) out = guard(bs.i, w.beardRest[b][j], out, boneD);   // z99z
 				if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 				bs.wrote = out;
 				bs.have = true;
@@ -12373,15 +12428,16 @@ namespace
 					const NiPoint3 fNow(fq[0], fq[1], fq[2]);
 					NiPoint3       d = fNow - f.faceRest;
 					if (b < w.beardX.size()) d = (w.beardX[b].rotate * d) * w.beardX[b].scale;
+					NiPoint3 boneD(0, 0, 0);   // z99z
 					if (f.k.ok) {
 						NiPoint3 X; NiMatrix3 A;
 						if (skinnedNow(w.geo.get(), fNow, f.k, X, A)) {
 							const NiPoint3 bd2 = X - fHx * fNow;
-							if (std::isfinite(bd2.x) && len(bd2) < 15.0f) d = d + (bHi.rotate * bd2) * bHi.scale;
+							if (std::isfinite(bd2.x) && len(bd2) < 15.0f) { boneD = (bHi.rotate * bd2) * bHi.scale; d = d + boneD; }
 						}
 					}
 					if (!(len(d) < 20.0f)) continue;
-					const NiPoint3 out = f.rest + overRide(f.rest, d);   // (z99z)
+					const NiPoint3 out = guard(f.bi, f.rest, f.rest + overRide(f.rest, d), boneD);   // (z99z)
 					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 					f.wrote = out;
 					f.have = true;
@@ -12428,9 +12484,9 @@ namespace
 			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones at most {:.2f}; kept behind his lips' front {:.1f} a pass (at most {:.2f})",
 				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimMost, static_cast<float>(w.mawFront) / w.passes, w.mawFrontMost);
 			if (!w.beardG.empty())   // z99v
-				logs::info("DeepFit: shaft wrap - {:08X}: his beard ({} vertices a pass): moved at most {:.2f} by the wrap, {:.2f} by his face's shapes, {:.2f} by his face's bones; found moved by something else after DeepFit wrote it {:.0f}% of the time (by up to {:.2f})",
-					ref->GetFormID(), w.passes ? w.bdN / w.passes : 0, w.bdWrap, w.bdShape, w.bdBone, w.bdN ? 100.0f * static_cast<float>(w.bdOver) / static_cast<float>(w.bdN) : 0.0f, w.bdRewrote);
-			w.bdWrap = w.bdShape = w.bdBone = w.bdRewrote = 0.0f; w.bdN = w.bdOver = 0;
+				logs::info("DeepFit: shaft wrap - {:08X}: his beard ({} vertices a pass): moved at most {:.2f} by the wrap, {:.2f} by his face's shapes, {:.2f} by his face's bones; found moved by something else after DeepFit wrote it {:.0f}% of the time (by up to {:.2f}); lifted over his face at most {:.2f} (z99z)",
+					ref->GetFormID(), w.passes ? w.bdN / w.passes : 0, w.bdWrap, w.bdShape, w.bdBone, w.bdN ? 100.0f * static_cast<float>(w.bdOver) / static_cast<float>(w.bdN) : 0.0f, w.bdRewrote, w.bdGuard);
+			w.bdWrap = w.bdShape = w.bdBone = w.bdRewrote = w.bdGuard = 0.0f; w.bdN = w.bdOver = 0;
 			w.mawFront = 0;
 			w.mawFrontMost = 0.0f;
 			w.mawPinN = 0;

@@ -112,6 +112,10 @@ struct HphRigKind
 	float       size[3]{};
 	std::string feature = "PPA_JawWide";   // the reference's jaw morph, matched against the head's own BigAah
 	std::vector<float> lips;   // 1.2.12: "Lips =" the reference's mouth corners (left, right) and upper / lower lip middles (12 numbers)
+	// z99z: "HeadTri =" the game's own expression .tri of the head it is a copy of. A copy that still uses that same .tri
+	// (Sofia: her own folder's femalehead.nif, the game's FemaleHead.tri) already has its rig through the Game Heads MFEE
+	// file - no second line for it (MFEE would add the rig morphs twice)
+	std::string gameTri;
 };
 
 namespace Heads

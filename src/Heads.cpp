@@ -443,6 +443,31 @@ namespace Heads
 			return static_cast<bool>(f << out);
 		}
 		constexpr const char* kHphIni = "Data\\SKSE\\Plugins\\MuFacialExpressionExtended\\DeepFit_HPHCopies.ini";
+		// z99z: does another MFEE file (not DeepFit_HPHCopies.ini) already hand this rig .tri to this head .tri?
+		bool mfeeHasLine(const std::string& baseTri, const std::string& rigTri)
+		{
+			const std::string kb = normPath(baseTri), kr = normPath(rigTri);
+			std::error_code   ec;
+			const std::filesystem::path dir = std::filesystem::path(kHphIni).parent_path();
+			if (!std::filesystem::is_directory(dir, ec))
+				return false;
+			for (auto& e : std::filesystem::directory_iterator(dir, ec)) {
+				if (!e.is_regular_file() || lower(e.path().extension().string()) != ".ini" || lower(e.path().filename().string()) == "deepfit_hphcopies.ini")
+					continue;
+				std::ifstream in(e.path());
+				std::string   line;
+				while (std::getline(in, line)) {
+					if (auto hash = line.find_first_of(";#"); hash != std::string::npos)
+						line = line.substr(0, hash);
+					const auto eq = line.find('='), comma = line.find(',');
+					if (eq == std::string::npos || comma == std::string::npos || comma < eq)
+						continue;
+					if (normPath(line.substr(eq + 1, comma - eq - 1)) == kb && normPath(line.substr(comma + 1)) == kr)
+						return true;
+				}
+			}
+			return false;
+		}
 		// its MFEE line put in (or taken out) - the rig .tri handed to the copy's own .tri (MFEE reads it at the game's start)
 		bool hphIniLine(const std::string& baseTri, const std::string& rigTri, bool want)
 		{
@@ -531,6 +556,8 @@ namespace Heads
 								k.transfer = true;
 							} else if (lk == "verts")
 								k.verts = std::atoi(v.c_str());
+							else if (lk == "headtri")   // z99z
+								k.gameTri = v;
 							else if (lk == "size") {
 								std::stringstream ss(v);
 								std::string       part;
@@ -1161,7 +1188,11 @@ namespace Heads
 			  << "[Rig]\n" << sectionText(k.file, "Rig") << "\n"
 			  << "[Settings]\n" << settings;
 		}
-		if (!hphIniLine(c.tri, rigTri, true)) {
+		// z99z: a copy still on the game's own expression .tri (Sofia: her own folder's femalehead.nif, the game's FemaleHead.tri)
+		// whose rig line another MFEE file already has (Game Heads') - no second line: it went into DeepFit_HPHCopies.ini for
+		// every such copy, the same line twice for every head of the game's on that .tri
+		const bool sharedTri = !k.gameTri.empty() && normPath(k.gameTri) == normPath(c.tri) && mfeeHasLine(c.tri, rigTri);
+		if (!sharedTri && !hphIniLine(c.tri, rigTri, true)) {
 			std::filesystem::remove(p, ec);
 			return false;
 		}
