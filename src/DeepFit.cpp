@@ -360,6 +360,7 @@ namespace
 		NiPoint3              meshAx{}, meshM{};    // z99u: the shaft's line from its mesh (no bone piece at his lips), held steady
 		double                meshAt = -100.0;
 		bool                  headMesh = false;     // z99g: (for the log - measured from the shaft's mesh, not its bones)
+		float                 upOver = 0.0f;        // z99z5: how far the shaft stands past what his upper lip can reach (the head then gives way)
 		float                 headThick = 0.0f;     // z36: the shaft's height at his lips for the head's chin-up, held the same way   // z33: the nodes' places from the lining's own vertices
 		NiPoint3              ringJawN[3];         // 1.2.16z: each jaw node's move with the ring - his face's jaw shape where that node sits              // 1.2.16z: each of the maw lining's vertices - how much of it his jaw nodes carry (its skin)   // 1.2.16z: when it was last looked whether DeepFit's maw has been put on him since his ring was made
 		int                   ringTries = 0;
@@ -4425,6 +4426,7 @@ namespace
 				if (std::fabs(p.y) < cfg.lipDepthSlab * 1.5f && std::fabs(p.x) < 4.0f) { zl = std::min(zl, p.z); zh = std::max(zh, p.z); }
 			if (zh > zl) cornerZMid = 0.5f * (zl + zh);
 		}
+		float upOverNow = 0.0f;   // z99z5
 		for (int i = 0; i < r.nspecs(); ++i) {
 			auto& b = r.bones[i];
 			if (!b.valid)
@@ -4481,6 +4483,9 @@ namespace
 					mx += std::max(skin, 0.0f);   // (and may go that much further)
 					target[i] = sMax > -1e8f ? std::clamp(sMax + cfg.lipMargin + cfg.stretch + skin - sRest - comp[i], (DeepFit::MegaMouthNow() || !inMouth) ? 0.0f : -(spec.kind == Kind::Corner && cfg.cornerCloseMax >= 0.0f ? cfg.cornerCloseMax : cfg.lipCloseMax), mx) : 0.0f;
 					r.surfT[i] = sMax > -1e8f ? sMax + skin - sRest - comp[i] : -1e9f;   // 1.2.16z
+					// z99z5: the upper lip at its limit - what is left over is for his jaw, then his head and neck to give
+					if (spec.kind == Kind::Lip && r.dir(i).z > 0.0f && inMouth && sMax > -1e8f)
+						upOverNow = std::max(upOverNow, sMax + cfg.lipMargin + skin - sRest - comp[i] - mx);
 					if (r.ringActive && (spec.kind == Kind::Lip || spec.kind == Kind::Corner)) {   // 1.2.16z: the ring places his lips
 						target[i] = 0.0f;
 						r.surfT[i] = -1e9f;
@@ -4560,6 +4565,8 @@ namespace
 				target[i] = std::clamp(raw * cfg.throatGain, 0.0f, cfg.throatMax);
 			}
 		}
+		// z99z5: up at once, down slowly (not stroke by stroke)
+		r.upOver = upOverNow > r.upOver ? r.upOver + (upOverNow - r.upOver) * 0.3f : r.upOver + (upOverNow - r.upOver) * 0.03f;
 		// 0.4.9: each lip's bones smoothed against their neighbours along it - a snout has more lip bones than a man's mouth,
 		// and one pushed further than the next made a spike at the side of the mouth (Argonian, Khajiit)
 		if (cfg.lipSmooth > 0.0f) {
@@ -9659,7 +9666,7 @@ namespace
 							// z99z: his mouth's middle aimed a little ABOVE the shaft (about a third of its height, at most 2.5): centred
 							// on it exactly, his upper lip stretched as far as his lower and clipped over a thick one, while it is his lower
 							// jaw that opens - with the shaft lower in his mouth his jaw drops round it and his upper lip rests on its top
-							const float    jawBias = std::clamp(0.3f * r.headThick, 0.0f, 2.5f);
+							const float    jawBias = 0.0f;   // (z99z5: off - the upper lip's limit below decides how far his head gives way instead)
 							Q = Q + Z * jawBias;
 							NiPoint3       off = Q - midC;
 							off = off - u * dot(off, u);
@@ -9707,8 +9714,11 @@ namespace
 							lift *= std::clamp((r.headLow + 1.0f) / 1.5f, 0.0f, 1.0f);
 							if (r.headLow < -1.5f && cfg.headAimCentre <= 0.0f) lift -= std::min((-r.headLow - 1.5f) * 3.0f, 6.0f);   // (z99b: gentler - from 1.5 under, at most 6 degrees; z99e: only with the centring off - it moves his mouth onto it now)
 						}
+						// z99z5: what can't be stopped moves the weakest part - his jaw opens first (the fit does), and only what his upper
+						// lip can't reach after that turns his head chin-up (and his neck, its share): about 6 degrees a unit past it
+						lift += std::min(std::max(r.upOver, 0.0f) * 6.0f * std::clamp(cfg.headAimCentre, 0.0f, 1.0f), 20.0f);
 						if (std::fabs(lift) > 0.0f)
-							t = t + X * (std::clamp(lift, -8.0f, 25.0f) * 0.01745329f);
+							t = t + X * (std::clamp(lift, -8.0f, 30.0f) * 0.01745329f);
 					}
 					// z99l: then checked: where his mouth's middle ends up with all of it (the turn to face along the shaft, the
 					// centring, the chin lift) - each worked out from the animation's pose on its own, they could undo each other (a
@@ -9787,8 +9797,8 @@ namespace
 			if (active && g_clock - r.headToldAt > 2.0) {
 				r.headToldAt = g_clock;
 				r.headOn = true;
-				logs::info("DeepFit: head aim - {:08X}'s head turned {:.0f} degrees to face along the shaft (as the animation has it, {:.0f} off; at most {:.0f}, strength {:.2f}, aimed {:.1f} behind his lips, neck {:.0f}%; his mouth's middle {:.1f} off the shaft's ({}), as the animation has it; z99n: the animation had the shaft {:.1f} {} and {:.1f} to his {} of his lips' front middle, still {:.1f} off after the turns)",
-					recv->GetFormID(), len(r.headRv) * 57.29578f, missDeg, cfg.headAimMaxDeg, cfg.headAimStrength, cfg.headAimInset, cfg.headAimNeck * 100.0f, r.headCentre0, r.headMesh ? "its mesh" : "its bones",
+				logs::info("DeepFit: head aim - {:08X}'s head turned {:.0f} degrees to face along the shaft (as the animation has it, {:.0f} off; at most {:.0f}, strength {:.2f}, aimed {:.1f} behind his lips, upper lip over its reach {:.2f}, neck {:.0f}%; his mouth's middle {:.1f} off the shaft's ({}), as the animation has it; z99n: the animation had the shaft {:.1f} {} and {:.1f} to his {} of his lips' front middle, still {:.1f} off after the turns)",
+					recv->GetFormID(), len(r.headRv) * 57.29578f, missDeg, cfg.headAimMaxDeg, cfg.headAimStrength, cfg.headAimInset, r.upOver, cfg.headAimNeck * 100.0f, r.headCentre0, r.headMesh ? "its mesh" : "its bones",
 					std::fabs(r.headOffUp), r.headOffUp >= 0.0f ? "above" : "below", std::fabs(r.headOffSide), r.headOffSide >= 0.0f ? "right" : "left", r.headCentre);
 			} else if (!active && r.headOn && !on) {
 				r.headOn = false;
@@ -10294,6 +10304,23 @@ namespace
 			if (!fd || !fd->vertexData) continue;
 			const std::size_t n = std::min<std::size_t>(fd->vertexCount, w.fodOrig[b].size());
 			for (std::size_t i = 0; i < n; ++i) fd->vertexData[i] = w.fodOrig[b][i];
+			// z99z5: and the offset taken off the beard as it is drawn now - once his face holds still after the scene the game
+			// stops rebuilding the beard, and the last one it built (with DeepFit's offset in it) stayed on him, torn at the chin
+			if (b < w.beardG.size() && b < w.fodOff.size())
+				if (auto* bd = w.beardG[b] ? w.beardG[b]->AsDynamicTriShape() : nullptr) {
+					auto& brd = bd->GetDynamicTrishapeRuntimeData();
+					if (brd.dynamicData && brd.dataSize >= 16) {
+						BSSpinLockGuard     bl(brd.lock);
+						const std::size_t   bnv = std::min<std::size_t>(brd.dataSize / 16, w.fodOff[b].size());
+						float*              bvv = static_cast<float*>(brd.dynamicData);
+						for (std::size_t i = 0; i < bnv; ++i) {
+							const NiPoint3& o2 = w.fodOff[b][i];
+							if (o2.x == 0.0f && o2.y == 0.0f && o2.z == 0.0f) continue;
+							float* q = bvv + i * 4;
+							q[0] -= o2.x; q[1] -= o2.y; q[2] -= o2.z;
+						}
+					}
+				}
 			if (b < w.fodOff.size()) std::fill(w.fodOff[b].begin(), w.fodOff[b].end(), NiPoint3(0, 0, 0));
 		}
 	}
