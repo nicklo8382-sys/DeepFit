@@ -10161,6 +10161,7 @@ namespace
 		std::vector<std::vector<int>>      beardK;     // ... and the point of his face each one rides on (in sel)
 		std::vector<std::vector<NiPoint3>> beardRest, beardFaceRest;
 		std::vector<std::vector<std::vector<std::uint32_t>>> beardNb;   // z99z: per beard, per beard vertex: his face's vertices under it (within 1.6)
+		std::vector<std::vector<std::vector<float>>>         beardNbW;  // z99z8: ... and how much each counts (the nearer, the more)
 		std::vector<NiPoint3>              faceRestAll;                 // z99z: his whole face as it was when the beard was bound (its own space)
 		// z99z: the beard's base shape (FaceGen's "FOD" extra data - what the game rebuilds the beard from with its expressions) and
 		// DeepFit's offsets put into it: as it was, the offset now, and the game's own latest result without DeepFit's offset
@@ -10714,7 +10715,7 @@ namespace
 		fodRestore(w);
 		w.beardFod.clear(); w.fodOrig.clear(); w.fodOff.clear(); w.fodRaw.clear();
 		w.beardG.clear(); w.beardSel.clear(); w.beardK.clear(); w.beardX.clear(); w.beardRest.clear(); w.beardFaceRest.clear(); w.beardFar.clear();
-		w.beardNb.clear(); w.faceRestAll.clear();   // z99z
+		w.beardNb.clear(); w.beardNbW.clear(); w.faceRestAll.clear();   // z99z
 		{
 			// z99n: each piece's vertices are in its own space - a game-head beard on a High Poly Head sat ~120 apart from the face's
 			// numbers and nothing was found within 1.2 (his beard never rode on the wrap and tore at his mouth). Both are read into
@@ -10836,6 +10837,7 @@ namespace
 					{   // z99z: the face vertices under each beard vertex (the nearest, up to 10, within 1.6) - the guard below keeps the beard
 						// over all of them, not only over the one it rides on: between two beard points his face bulged out through it
 						std::vector<std::vector<std::uint32_t>> nb(bv.size());
+						std::vector<std::vector<float>>         nbw(bv.size());   // z99z8
 						if (nm.find("beard") != std::string::npos) {
 							std::vector<std::pair<float, std::uint32_t>> cand;
 							for (std::uint32_t i = 0; i < bv.size(); ++i) {
@@ -10849,10 +10851,11 @@ namespace
 									std::partial_sort(cand.begin(), cand.begin() + 10, cand.end());
 									cand.resize(10);
 								}
-								for (auto& [dd, f] : cand) nb[i].push_back(f);
+								for (auto& [dd, f] : cand) { nb[i].push_back(f); nbw[i].push_back(1.0f / (std::sqrt(dd) + 0.25f)); }
 							}
 						}
 						w.beardNb.push_back(std::move(nb));
+						w.beardNbW.push_back(std::move(nbw));   // z99z8
 						if (w.faceRestAll.empty()) w.faceRestAll = fvRaw;
 					}
 				}
@@ -12437,16 +12440,24 @@ namespace
 				if (od < 1e-4f) return out;
 				outDir = outDir * (1.0f / od);
 				const NiPoint3 mine = out - rest0 - boneD;   // (the beard point's own move, without his face bones' share - the face's numbers have none)
-				float          most = 0.0f;
-				for (const auto f : w.beardNb[b][bvi]) {
+				// z99z8: the face under it on AVERAGE (the nearer the point, the more it counts), not its single highest point - one lip
+				// point pushed out round the shaft lifted the beard on his chin that far, and the chin beard stood off his chin
+				float sumW = 0.0f, sumR = 0.0f;
+				const auto& nbList = w.beardNb[b][bvi];
+				const std::vector<float>* nbW = (b < w.beardNbW.size() && bvi < w.beardNbW[b].size()) ? &w.beardNbW[b][bvi] : nullptr;
+				for (std::size_t q = 0; q < nbList.size(); ++q) {
+					const auto f = nbList[q];
 					if (f >= nv || f >= w.faceRestAll.size()) continue;
 					const float*   fq = v + static_cast<std::size_t>(f) * 4;
 					const NiPoint3 fm = (w.beardX[b].rotate * (NiPoint3(fq[0], fq[1], fq[2]) - w.faceRestAll[f])) * w.beardX[b].scale;
-					most = std::max(most, dot(fm - mine, outDir));
+					const float    wq = nbW && q < nbW->size() ? (*nbW)[q] : 1.0f;
+					sumW += wq;
+					sumR += wq * std::max(0.0f, dot(fm - mine, outDir));
 				}
+				const float most = sumW > 0.0f ? std::min(sumR / sumW, 1.0f) : 0.0f;
 				if (!(most > 0.0f)) return out;
-				w.bdGuard = std::max(w.bdGuard, std::min(most, 2.0f));
-				return out + outDir * std::min(most, 2.0f);
+				w.bdGuard = std::max(w.bdGuard, most);
+				return out + outDir * most;
 			};
 			// z99z: the move also put in the beard's base shape (FOD) - the game rebuilt the beard from it after DeepFit had written it
 			// (97% of passes) and drew its own: its result without DeepFit's offset is kept, and the offset made what DeepFit wants
