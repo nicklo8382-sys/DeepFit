@@ -12424,7 +12424,7 @@ namespace
 				if (od < 1e-4f) return d;
 				const float along = dot(d, outDir) / od;   // (how far it moves outward)
 				if (along <= 0.0f) return d;
-				return d + outDir * (std::min(along * 0.35f, 1.0f) / od);
+				return d + outDir * (std::min(along * 0.2f, 0.6f) / od);   // (z99z7: 0.2, at most 0.6 - the guard below keeps it over the bulge now)
 			};
 			// z99z: the beard kept over every face vertex under it - how far each has come out past the beard point since it was bound
 			// (its move against the beard point's own, along the beard's outward facing there), the most of them added outward (at
@@ -12488,7 +12488,9 @@ namespace
 						if (std::isfinite(d.x) && len(d) < 15.0f) { boneD = (bHi.rotate * d) * bHi.scale; bs.disp = bs.disp + boneD; w.bdBone = std::max(w.bdBone, len(d)); }
 					}
 				}
-				NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + overRide(w.beardRest[b][j], bs.disp) : bs.base + bs.disp;   // (z99z: over the bulge)
+				// (z99z7: the overshoot on his face's shapes only, not on his jaw's bones - his chin and jaw move by their bones and the
+				// beard stood off them, puffed out round the parts that barely stretch)
+				NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + overRide(w.beardRest[b][j], bs.disp - boneD) + boneD : bs.base + bs.disp;   // (z99z: over the bulge)
 				if (rest && fs.have) out = guard(bs.i, w.beardRest[b][j], out, boneD);   // z99z
 				hold(bs.i, cur, bs.have && samePt(cur, bs.wrote), out);   // z99z
 				if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
@@ -12516,7 +12518,7 @@ namespace
 					}
 					if (!(len(d) < 20.0f)) continue;
 					d = d * f.w; boneD = boneD * f.w;   // z99z6
-					const NiPoint3 out = guard(f.bi, f.rest, f.rest + overRide(f.rest, d), boneD);   // (z99z)
+					const NiPoint3 out = guard(f.bi, f.rest, f.rest + overRide(f.rest, d - boneD) + boneD, boneD);   // (z99z; z99z7: not on the bones' share)
 					hold(f.bi, cur, f.have && samePt(cur, f.wrote), out);   // z99z
 					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 					f.wrote = out;
