@@ -10154,7 +10154,7 @@ namespace
 		std::vector<NiPoint3>              faceRestAll;                 // z99z: his whole face as it was when the beard was bound (its own space)
 		// z99z: the beard's base shape (FaceGen's "FOD" extra data - what the game rebuilds the beard from with its expressions) and
 		// DeepFit's offsets put into it: as it was, the offset now, and the game's own latest result without DeepFit's offset
-		std::vector<BSFaceGenBaseMorphExtraData*> beardFod;
+		std::vector<NiPointer<BSFaceGenBaseMorphExtraData>> beardFod;   // (z99z4: held - a raw pointer was written through after the beard was freed)
 		std::vector<std::vector<NiPoint3>>        fodOrig, fodOff, fodRaw;
 		struct BeardFar { std::uint32_t bi = 0, fi = 0; NiPoint3 rest{}, faceRest{}; LmSkin k{}; bool have = false; NiPoint3 wrote{}; };
 		std::vector<std::vector<BeardFar>> beardFar;   // z99u: the rest of the beard on his face (his cheeks, jaw, chin past the wrap's reach)
@@ -10290,7 +10290,7 @@ namespace
 	void fodRestore(WrapState& w)
 	{
 		for (std::size_t b = 0; b < w.beardFod.size() && b < w.fodOrig.size(); ++b) {
-			auto* fd = w.beardFod[b];
+			auto* fd = w.beardFod[b].get();
 			if (!fd || !fd->vertexData) continue;
 			const std::size_t n = std::min<std::size_t>(fd->vertexCount, w.fodOrig[b].size());
 			for (std::size_t i = 0; i < n; ++i) fd->vertexData[i] = w.fodOrig[b][i];
@@ -10682,10 +10682,12 @@ namespace
 		// z99l: his beard rides on his face - it followed his face's shapes and bones but not the wrap's moves (pushed out round the
 		// shaft, his cheeks swelled), so his face came out through it and it tore at his mouth's corners. Each of its vertices
 		// within 1.2 of his face round his mouth takes the move of the point of his face it sits on
+		// z99z4: the beards' base shapes put back FIRST, while the beards are still held - z99z put them back after letting go of the
+		// beards, and wrote into freed memory when his face had just been rebuilt (crashes later, wherever that memory was used next)
+		fodRestore(w);
+		w.beardFod.clear(); w.fodOrig.clear(); w.fodOff.clear(); w.fodRaw.clear();
 		w.beardG.clear(); w.beardSel.clear(); w.beardK.clear(); w.beardX.clear(); w.beardRest.clear(); w.beardFaceRest.clear(); w.beardFar.clear();
 		w.beardNb.clear(); w.faceRestAll.clear();   // z99z
-		fodRestore(w);   // z99z: (never left in the beard's base shape)
-		w.beardFod.clear(); w.fodOrig.clear(); w.fodOff.clear(); w.fodRaw.clear();
 		{
 			// z99n: each piece's vertices are in its own space - a game-head beard on a High Poly Head sat ~120 apart from the face's
 			// numbers and nothing was found within 1.2 (his beard never rode on the wrap and tore at his mouth). Both are read into
@@ -10791,7 +10793,7 @@ namespace
 						if (auto* ed = bg->GetExtraData("FOD"))
 							fd = netimmerse_cast<BSFaceGenBaseMorphExtraData*>(ed);
 						if (fd && (!fd->vertexData || fd->vertexCount != bv.size())) fd = nullptr;
-						w.beardFod.push_back(fd);
+						w.beardFod.emplace_back(fd);
 						std::vector<NiPoint3> orig;
 						if (fd) orig.assign(fd->vertexData, fd->vertexData + fd->vertexCount);
 						w.fodOff.emplace_back(orig.size(), NiPoint3(0, 0, 0));
@@ -12418,7 +12420,7 @@ namespace
 			};
 			// z99z: the move also put in the beard's base shape (FOD) - the game rebuilt the beard from it after DeepFit had written it
 			// (97% of passes) and drew its own: its result without DeepFit's offset is kept, and the offset made what DeepFit wants
-			BSFaceGenBaseMorphExtraData* fod = (Config::get().beardHold && b < w.beardFod.size()) ? w.beardFod[b] : nullptr;
+			BSFaceGenBaseMorphExtraData* fod = (Config::get().beardHold && b < w.beardFod.size()) ? w.beardFod[b].get() : nullptr;
 			auto hold = [&](std::uint32_t bvi, const NiPoint3& cur, bool sameAsWrote, const NiPoint3& out) {
 				if (!fod || b >= w.fodOrig.size() || bvi >= w.fodOrig[b].size() || bvi >= fod->vertexCount) return;
 				auto& off = w.fodOff[b][bvi];
