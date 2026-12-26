@@ -1986,7 +1986,7 @@ namespace DeepFit::Menu
 			ch |= Check("Shave my beard for the scene", &c.beardShave);
 			Help("Your beard and moustache are hidden while a shaft is at your mouth in a scene, and come back after. Nothing is changed on your character (RaceMenu) - only hidden for the scene.");
 			ch |= Check("Hold the beard on the face in scenes", &c.beardHold);   // z99z
-			Help("While the shaft is at his mouth, DeepFit moves the beard with his lips, swelled cheeks and jaw (and keeps it over the bulge). With this on, those moves also go into the beard's own base shape, the one the game rebuilds it from every frame - with an animated beard (one with its own expressions) the game redrew it over DeepFit's moves and his face came through it in patches. Put back when the scene ends. Off: if a beard already sits fine without it."));
+			Help("While the shaft is at his mouth, DeepFit moves the beard with his lips, swelled cheeks and jaw (and keeps it over the bulge). With this on, those moves also go into the beard's own base shape, the one the game rebuilds it from every frame - with an animated beard (one with its own expressions) the game redrew it over DeepFit's moves and his face came through it in patches. Put back when the scene ends. Off: if a beard already sits fine without it.");
 			ch |= Check("Beards follow the mouth", &c.beardFollow);
 			Help("A beard moves with the face under it: the moustache with the upper lip, the chin beard down with the jaw and lower lip, the sides with the corners - as far as DeepFit moves that part of the face (its morphs and lip bones). The beard's own expressions and lip sync play as before.");
 			ch |= Check("Beards follow the lip bones too", &c.beardBones);
