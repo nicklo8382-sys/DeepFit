@@ -554,8 +554,16 @@ namespace Heads
 							else if (lk == "transfer") {   // 1.2.11
 								k.tri = v;
 								k.transfer = true;
-							} else if (lk == "verts")
+							} else if (lk == "verts") {
 								k.verts = std::atoi(v.c_str());
+								std::stringstream ss(v);   // (COTR: and any more after a comma)
+								std::string       part;
+								bool              first = true;
+								while (std::getline(ss, part, ',')) {
+									if (!first) if (const int n2 = std::atoi(trim(part).c_str()); n2 > 0) k.vertsAlt.push_back(n2);
+									first = false;
+								}
+							}
 							else if (lk == "headtri")   // z99z
 								k.gameTri = v;
 							else if (lk == "size") {
@@ -771,7 +779,7 @@ namespace Heads
 								if (!DeepFit::TriInfo(t.c.tri, nv, sz))
 									break;
 							}
-							if (nv == k.verts && std::fabs(sz[0] - k.size[0]) < 0.6f && std::fabs(sz[1] - k.size[1]) < 0.6f && std::fabs(sz[2] - k.size[2]) < 0.6f)
+							if ((nv == k.verts || std::find(k.vertsAlt.begin(), k.vertsAlt.end(), nv) != k.vertsAlt.end()) && std::fabs(sz[0] - k.size[0]) < 0.6f && std::fabs(sz[1] - k.size[1]) < 0.6f && std::fabs(sz[2] - k.size[2]) < 0.6f)
 								kind = i;
 						}
 					}

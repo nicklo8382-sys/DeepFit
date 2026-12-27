@@ -109,6 +109,7 @@ struct HphRigKind
 	// onto it), never shipped. tri is then the reference
 	bool        transfer = false;
 	int         verts = 0;
+	std::vector<int> vertsAlt;   // COTR: "Verts = 3127, 12206" - more vertex counts of the same head (High Poly COTR's subdivided COR head)
 	float       size[3]{};
 	std::string feature = "PPA_JawWide";   // the reference's jaw morph, matched against the head's own BigAah
 	std::vector<float> lips;   // 1.2.12: "Lips =" the reference's mouth corners (left, right) and upper / lower lip middles (12 numbers)
