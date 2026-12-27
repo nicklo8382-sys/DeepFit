@@ -1348,6 +1348,8 @@ namespace
 	{
 		if (!actor || isChildActor(actor))   // 1.2.5: never a child - whatever head or scene (1.2.16c: by race and face too)
 			return nullptr;
+		if (actor->IsDead())   // 1.2.16: a dead actor is given back and left alone (dfDeadPass)
+			return nullptr;
 		auto* root = actor->Get3D(false);
 		if (!root)
 			return nullptr;
@@ -10752,6 +10754,16 @@ namespace
 					if (!bg || bg == g) continue;
 					std::string nm = bg->name.c_str() ? bg->name.c_str() : "";
 					for (auto& cc : nm) cc = static_cast<char>(std::tolower(static_cast<unsigned char>(cc)));
+					// 1.2.16: not on a rigged face (the game's own heads, COR / High Poly COTR): there the face's lips and jaw move by its
+					// rig shapes and the beard follows them by its own through MFEE; carried on the wrap as well it was put where the
+					// face points took it and the game's own beard result thrown away ("found moved by something else after DeepFit wrote
+					// it 90% of the time") - on High Poly COTR's face it tore into dark shards round his mouth. Turning the wrap off
+					// stopped it. Riding stays for High Poly Head's faces (moved by real bones), where it was made for.
+					if (!r.rig.empty() && nm.find("beard") != std::string::npos) {
+						if (Config::get().debugLog)
+							logs::info("DeepFit: shaft wrap - his face: {} not carried on the wrap (a rigged face - it follows through MFEE)", bg->name.c_str());
+						continue;
+					}
 					if (!bg->AsDynamicTriShape()) {
 						if (nm.find("beard") != std::string::npos && Config::get().debugLog)   // z99n
 							logs::info("DeepFit: shaft wrap - his face: {} can't ride on it (not a shape the game lets change)", bg->name.c_str());
@@ -17434,10 +17446,132 @@ void DeepFit::SetBeardHidden(const std::string& a_faceKey, const std::string& a_
 	}
 }
 
+namespace
+{
+	using namespace RE;
+// 1.2.16: everything DeepFit did to an actor's head given back - his lip bones at rest, his teeth and the inside of his mouth
+// back on the bones the game hung them on, his beards and lip ring shapes off (the menu's "Refresh my head", and a death)
+void dfGiveBack(Receiver& r, Actor* pc)
+{
+	for (int i = 0; i < r.nspecs(); ++i)
+		if (r.bones[i].valid && r.bones[i].node)
+			r.bones[i].node->local.translate = r.bones[i].restLocal;
+	for (auto& h : r.teethHooks) {
+		auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		if (si && si->bones && si->skinData && h.idx < si->skinData->bones && si->bones[h.idx] == r.teethNode.get() && h.orig) {
+			si->bones[h.idx] = h.orig.get();
+			si->boneWorldTransforms[h.idx] = &h.orig->world;
+		}
+	}
+	for (auto& o : r.teethHidden)
+		if (o)
+			o->SetAppCulled(false);
+	for (auto& b : r.teethBones)
+		if (b)
+			b->local.scale = 1.0f;
+	for (auto& h : r.teethSlots) {   // 0.5.2
+		auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		if (si && si->bones && si->skinData && h.idx < si->skinData->bones && si->bones[h.idx] == r.teethHideNode.get() && h.orig) {
+			si->bones[h.idx] = h.orig.get();
+			si->boneWorldTransforms[h.idx] = &h.orig->world;
+		}
+	}
+	for (auto& h : r.mouthSlots) {   // 0.5.4
+		auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
+		if (si && si->bones && si->skinData && h.idx < si->skinData->bones && h.orig && h.idx >= 2 && h.idx < static_cast<std::uint32_t>(kThroatSlot0 + kThroatN) &&
+			si->bones[h.idx] == (static_cast<int>(h.idx) >= kThroatSlot0 ? r.throatNodes[h.idx - kThroatSlot0].get() :
+			                         r.mouthNodes[static_cast<int>(h.idx) == kTeethLowerSlot ? kTeethLowerNode : h.idx - 2].get())) {
+			si->bones[h.idx] = h.orig.get();
+			si->boneWorldTransforms[h.idx] = &h.orig->world;
+		}
+	}
+	dropBeards(r);   // 0.5.0
+	if (auto* vm = BSScript::Internal::VirtualMachine::GetSingleton(); vm && !r.ringKey.empty())   // 1.2.16z: the lip ring's shapes off
+		if (auto rit = g_ringInfo.find(r.ringKey); rit != g_ringInfo.end())
+			for (std::size_t i = 0; i < r.ringSent.size() && i < rit->second.names.size(); ++i)
+				if (r.ringSent[i] > 0)
+					mfeeSet(vm, pc, rit->second.names[i].c_str(), 0, 0);
+}
+
+// 1.2.16: a dead actor is let go of (given back, and not taken up again while dead). A user with Dismembering Framework: his
+// head cut off, the teeth stayed at his neck and stretched out to the severed head - the teeth and the inside of his mouth
+// hang on DeepFit's own nodes on his body's head bone ("DF Mouth Rig", "DF Throat Rig", "DeepFit Teeth", "DF Teeth Hidden"),
+// which do not go with a severed head. They are given back as soon as he is dead, and for a few seconds anything loaded near
+// him still skinned to one of those nodes on another body (the severed head, made before DeepFit saw the death) is put on
+// that skin's own first bone (its head) instead.
+double g_deadSweepUntil = -1.0;
+NiPoint3 g_deadSweepAt;
+bool dfOurNode(const NiAVObject* n)
+{
+	const char* nm = n ? n->name.c_str() : nullptr;
+	return nm && (std::strcmp(nm, "DF Mouth Rig") == 0 || std::strcmp(nm, "DF Throat Rig") == 0 || std::strcmp(nm, "DeepFit Teeth") == 0 ||
+	              std::strcmp(nm, "DF Teeth Hidden") == 0);
+}
+const NiAVObject* dfRootOf(const NiAVObject* n)
+{
+	int guard = 0;
+	while (n && n->parent && guard++ < 256)
+		n = n->parent;
+	return n;
+}
+void dfDeadPass(float /*delta*/)
+{
+	static double at = 0.0;
+	if (g_clock - at < 0.25)
+		return;
+	at = g_clock;
+	for (auto it = g_receivers.begin(); it != g_receivers.end();) {
+		auto a = it->second.actor.get();
+		if (a && a->IsDead()) {
+			dfGiveBack(it->second, a.get());
+			g_deadSweepUntil = g_clock + 8.0;
+			g_deadSweepAt = a->GetPosition();
+			logs::info("DeepFit: {:08X} ({}) is dead - DeepFit lets go of his head", a->GetFormID(), a->GetDisplayFullName() ? a->GetDisplayFullName() : "?");
+			it = g_receivers.erase(it);
+		} else
+			++it;
+	}
+	if (g_clock > g_deadSweepUntil)
+		return;
+	auto* tes = RE::TES::GetSingleton();
+	auto* pl = RE::PlayerCharacter::GetSingleton();
+	if (!tes || !pl)
+		return;
+	int fixed = 0;
+	tes->ForEachReferenceInRange(pl, 6000.0f, [&](RE::TESObjectREFR& ref) {
+		if (ref.GetPosition().GetDistance(g_deadSweepAt) > 1500.0f)
+			return RE::BSContainer::ForEachResult::kContinue;
+		auto* root = ref.Get3D();
+		if (!root)
+			return RE::BSContainer::ForEachResult::kContinue;
+		RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* geo) {
+			auto* si = geo->GetGeometryRuntimeData().skinInstance.get();
+			if (!si || !si->bones || !si->skinData || si->skinData->bones < 2 || !si->bones[0])
+				return RE::BSVisit::BSVisitControl::kContinue;
+			const NiAVObject* mine = dfRootOf(si->bones[0]);
+			for (std::uint32_t i = 1; i < si->skinData->bones; ++i) {
+				auto* b = si->bones[i];
+				if (b && dfOurNode(b) && dfRootOf(b) != mine) {
+					si->bones[i] = si->bones[0];
+					si->boneWorldTransforms[i] = &si->bones[0]->world;
+					++fixed;
+				}
+			}
+			return RE::BSVisit::BSVisitControl::kContinue;
+		});
+		return RE::BSContainer::ForEachResult::kContinue;
+	});
+	if (fixed)
+		logs::info("DeepFit: {} teeth / mouth bones of a severed head put back on its own head", fixed);
+}
+
+}
+
 void DeepFit::OnFrame(float delta)
 {
 	Prof::Lap lap(Prof::Start);   // z99
 	hiddenBeardPass();
+	dfDeadPass(delta);   // 1.2.16
 	if (g_beardHandOver.exchange(false)) {   // 0.6.4: the Beards page's button - his beards made again and all handed to MFEE
 		if (auto* pc = RE::PlayerCharacter::GetSingleton()) {
 			auto it = g_receivers.find(pc->GetFormID());
@@ -17456,45 +17590,7 @@ void DeepFit::OnFrame(float delta)
 		if (auto* pc = RE::PlayerCharacter::GetSingleton()) {
 			auto it = g_receivers.find(pc->GetFormID());
 			if (it != g_receivers.end()) {
-				auto& r = it->second;
-				for (int i = 0; i < r.nspecs(); ++i)
-					if (r.bones[i].valid && r.bones[i].node)
-						r.bones[i].node->local.translate = r.bones[i].restLocal;
-				for (auto& h : r.teethHooks) {
-					auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-					if (si && si->bones && si->skinData && h.idx < si->skinData->bones && si->bones[h.idx] == r.teethNode.get() && h.orig) {
-						si->bones[h.idx] = h.orig.get();
-						si->boneWorldTransforms[h.idx] = &h.orig->world;
-					}
-				}
-				for (auto& o : r.teethHidden)
-					if (o)
-						o->SetAppCulled(false);
-				for (auto& b : r.teethBones)
-					if (b)
-						b->local.scale = 1.0f;
-				for (auto& h : r.teethSlots) {   // 0.5.2
-					auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-					if (si && si->bones && si->skinData && h.idx < si->skinData->bones && si->bones[h.idx] == r.teethHideNode.get() && h.orig) {
-						si->bones[h.idx] = h.orig.get();
-						si->boneWorldTransforms[h.idx] = &h.orig->world;
-					}
-				}
-				for (auto& h : r.mouthSlots) {   // 0.5.4
-					auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
-					if (si && si->bones && si->skinData && h.idx < si->skinData->bones && h.orig && h.idx >= 2 && h.idx < static_cast<std::uint32_t>(kThroatSlot0 + kThroatN) &&
-						si->bones[h.idx] == (static_cast<int>(h.idx) >= kThroatSlot0 ? r.throatNodes[h.idx - kThroatSlot0].get() :
-						                         r.mouthNodes[static_cast<int>(h.idx) == kTeethLowerSlot ? kTeethLowerNode : h.idx - 2].get())) {
-						si->bones[h.idx] = h.orig.get();
-						si->boneWorldTransforms[h.idx] = &h.orig->world;
-					}
-				}
-				dropBeards(r);   // 0.5.0
-				if (auto* vm = BSScript::Internal::VirtualMachine::GetSingleton(); vm && !r.ringKey.empty())   // 1.2.16z: the lip ring's shapes off
-					if (auto rit = g_ringInfo.find(r.ringKey); rit != g_ringInfo.end())
-						for (std::size_t i = 0; i < r.ringSent.size() && i < rit->second.names.size(); ++i)
-							if (r.ringSent[i] > 0)
-								mfeeSet(vm, pc, rit->second.names[i].c_str(), 0, 0);
+				dfGiveBack(it->second, pc);
 				g_receivers.erase(it);
 			}
 			{
