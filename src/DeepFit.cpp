@@ -15448,8 +15448,10 @@ namespace
 		return safe;
 	}
 	// the lip points (and version) a head's lip shapes were made from: <file>.lm beside them
-	bool readLipPoints(const std::filesystem::path& lmFile, int& version, std::string& tri, int lm[4])
+	bool readLipPoints(const std::filesystem::path& lmFile, int& version, std::string& tri, int lm[4], int* nvOut = nullptr)
 	{
+		if (nvOut)
+			*nvOut = 0;
 		std::ifstream in(lmFile);
 		if (!in)
 			return false;
@@ -15466,6 +15468,8 @@ namespace
 				gotTri = !tri.empty();
 			} else if (line.rfind("lm=", 0) == 0)
 				gotLm = std::sscanf(line.c_str() + 3, "%d,%d,%d,%d", &lm[0], &lm[1], &lm[2], &lm[3]) == 4;
+			else if (line.rfind("n=", 0) == 0 && nvOut)   // (the face's vertex count they were found on)
+				*nvOut = std::atoi(line.c_str() + 2);
 		}
 		return gotTri && gotLm;
 	}
@@ -15475,15 +15479,26 @@ namespace
 	// shapes were made again from them and his ring could not find his lips at all ("0 / 0 points - not made"): the inside of
 	// his mouth went back to the old fitting. The points saved beside his lip shapes (or his ring) win; they are only found
 	// from his bones when nothing is saved for that face yet.
-	bool savedLipPoints(const std::string& tri, int out[4])
+	// (1.2.16: and only for the face they were found on - the same path with another mesh behind it (High Poly COTR's 12,206
+	// vertices over COR's 3,127) kept the old numbers: his lip corners were points on his cheek and his mouth tore apart.
+	// Saved with the vertex count since; older files are trusted only while each point is within this face's count.)
+	bool savedLipPoints(const std::string& tri, int out[4], int faceNv = 0, int* savedNvOut = nullptr)
 	{
 		for (const char* dir : { "LipShapes", "LipRings" }) {
-			int         v = 0, old[4]{};
+			int         v = 0, old[4]{}, savedNv = 0;
 			std::string t;
 			const auto  f = std::filesystem::path("Data\\meshes") / (std::string("DeepFit\\Generated\\") + dir + "\\" + lipShapesName(tri) + ".lm");
 			std::error_code ec;
-			if (std::filesystem::exists(f, ec) && readLipPoints(f, v, t, old) && lowerPath(t) == tri && old[0] >= 0 && old[1] >= 0 && old[2] >= 0 && old[3] >= 0) {
+			if (std::filesystem::exists(f, ec) && readLipPoints(f, v, t, old, &savedNv) && lowerPath(t) == tri && old[0] >= 0 && old[1] >= 0 && old[2] >= 0 && old[3] >= 0) {
+				if (faceNv > 0 && ((savedNv > 0 && savedNv != faceNv) || old[0] >= faceNv || old[1] >= faceNv || old[2] >= faceNv || old[3] >= faceNv)) {
+					static std::unordered_set<std::string> toldNv;
+					if (toldNv.insert(tri + dir).second)
+						logs::info("DeepFit: lip points - {}: the ones saved in {} were found on a face of {} vertices, this one has {} - found again", tri, dir, savedNv ? std::to_string(savedNv) : std::string("another count"), faceNv);
+					continue;
+				}
 				for (int q = 0; q < 4; ++q) out[q] = old[q];
+				if (savedNvOut)
+					*savedNvOut = savedNv;
 				return true;
 			}
 		}
@@ -15494,7 +15509,14 @@ namespace
 	{
 		int        now[4]{}, saved[4]{};
 		const bool found = boneLandmarks(r, now);
-		if (savedLipPoints(tri, saved)) {
+		int        faceNv = 0;   // 1.2.16: his face's vertex count (saved points from another mesh are not used)
+		{
+			std::vector<NiPoint3> fv;
+			if (r.beardHead.geo && dynVerts(r.beardHead.geo.get(), fv))
+				faceNv = static_cast<int>(fv.size());
+		}
+		bool haveSaved = savedLipPoints(tri, saved, faceNv);
+		if (haveSaved) {
 			static std::unordered_set<std::string> told;
 			if (found && (now[0] != saved[0] || now[1] != saved[1] || now[2] != saved[2] || now[3] != saved[3]) && told.insert(tri).second)
 				logs::info("DeepFit: lip points - {}: read now as {},{},{},{} but saved as {},{},{},{} - the saved ones kept", tri, now[0], now[1], now[2], now[3], saved[0], saved[1], saved[2], saved[3]);
@@ -16135,7 +16157,7 @@ namespace
 			if (!f || !f.write(buf.data(), static_cast<std::streamsize>(buf.size())))
 				return false;
 			std::ofstream m(std::filesystem::path("Data\\meshes") / (ext + ".lm"), std::ios::trunc);
-			m << "v=" << kLipShapesVersion << "\ntri=" << tri << "\nlm=" << lm[0] << "," << lm[1] << "," << lm[2] << "," << lm[3] << "\n";
+			m << "v=" << kLipShapesVersion << "\ntri=" << tri << "\nlm=" << lm[0] << "," << lm[1] << "," << lm[2] << "," << lm[3] << "\nn=" << t.nv << "\n";
 		}
 		extOut = ext;
 		widthOut = hw * 2.0f;
@@ -17106,7 +17128,7 @@ namespace
 			if (!f || !f.write(buf.data(), static_cast<std::streamsize>(buf.size())))
 				return false;
 			std::ofstream m(std::filesystem::path("Data\\meshes") / (ext + ".lm"), std::ios::trunc);
-			m << "v=" << kRingVersion << "\ntri=" << tri << "\nlm=" << lm[0] << "," << lm[1] << "," << lm[2] << "," << lm[3] << "\n";
+			m << "v=" << kRingVersion << "\ntri=" << tri << "\nlm=" << lm[0] << "," << lm[1] << "," << lm[2] << "," << lm[3] << "\nn=" << t.nv << "\n";
 		}
 		info.M = M; info.X = X; info.Y = Y; info.Z = Z; info.halfWidth = hw; info.ok = true;
 		extOut = ext;
