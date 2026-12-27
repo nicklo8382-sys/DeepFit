@@ -1,3 +1,4 @@
+#include <sstream>
 #include "Heads.h"
 #include "DeepFit.h"
 #include <filesystem>
@@ -863,6 +864,8 @@ namespace Heads
 				Heads::Load();
 			}
 		}
+		void hphSizeSettings();   // 1.2.16 (below)
+		std::filesystem::path sizedFile(const std::filesystem::path& dir, const std::string& fileName, int verts, const char* ext);   // 1.2.16 (below)
 		// 1.2.12: a rig made on this PC (a head of its own shape) by an older DeepFit is made again from its template, so
 		// what a newer one does better reaches heads added before it
 		void hphRigRefresh()
@@ -1091,6 +1094,7 @@ namespace Heads
 		if (phase == 0) {
 			hphRetire();   // 1.2.4: copies whose mod now ships the mouth bones go back to them
 			hphRigRefresh();   // 1.2.12: rigs made by an older DeepFit made again
+			hphSizeSettings();   // 1.2.16: settings for the head's size (COR / High Poly COTR)
 			if (!HphAuto() || HphKinds().empty()) {
 				phase = 2;
 				return true;
@@ -1149,13 +1153,21 @@ namespace Heads
 		}
 		// 1.2.16: this copy's own shipped defaults (Heads\Defaults\<its file>, e.g. DeepFit's COR settings) come first,
 		// before the head it copies - the same file the menu's "back to defaults" reads for it
+		int   headVerts = 0;   // 1.2.16: its size (settings per size - hphSizeSettings)
+		{
+			float hsz[3]{};
+			if (!DeepFit::TriInfo(c.tri, headVerts, hsz)) headVerts = 0;
+		}
 		if (!follow) {
-			const auto own = std::filesystem::path(Dir()) / "Defaults" / (base + ".ini");
-			settings = std::filesystem::exists(own, ec) ? sectionText(own.string(), "Settings") : std::string();
-			if (settings.find('=') != std::string::npos)
-				from = "its own shipped defaults";
-			else
+			for (const auto& own : { sizedFile(std::filesystem::path(Dir()) / "Defaults", base + ".ini", headVerts, ".ini"), std::filesystem::path(Dir()) / "Defaults" / (base + ".ini") }) {
+				if (headVerts <= 0 && own.filename().string().find(" verts)") != std::string::npos) continue;
+				settings = std::filesystem::exists(own, ec) ? sectionText(own.string(), "Settings") : std::string();
+				if (settings.find('=') != std::string::npos) {
+					from = own.filename().string().find(" verts)") != std::string::npos ? "its own shipped defaults for its size" : "its own shipped defaults";
+					break;
+				}
 				settings.clear();
+			}
 		}
 		if (!follow && from.empty() && !k.settingsFrom.empty())
 			for (const auto& f : { std::filesystem::path(Dir()) / k.settingsFrom, std::filesystem::path(Dir()) / "Defaults" / k.settingsFrom }) {
@@ -1190,6 +1202,7 @@ namespace Heads
 			  << "Sex = any\n"
 			  << (k.jawDrop.empty() ? std::string() : "JawDrop = " + k.jawDrop + "\n")
 			  << "HeadTri = " << c.tri << "\n"
+			  << (headVerts > 0 ? "TunedVerts = " + std::to_string(headVerts) + "\n" : std::string())
 			  << "RigTri = " << rigTri << "\n"
 			  << (k.settingsFrom.empty() ? std::string() : "SettingsFrom = " + k.settingsFrom + "\n") << "\n"
 			  << "[Bones]\n" << sectionText(k.file, "Bones") << "\n"
@@ -1465,10 +1478,92 @@ namespace Heads
 			std::ofstream out(file, std::ios::binary | std::ios::trunc);
 			for (auto& l : lines) out << l << "\r\n";
 		}
-		// 1.2.16: a head profile's settings as shipped (Heads\Defaults) - never as calibrated or tuned since
+		// 1.2.16: settings by the head's size. One template can fit heads of different vertex counts (COR's 3,127-vertex
+		// heads and High Poly COTR's 12,206 - the same profile file), and settings tuned on one are wrong on the other (on High
+		// Poly COTR's face COR's opened the mouth wide instead of tall). A profile notes the size it is set for ("TunedVerts");
+		// shipped defaults may come per size ("Defaults\<file stem> (<n> verts).ini"); when the head under a profile changes
+		// size, its settings are kept for that size ("<file stem> (<n> verts).tuning" beside it - not read as a profile) and
+		// those for the new size put in: the player's own kept ones, else the shipped ones for that size.
+		int tunedVertsOf(const std::string& file)
+		{
+			std::istringstream in(sectionText(file, "Head"));
+			std::string        l;
+			while (std::getline(in, l)) {
+				const auto eq = l.find('=');
+				if (eq != std::string::npos && lower(trim(l.substr(0, eq))) == "tunedverts")
+					return std::atoi(trim(l.substr(eq + 1)).c_str());
+			}
+			return 0;
+		}
+		std::filesystem::path sizedFile(const std::filesystem::path& dir, const std::string& fileName, int verts, const char* ext)
+		{
+			const std::filesystem::path fn(fileName);
+			return dir / (fn.stem().string() + " (" + std::to_string(verts) + " verts)" + ext);
+		}
+		void hphSizeSettings()
+		{
+			const auto& kinds = Heads::HphKinds();
+			int         changed = 0;
+			for (const auto& h : g_heads) {
+				if (!h.custom || h.headTri.empty() || h.file.empty())
+					continue;
+				int   nv = 0;
+				float sz[3]{};
+				if (!DeepFit::TriInfo(h.headTri, nv, sz) || nv <= 0)
+					continue;
+				const HphRigKind* k = nullptr;   // (as hphRigRefresh: the template its name starts with)
+				for (const auto& kk : kinds)
+					if (kk.transfer && h.name.size() > kk.name.size() + 1 && lower(h.name.substr(0, kk.name.size() + 2)) == lower(kk.name + " ("))
+						k = &kk;
+				int was = tunedVertsOf(h.file);
+				if (was <= 0) {   // (set before sizes were noted: for the template's first size, if it has more than one)
+					if (!k || k->vertsAlt.empty()) {
+						setHeadKey(h.file, "TunedVerts", std::to_string(nv));
+						continue;
+					}
+					was = k->verts;
+				}
+				if (was == nv)
+					continue;
+				const std::filesystem::path file(h.file), dir = file.parent_path();
+				const std::string           fname = file.filename().string();
+				std::error_code             ec;
+				// what it has now, kept for the size it was set for
+				{
+					std::ofstream keep(sizedFile(dir, fname, was, ".tuning"), std::ios::binary | std::ios::trunc);
+					keep << "; DeepFit - " << h.name << "'s settings for its " << was << "-vertex head (kept when the head became " << nv << " vertices)\r\n[Settings]\r\n"
+					     << sectionText(h.file, "Settings");
+				}
+				std::string settings, from;
+				for (const auto& f : { sizedFile(dir, fname, nv, ".tuning"), sizedFile(dir / "Defaults", fname, nv, ".ini") }) {
+					settings = std::filesystem::exists(f, ec) ? sectionText(f.string(), "Settings") : std::string();
+					if (settings.find('=') != std::string::npos) {
+						from = f.extension() == ".tuning" ? "your own kept for that size" : "the shipped ones for that size";
+						break;
+					}
+					settings.clear();
+				}
+				if (!settings.empty())
+					sectionReplace(h.file, "Settings", settings);
+				setHeadKey(h.file, "TunedVerts", std::to_string(nv));
+				logs::info("DeepFit: \"{}\" - its head is now {} vertices (its settings were for {}): {}; the old ones kept in {}", h.name, nv, was,
+					from.empty() ? std::string("no settings for that size yet - kept as they were") : "settings put in from " + from,
+					sizedFile(dir, fname, was, ".tuning").filename().string());
+				++changed;
+			}
+			if (changed > 0)
+				Heads::Load();
+		}
+		// 1.2.16: a head profile's settings as shipped (Heads\Defaults) - never as calibrated or tuned since (1.2.16: the ones for
+		// the size of head it is set for first)
 		bool shippedCfg(const std::string& fileName, Config& out)
 		{
-			for (const auto& f : { std::filesystem::path(Dir()) / "Defaults" / fileName, std::filesystem::path(Dir()) / fileName }) {
+			const int tv = tunedVertsOf((std::filesystem::path(Dir()) / fileName).string());
+			std::vector<std::filesystem::path> tryFiles;
+			if (tv > 0) tryFiles.push_back(sizedFile(std::filesystem::path(Dir()) / "Defaults", fileName, tv, ".ini"));
+			tryFiles.push_back(std::filesystem::path(Dir()) / "Defaults" / fileName);
+			tryFiles.push_back(std::filesystem::path(Dir()) / fileName);
+			for (const auto& f : tryFiles) {
 				if (!std::filesystem::exists(f))
 					continue;
 				out = Config::get();
