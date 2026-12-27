@@ -17538,10 +17538,10 @@ void dfDeadPass(float /*delta*/)
 	if (!tes || !pl)
 		return;
 	int fixed = 0;
-	tes->ForEachReferenceInRange(pl, 6000.0f, [&](RE::TESObjectREFR& ref) {
-		if (ref.GetPosition().GetDistance(g_deadSweepAt) > 1500.0f)
+	tes->ForEachReferenceInRange(pl, 6000.0f, [&](RE::TESObjectREFR* ref) {
+		if (!ref || ref->GetPosition().GetDistance(g_deadSweepAt) > 1500.0f)
 			return RE::BSContainer::ForEachResult::kContinue;
-		auto* root = ref.Get3D();
+		auto* root = ref->Get3D();
 		if (!root)
 			return RE::BSContainer::ForEachResult::kContinue;
 		RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* geo) {
