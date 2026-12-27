@@ -10757,7 +10757,10 @@ namespace
 							logs::info("DeepFit: shaft wrap - his face: {} can't ride on it (not a shape the game lets change)", bg->name.c_str());
 						continue;
 					}
-					if ((c.teethOnLips && nm.find("mouth") != std::string::npos) ||   // z99n: (the game's teeth and tongue - they ride with his lips' line instead)
+					// (1.2.16: the game's mouth piece never rides on the wrap - High Poly COTR's sits right behind his lips' lining, 5,960
+					// of its 8,973 vertices were within reach and took his cheeks' swelling and his lips' push: its teeth and gums came
+					// out through his face. With "TeethOnLips" it rides with his lips' line, as before.)
+					if (nm.find("mouth") != std::string::npos ||   // z99n: (the game's teeth and tongue - they ride with his lips' line instead)
 						nm.find("maw") != std::string::npos || nm.find("teeth") != std::string::npos || nm.find("tongue") != std::string::npos ||
 						nm.find("eye") != std::string::npos || nm.find("brow") != std::string::npos || nm.find("hair") != std::string::npos || nm.find("lash") != std::string::npos)
 						continue;
