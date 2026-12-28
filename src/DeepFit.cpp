@@ -3684,8 +3684,6 @@ namespace
 		return r.ringJaw.Dot(r.ringJaw) <= 1e-6f;
 	}
 
-	const Partner* g_diagP = nullptr;   // z99zb: the partner solve() fits to (for the tracking check log)
-
 	void solve(Receiver& r, const std::vector<NiPoint3>& shaft, float delta, bool preview = false)
 	{
 		auto& cfg = cfgOf(r);
@@ -4411,18 +4409,6 @@ namespace
 					logs::info("DeepFit: nearest shaft point {:.1f} from the mouth centre (right {:.1f}, forward {:.1f}, up {:.1f}); lips {:.1f} apart",
 						std::sqrt(best), nearest->x, nearest->y, nearest->z,
 						(r.bones[kUpperCenter].valid && r.bones[kBottomCenter].valid) ? len(rest[kUpperCenter] - rest[kBottomCenter]) : -1.0f);
-			}
-			if (cfg.debugLog && g_logTimer > 1.0f && !preview && g_diagP && g_diagP->chain.size() >= 2 && g_diagP->chain.front() && g_diagP->chain.back()) {
-				// z99zb: tracking check - where DeepFit's copy of the shaft is against his bones (now, and as the game draws them)
-				auto toM = [&](const NiPoint3& w) { const NiPoint3 q = w - C; return NiPoint3(dot(q, X), dot(q, Y), dot(q, Z)); };
-				const NiPoint3 bt = toM(g_diagP->chain.back()->world.translate), b0 = toM(g_diagP->chain.front()->world.translate);
-				const NiPoint3 dt = toM(wP(*g_diagP, g_diagP->chain.back().get()).translate);
-				NiPoint3 deep(0.0f, 1e9f, 0.0f);
-				for (auto& q : hs)
-					if (q.y < deep.y) deep = q;
-				logs::info("DeepFit: tracking check (right/forward/up from the mouth centre; into the mouth is -forward) - his tip bone {:.1f}/{:.1f}/{:.1f} (as drawn {:.1f}/{:.1f}/{:.1f}), his first bone {:.1f}/{:.1f}/{:.1f}, deepest shaft point read {:.1f}/{:.1f}/{:.1f} of {}; mouth centre {:.1f} from the head bone, {} shaft points from his mesh ({})",
-					bt.x, bt.y, bt.z, dt.x, dt.y, dt.z, b0.x, b0.y, b0.z, deep.x, deep.y < 1e8f ? deep.y : 0.0f, deep.z, hs.size(),
-					r.head ? len(C - r.head->world.translate) : -1.0f, g_diagP->world.size(), g_diagP->method == 1 ? "built round his bones" : "his mesh read");
 			}
 			if (cfg.debugLog && g_logTimer > 1.0f)
 				logs::info("DeepFit: mouth - shaft {:.2f} tall, {:.2f} wide at the lips, tip {:.1f} deep | jaw {:.0f} round {:.0f} widen {:.0f} throat {:.0f}/{:.0f}/{:.0f} bands {:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}{}",
@@ -6644,7 +6630,8 @@ namespace
 							for (int k = 0; k < 3; ++k)
 								if (cw[k] > 1.0f) { const NiPoint3 c = cs[k] * (1.0f / cw[k]); if (std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && c.Length() < 300.0f) ++got; }   // (z37: logged only - the places come from its .tri now)
 							r.mawJawNodeFromMesh = false; (void)got;
-							if (Config::get().debugLog)
+							static std::unordered_set<const void*> jawTold;   // z99zc: once per mesh (it was logged every second)
+							if (Config::get().debugLog && jawTold.insert(geo).second)
 								logs::info("DeepFit: {} - its jaw nodes' parts sit at {:.1f},{:.1f},{:.1f} / {:.1f},{:.1f},{:.1f} / {:.1f},{:.1f},{:.1f} ({:.0f} / {:.0f} / {:.0f} weight)",
 									geo->name.c_str() ? geo->name.c_str() : "?", r.mawJawNodeRest[0].x, r.mawJawNodeRest[0].y, r.mawJawNodeRest[0].z,
 									r.mawJawNodeRest[1].x, r.mawJawNodeRest[1].y, r.mawJawNodeRest[1].z, r.mawJawNodeRest[2].x, r.mawJawNodeRest[2].y, r.mawJawNodeRest[2].z, cw[0], cw[1], cw[2]);
@@ -9325,7 +9312,7 @@ namespace
 				r.beardTriedGeo = fo;
 				r.beardTries = 0;
 			}
-			const bool retry = morphs == 0 && r.beardTries < 3;
+			const bool retry = morphs == 0 && r.beardTries < 3 && r.rig.empty();   // z99zc: (a rigged face moves through its rig morphs - none of DeepFit's own are in its .tri: it was read again 3 times, 37-48 ms each)
 			if (!r.beardHead.geo || fo != r.beardHead.geo.get() || retry) {
 				if (morphs == 0)
 					++r.beardTries;
@@ -10476,6 +10463,28 @@ namespace
 		if (nG == 0) return true;
 		return errL < errG * 0.7f;
 	}
+	// z99zc: points sorted into cubes - "which points are near this one" without trying every point (the wrap's set-up tried
+	// every point of a 12,206-vertex face for each of a face layer's 12,206: 237 ms in one frame)
+	struct PtGrid
+	{
+		float cs = 1.0f;
+		std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> m;
+		static std::uint64_t key(int x, int y, int z) { return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x) & 0x1FFFFF) << 42) | (static_cast<std::uint64_t>(static_cast<std::uint32_t>(y) & 0x1FFFFF) << 21) | static_cast<std::uint64_t>(static_cast<std::uint32_t>(z) & 0x1FFFFF); }
+		int cell(float v) const { return static_cast<int>(std::floor(v / cs)); }
+		void add(const NiPoint3& p, std::uint32_t id) { m[key(cell(p.x), cell(p.y), cell(p.z))].push_back(id); }
+		template <class F>
+		void within(const NiPoint3& p, float r, F&& f) const
+		{
+			const int R = std::max(1, static_cast<int>(std::ceil(r / cs)));
+			const int x = cell(p.x), y = cell(p.y), z = cell(p.z);
+			for (int dx = -R; dx <= R; ++dx)
+				for (int dy = -R; dy <= R; ++dy)
+					for (int dz = -R; dz <= R; ++dz)
+						if (auto it = m.find(key(x + dx, y + dy, z + dz)); it != m.end())
+							for (auto id : it->second) f(id);
+		}
+	};
+
 	void wrapSelect(Receiver& r, WrapState& w, const Config& c)
 	{
 		std::vector<NiPoint3> v;
@@ -10799,25 +10808,30 @@ namespace
 					std::vector<WrapState::BeardFar> farB;   // z99u
 					float nearest = 1e30f;
 					const float reachB = nm.find("beard") != std::string::npos ? 2.0f : 1.2f;   // z99q: (a beard sits a little off his skin)
+					PtGrid selG; selG.cs = reachB;   // z99zc
+					for (std::size_t k = 0; k < w.sel.size(); ++k)
+						if (w.sel[k].i < fv.size()) selG.add(fv[w.sel[k].i], static_cast<std::uint32_t>(k));
+					PtGrid faceG; faceG.cs = 1.6f;   // z99zc: (his whole face - built only for a beard)
+					if (nm.find("beard") != std::string::npos)
+						for (std::uint32_t f = 0; f < fv.size(); ++f) faceG.add(fv[f], f);
 					for (std::uint32_t i = 0; i < bv.size(); ++i) {
 						float best = reachB * reachB; int bi = -1;
-						for (std::size_t k = 0; k < w.sel.size(); ++k) {
-							if (w.sel[k].i >= fv.size()) continue;
+						selG.within(bv[i], reachB, [&](std::uint32_t k) {
 							const NiPoint3 d = bv[i] - fv[w.sel[k].i];
 							const float dd = dot(d, d);
 							nearest = std::min(nearest, dd);
-							if (dd < best) { best = dd; bi = static_cast<int>(k); }
-						}
+							if (dd < best || (dd == best && static_cast<int>(k) < bi)) { best = dd; bi = static_cast<int>(k); }
+						});
 						if (bi < 0) {   // z99u: past the wrap's reach - on the nearest point of his whole face, if near one
 							if (nm.find("beard") == std::string::npos) continue;
 							// z99z6: out to 6 (the back of the beard under his jaw hangs past 2 off his face - it stayed where it was while his
 							// jaw dropped, and his chin came out of it at the bottom), following less the further off it hangs
 							float bf = 6.0f * 6.0f; int fi = -1;
-							for (std::uint32_t f = 0; f < fv.size(); ++f) {
+							faceG.within(bv[i], 6.0f, [&](std::uint32_t f) {   // z99zc
 								const NiPoint3 d = bv[i] - fv[f];
 								const float dd = dot(d, d);
-								if (dd < bf) { bf = dd; fi = static_cast<int>(f); }
-							}
+								if (dd < bf || (dd == bf && static_cast<int>(f) < fi)) { bf = dd; fi = static_cast<int>(f); }
+							});
 							if (fi >= 0) {
 								WrapState::BeardFar bf2;
 								bf2.bi = i; bf2.fi = static_cast<std::uint32_t>(fi); bf2.rest = bvRaw[i]; bf2.faceRest = fvRaw[static_cast<std::size_t>(fi)];
@@ -10871,11 +10885,11 @@ namespace
 							std::vector<std::pair<float, std::uint32_t>> cand;
 							for (std::uint32_t i = 0; i < bv.size(); ++i) {
 								cand.clear();
-								for (std::uint32_t f = 0; f < fv.size(); ++f) {
+								faceG.within(bv[i], 1.6f, [&](std::uint32_t f) {   // z99zc
 									const NiPoint3 d = bv[i] - fv[f];
 									const float    dd = dot(d, d);
 									if (dd < 1.6f * 1.6f) cand.emplace_back(dd, f);
-								}
+								});
 								if (cand.size() > 10) {
 									std::partial_sort(cand.begin(), cand.begin() + 10, cand.end());
 									cand.resize(10);
@@ -17848,11 +17862,7 @@ void DeepFit::OnFrame(float delta)
 		else if (shaft.empty())
 			relax(*r, step);
 		else
-		{
-			g_diagP = mainP;
 			solve(*r, shaft, step);
-			g_diagP = nullptr;
-		}
 		lap.mark(Prof::Send);
 		sendMouth(*r, delta);
 		turnJaw(*r);   // 0.5.5
