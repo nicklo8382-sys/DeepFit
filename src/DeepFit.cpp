@@ -6274,7 +6274,14 @@ namespace
 		// 1.2.17: a rigged face (no beard following through MFEE yet): its shapes put on by DeepFit itself (ownBegin)
 		OwnFace*                     own = nullptr;
 		std::unique_lock<std::mutex> ownLk(g_ownLock, std::defer_lock);
-		if (Config::get().ownShapes && !r.rig.empty() && r.beards.empty()) {
+		// (1.2.17b: a real beard only - COR's eyelashes are listed with the beards (they "follow the mouth"), and kept her face
+		// on MFEE; nothing of them is near the mouth)
+		const bool mouthBeard = std::any_of(r.beards.begin(), r.beards.end(), [](const auto& bd) {
+			std::string nm = bd.name;
+			for (auto& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+			return nm.find("beard") != std::string::npos;
+		});
+		if (Config::get().ownShapes && !r.rig.empty() && !mouthBeard) {
 			ownLk.lock();
 			own = ownFor(r, act.get());
 			if (own)
