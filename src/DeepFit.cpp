@@ -3684,6 +3684,8 @@ namespace
 		return r.ringJaw.Dot(r.ringJaw) <= 1e-6f;
 	}
 
+	const Partner* g_diagP = nullptr;   // z99zb: the partner solve() fits to (for the tracking check log)
+
 	void solve(Receiver& r, const std::vector<NiPoint3>& shaft, float delta, bool preview = false)
 	{
 		auto& cfg = cfgOf(r);
@@ -4409,6 +4411,18 @@ namespace
 					logs::info("DeepFit: nearest shaft point {:.1f} from the mouth centre (right {:.1f}, forward {:.1f}, up {:.1f}); lips {:.1f} apart",
 						std::sqrt(best), nearest->x, nearest->y, nearest->z,
 						(r.bones[kUpperCenter].valid && r.bones[kBottomCenter].valid) ? len(rest[kUpperCenter] - rest[kBottomCenter]) : -1.0f);
+			}
+			if (cfg.debugLog && g_logTimer > 1.0f && !preview && g_diagP && g_diagP->chain.size() >= 2 && g_diagP->chain.front() && g_diagP->chain.back()) {
+				// z99zb: tracking check - where DeepFit's copy of the shaft is against his bones (now, and as the game draws them)
+				auto toM = [&](const NiPoint3& w) { const NiPoint3 q = w - C; return NiPoint3(dot(q, X), dot(q, Y), dot(q, Z)); };
+				const NiPoint3 bt = toM(g_diagP->chain.back()->world.translate), b0 = toM(g_diagP->chain.front()->world.translate);
+				const NiPoint3 dt = toM(wP(*g_diagP, g_diagP->chain.back().get()).translate);
+				NiPoint3 deep(0.0f, 1e9f, 0.0f);
+				for (auto& q : hs)
+					if (q.y < deep.y) deep = q;
+				logs::info("DeepFit: tracking check (right/forward/up from the mouth centre; into the mouth is -forward) - his tip bone {:.1f}/{:.1f}/{:.1f} (as drawn {:.1f}/{:.1f}/{:.1f}), his first bone {:.1f}/{:.1f}/{:.1f}, deepest shaft point read {:.1f}/{:.1f}/{:.1f} of {}; mouth centre {:.1f} from the head bone, {} shaft points from his mesh ({})",
+					bt.x, bt.y, bt.z, dt.x, dt.y, dt.z, b0.x, b0.y, b0.z, deep.x, deep.y < 1e8f ? deep.y : 0.0f, deep.z, hs.size(),
+					r.head ? len(C - r.head->world.translate) : -1.0f, g_diagP->world.size(), g_diagP->method == 1 ? "built round his bones" : "his mesh read");
 			}
 			if (cfg.debugLog && g_logTimer > 1.0f)
 				logs::info("DeepFit: mouth - shaft {:.2f} tall, {:.2f} wide at the lips, tip {:.1f} deep | jaw {:.0f} round {:.0f} widen {:.0f} throat {:.0f}/{:.0f}/{:.0f} bands {:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}/{:.0f}{}",
@@ -17834,7 +17848,11 @@ void DeepFit::OnFrame(float delta)
 		else if (shaft.empty())
 			relax(*r, step);
 		else
+		{
+			g_diagP = mainP;
 			solve(*r, shaft, step);
+			g_diagP = nullptr;
+		}
 		lap.mark(Prof::Send);
 		sendMouth(*r, delta);
 		turnJaw(*r);   // 0.5.5
