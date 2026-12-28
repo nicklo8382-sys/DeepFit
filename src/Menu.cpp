@@ -3005,6 +3005,8 @@ namespace DeepFit::Menu
 					}
 				}
 				Help("How long MFEE blends each change of his mouth's shapes. Higher = smoother but a little behind.");
+				ch |= Check("Rigged faces: DeepFit moves the mouth itself (not MFEE)", &c.ownShapes);
+				Help("Faces without mouth bones of their own (the game's heads, COR): DeepFit puts their mouth shapes on itself, in the face's own update, after the game and MFEE have drawn the face - nothing can overwrite them before it is drawn, and they change the same frame. Other mods' expressions still show under them. Off: MFEE moves them, as before. A face with a beard that follows the mouth stays with MFEE for now.");
 				ch |= Check("Send the mouth's shapes straight to MFEE", &c.mfeeDirect);
 				Help("Hands each shape to MFEE the moment DeepFit works it out, instead of queuing it through Papyrus (the game's script machine, often busy - the jaw opened a moment after the lips had moved for it, and the lower lip clipped into the shaft). Off: through Papyrus, as before. Needs a restart to change back once it has been used.");
 

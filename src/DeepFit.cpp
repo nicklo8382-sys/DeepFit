@@ -5992,6 +5992,189 @@ namespace
 			mfeeSet(vm, act, rit->second.names[i].c_str(), v, lerp);
 		}
 	}
+	// 1.2.17 stage 1 of DeepFit without MFEE: a rigged face's mouth shapes (DeepFit's own and the rig's), put on by DeepFit itself
+	// in the face's own update - after the game and MFEE have drawn the face, before the shaft wrap - so nothing overwrites them
+	// before the face is drawn (the uneven opening on COR's High Poly COTR head: MFEE wrote the face after the wrap on some
+	// frames), and with no blend lag. What the face was drawn with underneath (other mods' expressions) is kept: the shapes
+	// go on top of it, and come off the same way
+	struct OwnLayer { NiPointer<BSGeometry> geo; std::vector<NiPoint3> base, pre, fin; bool have = false; };
+	struct OwnFace
+	{
+		const BSGeometry*                                          face = nullptr;
+		std::vector<OwnLayer>                                      layers;   // the face and each copy drawn over it (overlays, PPA's fluid)
+		std::vector<std::uint32_t>                                 verts;    // the vertices any shape moves
+		std::vector<std::vector<std::pair<std::uint32_t, NiPoint3>>> shapes; // per shape: (place in verts, its move at 1)
+		std::vector<float>                                         w;        // each shape's value now (0-100)
+		std::vector<int>                                           ofMorph;  // kMorphNames index -> shape
+		std::size_t                                                nMorph = 0;   // then the rig's, 6 per bone
+		std::uint32_t                                              nv = 0;
+		double                                                     at = 0.0;
+	};
+	std::mutex                            g_ownLock;
+	std::unordered_map<FormID, OwnFace>   g_own;
+	std::atomic<int>                      g_ownCount{ 0 };
+	double ownNow() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+	// (g_ownLock held) his face's shapes, read once per face from what DeepFit already read of its .tri files
+	OwnFace* ownFor(Receiver& r, Actor* act)
+	{
+		auto* g = r.beardHead.geo.get();
+		if (!g || !act)
+			return nullptr;
+		auto& o = g_own[act->GetFormID()];
+		if (o.face == g)
+			return o.verts.empty() ? nullptr : &o;
+		o = OwnFace{};
+		o.face = g;
+		auto* d = g->AsDynamicTriShape();
+		const std::uint32_t nv = d ? d->GetDynamicTrishapeRuntimeData().dataSize / 16 : 0;
+		if (!nv)
+			return nullptr;
+		o.nv = nv;
+		std::vector<int> slot(nv, -1);
+		auto add = [&](const std::vector<NiPoint3>* dv) {
+			std::vector<std::pair<std::uint32_t, NiPoint3>> sh;
+			if (dv && dv->size() == nv)
+				for (std::uint32_t i = 0; i < nv; ++i) {
+					const NiPoint3& q = (*dv)[i];
+					if (std::fabs(q.x) + std::fabs(q.y) + std::fabs(q.z) < 1e-5f)
+						continue;
+					if (slot[i] < 0) { slot[i] = static_cast<int>(o.verts.size()); o.verts.push_back(i); }
+					sh.emplace_back(static_cast<std::uint32_t>(slot[i]), q * 0.01f);
+				}
+			o.shapes.push_back(std::move(sh));
+		};
+		o.ofMorph.assign(kMorphs, -1);
+		for (int m = 0; m < kMorphs; ++m) {
+			o.ofMorph[m] = static_cast<int>(o.shapes.size());
+			add(&r.beardHead.morph[m]);
+		}
+		o.nMorph = o.shapes.size();
+		for (std::size_t k = 0; k < r.rig.size(); ++k)
+			for (int q = 0; q < 6; ++q) {
+				char nm[16];
+				std::snprintf(nm, sizeof(nm), "DFRig%02d%c%c", static_cast<int>(k), "XYZ"[q / 2], (q & 1) ? 'N' : 'P');
+				const std::vector<NiPoint3>* dv = nullptr;
+				for (auto& rm : r.beardHead.rigMorph)
+					if (rm.first == nm) { dv = &rm.second; break; }
+				add(dv);
+			}
+		o.w.assign(o.shapes.size(), 0.0f);
+		if (o.verts.empty())
+			return nullptr;
+		std::unordered_set<const void*> seenData;
+		if (auto* root = act->Get3D(false))
+			traverse(root, [&](NiAVObject* x) {
+				auto* gg = x ? x->AsGeometry() : nullptr;
+				auto* dd = gg ? gg->AsDynamicTriShape() : nullptr;
+				if (!dd) return;
+				auto& rd = dd->GetDynamicTrishapeRuntimeData();
+				if (!rd.dynamicData || rd.dataSize / 16 != nv || !seenData.insert(rd.dynamicData).second) return;
+				OwnLayer L;
+				L.geo = NiPointer<BSGeometry>(gg);
+				o.layers.push_back(std::move(L));
+			});
+		g_ownCount = static_cast<int>(g_own.size());
+		if (Config::get().debugLog)
+			logs::info("DeepFit: {:08X} - his mouth's shapes put on by DeepFit itself ({} shapes, {} vertices, {} layers of his face) - MFEE no longer moves them",
+				act->GetFormID(), o.shapes.size(), o.verts.size(), o.layers.size());
+		return &o;
+	}
+	OwnFace* ownOf(BSFaceGenNiNode* n, FormID& id)   // (g_ownLock held)
+	{
+		TESObjectREFR* ref = nullptr;
+		for (NiAVObject* x = n; x && !ref; x = x->parent)
+			ref = x->GetUserData();
+		if (!ref)
+			return nullptr;
+		id = ref->GetFormID();
+		auto it = g_own.find(id);
+		if (it == g_own.end() || it->second.verts.empty())
+			return nullptr;
+		bool mine = false;
+		for (const NiAVObject* x = it->second.face; x && !mine; x = x->parent)
+			mine = x == n;
+		return mine ? &it->second : nullptr;
+	}
+	// the face's update: the shapes on (before the wrap)
+	void ownBegin(BSFaceGenNiNode* n)
+	{
+		std::lock_guard lk(g_ownLock);
+		FormID   id = 0;
+		OwnFace* o = ownOf(n, id);
+		if (!o)
+			return;
+		const bool stale = ownNow() - o->at > 1.0;   // (not fitted for a second: his face as drawn, and let go)
+		std::vector<NiPoint3> acc(o->verts.size(), NiPoint3(0, 0, 0));
+		if (!stale)
+			for (std::size_t sh = 0; sh < o->shapes.size(); ++sh) {
+				const float wv = o->w[sh];
+				if (wv < 0.5f)
+					continue;
+				for (auto& [j, dd] : o->shapes[sh])
+					acc[j] += dd * wv;
+			}
+		auto same = [](const NiPoint3& a, const NiPoint3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+		for (auto& L : o->layers) {
+			auto* d = L.geo ? L.geo->AsDynamicTriShape() : nullptr;
+			if (!d)
+				continue;
+			auto& rd = d->GetDynamicTrishapeRuntimeData();
+			if (!rd.dynamicData || rd.dataSize / 16 != o->nv)
+				continue;
+			BSSpinLockGuard dl(rd.lock);
+			float*          v = static_cast<float*>(rd.dynamicData);
+			if (L.base.size() != o->verts.size()) {
+				L.base.assign(o->verts.size(), NiPoint3());
+				L.pre = L.base;
+				L.fin = L.base;
+				L.have = false;
+			}
+			for (std::size_t j = 0; j < o->verts.size(); ++j) {
+				float*         q = v + static_cast<std::size_t>(o->verts[j]) * 4;
+				const NiPoint3 cur(q[0], q[1], q[2]);
+				// (still as DeepFit left it - after the wrap, or before it: the face's base is the one under it; else the game
+				// or MFEE drew the face again, and that is the base now)
+				const bool     ours = L.have && (same(cur, L.fin[j]) || same(cur, L.pre[j]));
+				const NiPoint3 b = ours ? L.base[j] : cur;
+				const NiPoint3 out = b + acc[j];
+				q[0] = out.x;
+				q[1] = out.y;
+				q[2] = out.z;
+				L.base[j] = b;
+				L.pre[j] = out;
+				L.fin[j] = out;
+			}
+			L.have = true;
+		}
+		if (stale) {
+			g_own.erase(id);
+			g_ownCount = static_cast<int>(g_own.size());
+		}
+	}
+	// ... and as the wrap left it (so the next update knows it is still DeepFit's)
+	void ownEnd(BSFaceGenNiNode* n)
+	{
+		std::lock_guard lk(g_ownLock);
+		FormID   id = 0;
+		OwnFace* o = ownOf(n, id);
+		if (!o)
+			return;
+		for (auto& L : o->layers) {
+			auto* d = L.geo ? L.geo->AsDynamicTriShape() : nullptr;
+			if (!d || L.fin.size() != o->verts.size())
+				continue;
+			auto& rd = d->GetDynamicTrishapeRuntimeData();
+			if (!rd.dynamicData || rd.dataSize / 16 != o->nv)
+				continue;
+			BSSpinLockGuard dl(rd.lock);
+			const float*    v = static_cast<const float*>(rd.dynamicData);
+			for (std::size_t j = 0; j < o->verts.size(); ++j) {
+				const float* q = v + static_cast<std::size_t>(o->verts[j]) * 4;
+				L.fin[j] = NiPoint3(q[0], q[1], q[2]);
+			}
+		}
+	}
+
 	void sendMouth(Receiver& r, float delta)
 	{
 		auto& cfg = cfgOf(r);
@@ -6088,10 +6271,28 @@ namespace
 				if (r.morph[kFill0 + k] <= 1.0f)
 					extra[kBand0 + k] -= r.morph[kBand0 + k] * std::min(1.0f, cfg.gagSqueeze * env);
 		}
+		// 1.2.17: a rigged face (no beard following through MFEE yet): its shapes put on by DeepFit itself (ownBegin)
+		OwnFace*                     own = nullptr;
+		std::unique_lock<std::mutex> ownLk(g_ownLock, std::defer_lock);
+		if (Config::get().ownShapes && !r.rig.empty() && r.beards.empty()) {
+			ownLk.lock();
+			own = ownFor(r, act.get());
+			if (own)
+				own->at = ownNow();
+		}
 		for (int m = 0; m < kMorphs; ++m) {
 			// (0.4.4: the swelling families are 3 units at 100 in the head - a third of the value, so they stay under MFEE's 100)
 			const float raw = (r.morph[m] + extra[m]) / (throatScaled(m) ? kThroatScale : 1.0f);
 			const int   v = std::max(0, static_cast<int>(std::lround(raw)));
+			if (own) {   // (and MFEE's own value of it back to 0, once)
+				if (own->ofMorph[m] >= 0 && static_cast<std::size_t>(own->ofMorph[m]) < own->w.size())
+					own->w[own->ofMorph[m]] = static_cast<float>(v);   // (the value MFEE would have been given)
+				if (r.sent[m] != 0) {
+					r.sent[m] = 0;
+					mfeeSet(vm, act.get(), kMorphNames[m], 0, 0);
+				}
+				continue;
+			}
 			if (r.sent[m] >= 0 && std::abs(v - r.sent[m]) < 2 && !(v == 0 && r.sent[m] != 0))
 				continue;
 			r.sent[m] = v;
@@ -6133,6 +6334,18 @@ namespace
 					const float raw = (in ? -comp[a] : comp[a]) / r.rigUnits * 100.0f * (rn.corner ? std::max(cfg.rigCornerGain, 0.0f) : 1.0f);
 					const int   v = std::clamp(static_cast<int>(std::lround(raw)), 0, 100);
 					int&        last = rn.sent[a * 2 + in];
+					if (own) {   // 1.2.17
+						const std::size_t sh = own->nMorph + k * 6 + static_cast<std::size_t>(a * 2 + in);
+						if (sh < own->w.size())
+							own->w[sh] = static_cast<float>(v);
+						if (last != 0) {
+							last = 0;
+							char nm0[16];
+							std::snprintf(nm0, sizeof(nm0), "DFRig%02d%c%c", static_cast<int>(k), "XYZ"[a], in ? 'N' : 'P');
+							mfeeSet(vm, act.get(), nm0, 0, 0);
+						}
+						continue;
+					}
 					if (last >= 0 && std::abs(v - last) < 2 && !(v == 0 && last != 0))
 						continue;
 					if (last < 0 && v == 0) {   // (never sent and nothing to send: the face is as made)
@@ -12655,8 +12868,12 @@ namespace
 					if (auto* act = ref ? ref->As<Actor>() : nullptr)
 						headTurnNow(act);
 				}
+			if (a && g_ownCount.load(std::memory_order_relaxed) > 0)   // 1.2.17
+				ownBegin(a);
 			if (a && g_wrapCount.load(std::memory_order_relaxed) > 0)
 				wrapPass(a);
+			if (a && g_ownCount.load(std::memory_order_relaxed) > 0)
+				ownEnd(a);
 		}
 		static inline REL::Relocation<decltype(Update)> g_orig;
 		static void Install()
