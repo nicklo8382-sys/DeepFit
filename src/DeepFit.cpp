@@ -6000,7 +6000,7 @@ namespace
 	struct OwnLayer { NiPointer<BSGeometry> geo; std::vector<NiPoint3> base, pre, fin; bool have = false; };
 	struct OwnFace
 	{
-		const BSGeometry*                                          face = nullptr;
+		NiPointer<BSGeometry>                                      face;   // (1.2.17d: held - a raw pointer was read after his face was freed: a crash on switching heads)
 		std::vector<OwnLayer>                                      layers;   // the face and each copy drawn over it (overlays, PPA's fluid)
 		std::vector<std::uint32_t>                                 verts;    // the vertices any shape moves
 		std::vector<std::vector<std::pair<std::uint32_t, NiPoint3>>> shapes; // per shape: (place in verts, its move at 1)
@@ -6028,10 +6028,10 @@ namespace
 		if (!g || !act)
 			return nullptr;
 		auto& o = g_own[act->GetFormID()];
-		if (o.face == g)
+		if (o.face.get() == g)
 			return o.verts.empty() ? nullptr : &o;
 		o = OwnFace{};
-		o.face = g;
+		o.face = NiPointer<BSGeometry>(g);
 		auto* d = g->AsDynamicTriShape();
 		const std::uint32_t nv = d ? d->GetDynamicTrishapeRuntimeData().dataSize / 16 : 0;
 		if (!nv)
@@ -6105,7 +6105,7 @@ namespace
 		if (it == g_own.end() || it->second.verts.empty())
 			return nullptr;
 		bool mine = false;
-		for (const NiAVObject* x = it->second.face; x && !mine; x = x->parent)
+		for (const NiAVObject* x = it->second.face.get(); x && !mine; x = x->parent)
 			mine = x == n;
 		return mine ? &it->second : nullptr;
 	}
@@ -6140,7 +6140,7 @@ namespace
 		++o->nPass;
 		bool rebuilt = false;
 		for (auto& L : o->layers) {
-			const bool isFace = L.geo.get() == o->face;
+			const bool isFace = L.geo.get() == o->face.get();
 			auto* d = L.geo ? L.geo->AsDynamicTriShape() : nullptr;
 			if (!d)
 				continue;
@@ -6320,8 +6320,17 @@ namespace
 		if (Config::get().ownShapes && !r.rig.empty() && !mouthBeard) {
 			ownLk.lock();
 			own = ownFor(r, act.get());
-			if (own)
+			if (own) {
 				own->at = ownNow();
+				// 1.2.17d: the game redraws a face only when something on it changes - with MFEE given nothing to do, her face was
+				// never rebuilt (0% in the log) and DeepFit's shapes, in its data and its base shape, never reached the screen. A
+				// one-point flicker of the deepest throat band (1 of 100, nowhere near the mouth) keeps it redrawn every frame; the
+				// rebuild carries DeepFit's shapes from the base shape
+				static std::unordered_map<FormID, bool> nudge;
+				bool& nb = nudge[act->GetFormID()];
+				nb = !nb;
+				mfeeSet(vm, act.get(), kMorphNames[kBand0 + kBands - 1], nb ? 1 : 0, 0);
+			}
 		}
 		for (int m = 0; m < kMorphs; ++m) {
 			// (0.4.4: the swelling families are 3 units at 100 in the head - a third of the value, so they stay under MFEE's 100)
