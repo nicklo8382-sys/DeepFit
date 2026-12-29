@@ -6009,6 +6009,13 @@ namespace
 		std::size_t                                                nMorph = 0;   // then the rig's, 6 per bone
 		std::uint32_t                                              nv = 0;
 		double                                                     at = 0.0;
+		// 1.2.17c: the face's base shape (FaceGen's "FOD" - what the game rebuilds the face from, with every expression on it):
+		// the shapes go into it too, so a rebuild of the face after DeepFit's pass (which wiped them every frame on COR's head)
+		// carries them
+		NiPointer<BSFaceGenBaseMorphExtraData>                     fod;
+		std::vector<NiPoint3>                                      fodOrig, fodAcc;   // (per vertex in verts)
+		long                                                       nPass = 0, nRebuilt = 0;   // (the log)
+		double                                                     logAt = 0.0;
 	};
 	std::mutex                            g_ownLock;
 	std::unordered_map<FormID, OwnFace>   g_own;
@@ -6061,6 +6068,13 @@ namespace
 		o.w.assign(o.shapes.size(), 0.0f);
 		if (o.verts.empty())
 			return nullptr;
+		if (auto* ed = g->GetExtraData("FOD"))   // 1.2.17c
+			if (auto* fd = netimmerse_cast<BSFaceGenBaseMorphExtraData*>(ed); fd && fd->vertexData && fd->vertexCount == nv) {
+				o.fod = NiPointer<BSFaceGenBaseMorphExtraData>(fd);
+				o.fodOrig.resize(o.verts.size());
+				for (std::size_t j = 0; j < o.verts.size(); ++j) o.fodOrig[j] = fd->vertexData[o.verts[j]];
+				o.fodAcc.assign(o.verts.size(), NiPoint3(0, 0, 0));
+			}
 		std::unordered_set<const void*> seenData;
 		if (auto* root = act->Get3D(false))
 			traverse(root, [&](NiAVObject* x) {
@@ -6075,8 +6089,8 @@ namespace
 			});
 		g_ownCount = static_cast<int>(g_own.size());
 		if (Config::get().debugLog)
-			logs::info("DeepFit: {:08X} - his mouth's shapes put on by DeepFit itself ({} shapes, {} vertices, {} layers of his face) - MFEE no longer moves them",
-				act->GetFormID(), o.shapes.size(), o.verts.size(), o.layers.size());
+			logs::info("DeepFit: {:08X} - his mouth's shapes put on by DeepFit itself ({} shapes, {} vertices, {} layers of his face; his face's base shape {}) - MFEE no longer moves them",
+				act->GetFormID(), o.shapes.size(), o.verts.size(), o.layers.size(), o.fod ? "found - the shapes go into it too" : "not found");
 		return &o;
 	}
 	OwnFace* ownOf(BSFaceGenNiNode* n, FormID& id)   // (g_ownLock held)
@@ -6114,7 +6128,19 @@ namespace
 					acc[j] += dd * wv;
 			}
 		auto same = [](const NiPoint3& a, const NiPoint3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+		// 1.2.17c: into his face's base shape (a rebuild of the face carries them); what was in it until now is taken off a
+		// rebuilt face below, so they are never on twice
+		std::vector<NiPoint3> prevFod;
+		if (o->fod && o->fod->vertexData && o->fod->vertexCount == o->nv && o->fodOrig.size() == o->verts.size()) {
+			prevFod = o->fodAcc;
+			for (std::size_t j = 0; j < o->verts.size(); ++j)
+				o->fod->vertexData[o->verts[j]] = o->fodOrig[j] + acc[j];
+			o->fodAcc = acc;
+		}
+		++o->nPass;
+		bool rebuilt = false;
 		for (auto& L : o->layers) {
+			const bool isFace = L.geo.get() == o->face;
 			auto* d = L.geo ? L.geo->AsDynamicTriShape() : nullptr;
 			if (!d)
 				continue;
@@ -6135,7 +6161,8 @@ namespace
 				// (still as DeepFit left it - after the wrap, or before it: the face's base is the one under it; else the game
 				// or MFEE drew the face again, and that is the base now)
 				const bool     ours = L.have && (same(cur, L.fin[j]) || same(cur, L.pre[j]));
-				const NiPoint3 b = ours ? L.base[j] : cur;
+				if (!ours && isFace && L.have) rebuilt = true;
+				const NiPoint3 b = ours ? L.base[j] : (isFace && !prevFod.empty() ? cur - prevFod[j] : cur);   // (1.2.17c: a rebuilt face holds the base shape's)
 				const NiPoint3 out = b + acc[j];
 				q[0] = out.x;
 				q[1] = out.y;
@@ -6146,7 +6173,16 @@ namespace
 			}
 			L.have = true;
 		}
+		if (rebuilt) ++o->nRebuilt;
+		if (Config::get().debugLog && ownNow() - o->logAt > 5.0 && o->nPass > 0) {
+			logs::info("DeepFit: {:08X} - own shapes: {} passes, his face rebuilt by the game between them on {:.0f}% (the base shape {})", id, o->nPass,
+				100.0 * o->nRebuilt / o->nPass, o->fod ? "carries them" : "not found - only DeepFit's pass does");
+			o->logAt = ownNow();
+			o->nPass = o->nRebuilt = 0;
+		}
 		if (stale) {
+			if (o->fod && o->fod->vertexData && o->fod->vertexCount == o->nv && o->fodOrig.size() == o->verts.size())   // (his base shape as it was)
+				for (std::size_t j = 0; j < o->verts.size(); ++j) o->fod->vertexData[o->verts[j]] = o->fodOrig[j];
 			g_own.erase(id);
 			g_ownCount = static_cast<int>(g_own.size());
 		}
