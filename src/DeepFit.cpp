@@ -331,6 +331,7 @@ namespace
 		float                 farAcc = 0.0f;   // 1.2.16: time saved up while far away
 		float                 jawTrim = 0.0f;  // 1.2.16: how much less the jaw opens - the lower lip was hauling itself back up that far
 		float                 jawTrimUp = 0.0f; // z99m: (that pull, smoothed)
+		float                 dbgBody = 0.0f, dbgOpen = 0.0f;   // 1.2.17h: (for the log - the shaft's height the jaw opens to, and what it opens)
 		float                 lowerUpPush = 0.0f;   // 1.2.16z75: this frame's "Lower lip pushed back up" on the middle of the lower lip (not a haul)
 		NiPoint3              lipW[4];         // 1.2.16: his lips on his real face (world), ten times a second, for OStrands
 		double                lipWAt = -1e9;
@@ -3947,6 +3948,7 @@ namespace
 					body = std::clamp(lowRest - under, 0.0f, height);
 				}
 				const float open = std::max(0.0f, body + cfg.mouthExtra + r.knotOpen - r.jawTrim);   // (1.2.16: less what his lower lip had to undo)
+				r.dbgBody = body; r.dbgOpen = open;   // 1.2.17h
 				want[0] = DeepFit::MegaMouthNow() ? cfg.morphMax : open / std::max(cfg.jawUnits, 0.1f) * 100.0f;
 				want[1] = DeepFit::MegaMouthNow() ? cfg.morphMax * cfg.lipRound : open * 0.5f / std::max(cfg.lipUnits, 0.1f) * 100.0f * cfg.lipRound;
 				// 0.3.8: the corners go out to the sides too - to the shaft's width (plus MouthExtra) and a share of how far
@@ -4416,6 +4418,9 @@ namespace
 					r.morph[kBand0], r.morph[kBand0 + 1], r.morph[kBand0 + 2], r.morph[kBand0 + 3], r.morph[kBand0 + 4],
 					r.morph[kBand0 + 5], r.morph[kBand0 + 6], r.morph[kBand0 + 7], r.morph[kBand0 + 8], r.morph[kBand0 + 9],
 					DeepFit::MegaMouthNow() ? " (mega mouth)" : "");
+			if (cfg.debugLog && g_logTimer > 1.0f)   // 1.2.17h: what the jaw is told
+				logs::info("DeepFit: mouth - the jaw opens to {:.2f} (shaft {:.2f}, extra {:.2f}, less {:.2f} his lower lip undid; pull {:.2f}) at {:.2f} units a full jaw",
+					r.dbgOpen, r.dbgBody, cfg.mouthExtra, r.jawTrim, r.jawTrimUp, cfg.jawUnits);
 		}
 		bool sideFree[kMaxSpecs] = {};
 		// z69: the shaft's own middle height at his lips - his corners look for it there, not along his mouth's middle line: a
@@ -4683,10 +4688,13 @@ namespace
 			const float up = (-target[kBottomCenter] - r.lowerUpPush) / std::max(cfg.lowerLipClose, 1.0f);   // (how far it pulls the lip up)
 			// z99m: smoothed, with a dead band, and slower - it chased itself (the jaw opening less lowered the lip's pull, which opened
 			// the jaw again...): a slow "breathing" of the lower lip on a vanilla woman's head, not in time with the strokes
-			r.jawTrimUp += (up - r.jawTrimUp) * (1.0f - std::exp(-delta * 2.0f));
+			// 1.2.17h: slower still, a wider dead band, and at most a quarter of the shaft's height (half of it was taken on a COR woman's
+			// head: her jaw opened a fraction of the shaft, her lower lip stayed shut under it, and the slow trim back and forth read as
+			// her breathing)
+			r.jawTrimUp += (up - r.jawTrimUp) * (1.0f - std::exp(-delta * 1.0f));
 			float err = r.jawTrimUp - 0.5f;
-			err = std::fabs(err) < 0.4f ? 0.0f : err - std::copysign(0.4f, err);
-			r.jawTrim = std::clamp(r.jawTrim + err * (1.0f - std::exp(-delta * 1.0f)), 0.0f, std::min(6.0f, 0.5f * std::max(r.measH, 0.0f)));
+			err = std::fabs(err) < 0.8f ? 0.0f : err - std::copysign(0.8f, err);
+			r.jawTrim = std::clamp(r.jawTrim + err * (1.0f - std::exp(-delta * 0.4f)), 0.0f, std::min(2.0f, 0.25f * std::max(r.measH, 0.0f)));
 			r.lowerUpPush = 0.0f;
 		} else
 			r.jawTrim *= std::exp(-delta * 2.0f);
@@ -10439,7 +10447,8 @@ namespace
 		// 1.2.17e: his face's and the inside of his mouth's base shapes (FOD): the wrap's moves put in them too. An NPC whose
 		// expression changes every frame had his face rebuilt after DeepFit's pass on some frames (91% of passes rebuilt): those
 		// frames showed his face unfitted and the inside of his mouth fitted - it jittered. A rebuild now carries the last fit
-		NiPointer<BSFaceGenBaseMorphExtraData> faceFod, mawFod;
+		NiPointer<BSFaceGenBaseMorphExtraData> faceFod, mawFod, teethFod;   // (1.2.17h: its teeth too)
+		std::vector<NiPoint3>                  teethFodOrig;
 		bool                                   nearOn = false;   // 1.2.17f: the shaft at his mouth last pass (to let go a little further out than it takes hold)
 		std::vector<NiPoint3>                  faceFodOrig, mawFodOrig;
 		struct BeardFar { std::uint32_t bi = 0, fi = 0; NiPoint3 rest{}, faceRest{}; LmSkin k{}; bool have = false; NiPoint3 wrote{}; float w = 1.0f; };   // (z99z6: w - less the further it hangs off his face)
@@ -10644,7 +10653,7 @@ namespace
 	{
 		fodRestore(w);   // z99z
 		wrapRestoreSel(w.maw.get(), w.mawSel, w.mawFod.get(), &w.mawFodOrig);   // z52 (1.2.17e: and its base shape)
-		if (w.teethOn) { wrapRestoreSel(w.teeth.get(), w.teethSel); for (auto& ts : w.teethSel) { ts.have = false; ts.disp = NiPoint3(0, 0, 0); } }   // z99m
+		if (w.teethOn) { wrapRestoreSel(w.teeth.get(), w.teethSel, w.teethFod.get(), &w.teethFodOrig); for (auto& ts : w.teethSel) { ts.have = false; ts.disp = NiPoint3(0, 0, 0); } }   // z99m (1.2.17h: and its base shape)
 		for (std::size_t b = 0; b < w.beardG.size() && b < w.beardSel.size(); ++b) {   // z99l
 			wrapRestoreSel(w.beardG[b].get(), w.beardSel[b]);
 			for (auto& bs : w.beardSel[b]) { bs.have = false; bs.disp = NiPoint3(0, 0, 0); }
@@ -11527,6 +11536,7 @@ namespace
 		// Argonian's teeth followed their own shapes and floated off his jaw as it opened
 		w.teethOn = false;
 		w.teethSel.clear(); w.teethA.clear(); w.teethW.clear(); w.teethSet.clear(); w.lineSet.clear();
+		w.teethFod.reset(); w.teethFodOrig.clear();   // 1.2.17h (put back by wrapRestore before this)
 		// z99n: a head without DeepFit's own mouth (a vanilla Argonian) - its teeth are the game's mouth piece (MaleMouthArgonian:
 		// its teeth and tongue): no teeth were found, the option did nothing (and the piece rode on his face as a beard instead)
 		if (c.teethOnLips && !w.teeth && g->parent)
@@ -11598,6 +11608,10 @@ namespace
 					}
 				// (the same space as his face - his teeth within a few units of his lips' line - else left alone)
 				w.teethOn = nn > 20 && nearSum / static_cast<float>(nn) < 4.0f;
+				w.teethFod.reset(); w.teethFodOrig.clear();   // 1.2.17h: its base shape - rebuilt after DeepFit's pass (his expression changing every frame) its
+				                                              // teeth showed where the game had them that frame: they flicked out through his lips' corners
+				if (w.teethOn)
+					if (auto* tfd = fodOf(w.teeth.get())) { w.teethFod.reset(tfd); w.teethFodOrig.assign(tfd->vertexData, tfd->vertexData + tfd->vertexCount); }
 				if (Config::get().debugLog)
 					logs::info("DeepFit: shaft wrap - its teeth ride with his lips: {} ({} of their {} vertices, {:.1f} from his lips' line on average; his lips' line {} upper / {} lower points)", w.teethOn ? "yes" : "no (not near his lips' line)", nn, tv.size(), nn ? nearSum / static_cast<float>(nn) : 0.0f, upA.size(), loA.size());
 				if (!w.teethOn) { w.teethSel.clear(); w.teethA.clear(); w.teethW.clear(); w.teethSet.clear(); }
@@ -12717,7 +12731,10 @@ namespace
 			NiPoint3       out = s.base;
 			if (nearM && okA[k]) {
 				// z46: eased onto it (out quickly, back slowly)
-				const float tau = dot(want[k], want[k]) > dot(s.disp, s.disp) ? 0.02f : 0.12f;
+				// 1.2.17h: his cheeks eased more slowly both ways - out at 0.02 s they took every stroke's change of the shaft in his mouth at
+				// once and pumped in and out (the cheek jitter); his lips keep the quick grip
+				const bool  outw = dot(want[k], want[k]) > dot(s.disp, s.disp);
+				const float tau = s.cheek ? (outw ? 0.10f : 0.25f) : (outw ? 0.02f : 0.12f);
 				s.disp += (want[k] - s.disp) * (1.0f - std::exp(-dt / tau));
 				out = s.base + s.disp;
 			} else {   // 1.2.17f: eased back (it was put straight back - a snap each time the shaft left his lips)
@@ -12747,7 +12764,7 @@ namespace
 					if (ts.i >= tnv) continue;
 					float*         q = tvv + static_cast<std::size_t>(ts.i) * 4;
 					const NiPoint3 cur(q[0], q[1], q[2]);
-					if (!(ts.have && samePt(cur, ts.wrote))) ts.base = cur;
+					if (!(ts.have && samePt(cur, ts.wrote))) ts.base = cur - ts.hold;   // (1.2.17h: a rebuild carries the last move - taken off)
 					NiPoint3 want(0, 0, 0);
 					if (nearM) {
 						NiPoint3 mv(0, 0, 0), bw(0, 0, 0);
@@ -12773,6 +12790,7 @@ namespace
 					const float tau = dot(want, want) > dot(ts.disp, ts.disp) ? 0.05f : 0.15f;
 					ts.disp += (want - ts.disp) * (1.0f - std::exp(-dt / tau));
 					const NiPoint3 out = ts.base + ts.disp;
+					selHold(w.teethFod.get(), w.teethFodOrig, ts);   // 1.2.17h
 					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 					ts.wrote = out;
 					ts.have = true;
