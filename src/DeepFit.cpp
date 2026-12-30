@@ -10440,6 +10440,7 @@ namespace
 		// expression changes every frame had his face rebuilt after DeepFit's pass on some frames (91% of passes rebuilt): those
 		// frames showed his face unfitted and the inside of his mouth fitted - it jittered. A rebuild now carries the last fit
 		NiPointer<BSFaceGenBaseMorphExtraData> faceFod, mawFod;
+		bool                                   nearOn = false;   // 1.2.17f: the shaft at his mouth last pass (to let go a little further out than it takes hold)
 		std::vector<NiPoint3>                  faceFodOrig, mawFodOrig;
 		struct BeardFar { std::uint32_t bi = 0, fi = 0; NiPoint3 rest{}, faceRest{}; LmSkin k{}; bool have = false; NiPoint3 wrote{}; float w = 1.0f; };   // (z99z6: w - less the further it hangs off his face)
 		std::vector<std::vector<BeardFar>> beardFar;   // z99u: the rest of the beard on his face (his cheeks, jaw, chin past the wrap's reach)
@@ -11962,7 +11963,10 @@ namespace
 		NiPoint3    mAt, mAlong;
 		float       mR = 0.0f, sM = 0.0f;
 		const float mD = tube(w.mouthC, mAt, mAlong, mR, sM);
-		const bool  nearM = mD - mR < w.gripDist + 4.0f;   // (the shaft at his mouth at all)
+		// (the shaft at his mouth at all - 1.2.17f: let go 2 further out than it takes hold: its tip at his lips on each stroke went
+		// in and out of reach every few passes, and his lips snapped back and forth - the quick jitter)
+		const bool  nearM = mD - mR < w.gripDist + (w.nearOn ? 6.0f : 4.0f);
+		w.nearOn = nearM;
 		if (!nearM) {
 			++w.away;
 			w.haveS = false;
@@ -12717,8 +12721,11 @@ namespace
 				const float tau = dot(want[k], want[k]) > dot(s.disp, s.disp) ? 0.02f : 0.12f;
 				s.disp += (want[k] - s.disp) * (1.0f - std::exp(-dt / tau));
 				out = s.base + s.disp;
-			} else
-				s.disp = NiPoint3(0, 0, 0);
+			} else {   // 1.2.17f: eased back (it was put straight back - a snap each time the shaft left his lips)
+				s.disp = s.disp * std::exp(-dt / 0.12f);
+				if (len(s.disp) < 1e-3f) s.disp = NiPoint3(0, 0, 0);
+				out = s.base + s.disp;
+			}
 			selHold(w.faceFod.get(), w.faceFodOrig, s);   // 1.2.17e
 			if (!samePt(out, cur)) {
 				q[0] = out.x; q[1] = out.y; q[2] = out.z;
@@ -12932,8 +12939,30 @@ namespace
 					s.have = true;
 				}
 			}
-		} else if (md && !nearM)
-			wrapRestoreSel(md, w.mawSel, w.mawFod.get(), &w.mawFodOrig);
+		} else if (md && !nearM) {
+			// 1.2.17f: eased back as his face is, then let go (it was put straight back)
+			bool left = false;
+			auto& mrd = md->GetDynamicTrishapeRuntimeData();
+			if (mrd.dynamicData && mrd.dataSize >= 16) {
+				BSSpinLockGuard     ml(mrd.lock);
+				const std::uint32_t mnv = mrd.dataSize / 16;
+				float*              mvv = static_cast<float*>(mrd.dynamicData);
+				for (auto& s : w.mawSel) {
+					if (!s.have || s.i >= mnv) continue;
+					float*         q = mvv + static_cast<std::size_t>(s.i) * 4;
+					const NiPoint3 cur(q[0], q[1], q[2]);
+					if (!samePt(cur, s.wrote)) s.base = cur - s.hold;
+					s.disp = s.disp * std::exp(-dt / 0.12f);
+					if (len(s.disp) < 1e-3f) s.disp = NiPoint3(0, 0, 0); else left = true;
+					const NiPoint3 out = s.base + s.disp;
+					selHold(w.mawFod.get(), w.mawFodOrig, s);
+					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
+					s.wrote = out;
+				}
+			}
+			if (!left)
+				wrapRestoreSel(md, w.mawSel, w.mawFod.get(), &w.mawFodOrig);
+		}
 		if (rewrote)
 			++w.rewrote;
 		w.fullAt = now;   // z99c
