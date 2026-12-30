@@ -10568,8 +10568,7 @@ namespace
 			return;
 		}
 		NiPoint3 h = s.disp;
-		if (!(len(h) < 12.0f))
-			h = NiPoint3(0, 0, 0);
+		if (const float hl = len(h); !std::isfinite(hl)) h = NiPoint3(0, 0, 0); else if (hl > 20.0f) h = h * (20.0f / hl);   // (1.2.17g: held, not dropped)
 		s.hold = h;
 		fd->vertexData[s.i] = orig[s.i] + h;
 	}
@@ -12849,7 +12848,9 @@ namespace
 				auto& raw = w.fodRaw[b][bvi];
 				if (!sameAsWrote) raw = cur - off;   // (the game's own, without DeepFit's offset)
 				NiPoint3 want = out - raw;
-				if (!(len(want) < 6.0f)) want = NiPoint3(0, 0, 0);
+				// 1.2.17g: held to 20 (along its way) - over 6 it was dropped to nothing: his beard is moved up to ~11 by his face's shapes
+				// and ~5 by its bones in a scene, so the rebuilds (45% of passes) drew it without DeepFit's move: torn off his chin for a frame
+				if (const float wl = len(want); !std::isfinite(wl)) want = NiPoint3(0, 0, 0); else if (wl > 20.0f) want = want * (20.0f / wl);
 				off = want;
 				fod->vertexData[bvi] = w.fodOrig[b][bvi] + off;
 			};

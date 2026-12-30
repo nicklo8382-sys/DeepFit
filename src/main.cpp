@@ -45,7 +45,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	SetupLog();
-	logs::info("DeepFit 1.2.16 loading");
+	logs::info("DeepFit 1.2.17 loading");
 	Config::get().load();
 	DeepFit::RefreshLipShapes(true);   // 1.2.16d: before MFEE reads them (its plugin loads after this one)
 	if (auto* msg = SKSE::GetMessagingInterface())
