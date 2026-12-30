@@ -10410,6 +10410,7 @@ namespace
 		NiPoint3      base, wrote;   // his face's own position (as FaceGen left it) and what the pass wrote
 		bool          have = false;
 		NiPoint3      disp{ 0, 0, 0 };   // z46: the move on it now (its mesh) - eased, not jumped
+		NiPoint3      hold{ 0, 0, 0 };   // 1.2.17e: the move also in its piece's base shape (FOD) - in any rebuild of it until the next pass
 		int           follow[2]{ -1, -1 };   // z62: his lower lip's red: the two nearest points of his lips' line on it (in sel) ...
 		float         followW = 0.0f;        // ... and how much of their grip it takes (the whole red seals on the shaft, not the line alone)
 		float         cornerK = 1.0f;        // z64: less grip right at his lip corners (pulled tight onto the shaft they pinched in: a notch in his lips' side)
@@ -10435,6 +10436,11 @@ namespace
 		// DeepFit's offsets put into it: as it was, the offset now, and the game's own latest result without DeepFit's offset
 		std::vector<NiPointer<BSFaceGenBaseMorphExtraData>> beardFod;   // (z99z4: held - a raw pointer was written through after the beard was freed)
 		std::vector<std::vector<NiPoint3>>        fodOrig, fodOff, fodRaw;
+		// 1.2.17e: his face's and the inside of his mouth's base shapes (FOD): the wrap's moves put in them too. An NPC whose
+		// expression changes every frame had his face rebuilt after DeepFit's pass on some frames (91% of passes rebuilt): those
+		// frames showed his face unfitted and the inside of his mouth fitted - it jittered. A rebuild now carries the last fit
+		NiPointer<BSFaceGenBaseMorphExtraData> faceFod, mawFod;
+		std::vector<NiPoint3>                  faceFodOrig, mawFodOrig;
 		struct BeardFar { std::uint32_t bi = 0, fi = 0; NiPoint3 rest{}, faceRest{}; LmSkin k{}; bool have = false; NiPoint3 wrote{}; float w = 1.0f; };   // (z99z6: w - less the further it hangs off his face)
 		std::vector<std::vector<BeardFar>> beardFar;   // z99u: the rest of the beard on his face (his cheeks, jaw, chin past the wrap's reach)
 		NiTransform                        teethX;     // z99s: his face's space turned into its teeth's (the game's mouth piece sits in its own)   // z99q: each beard vertex and the face point it rides on, as both were when chosen
@@ -10540,8 +10546,48 @@ namespace
 		return true;
 	}
 
+	// 1.2.17e: a piece's base shape (FOD), if it has one of its size
+	BSFaceGenBaseMorphExtraData* fodOf(BSGeometry* g)
+	{
+		auto* d = g ? g->AsDynamicTriShape() : nullptr;
+		if (!d)
+			return nullptr;
+		auto& rd = d->GetDynamicTrishapeRuntimeData();
+		auto* ed = g->GetExtraData("FOD");
+		auto* fd = ed ? netimmerse_cast<BSFaceGenBaseMorphExtraData*>(ed) : nullptr;
+		if (!fd || !fd->vertexData || rd.dataSize < 16 || fd->vertexCount != rd.dataSize / 16)
+			return nullptr;
+		return fd;
+	}
+	// ... the move on one vertex put in it (its own place there + the move)
+	void selHold(BSFaceGenBaseMorphExtraData* fd, const std::vector<NiPoint3>& orig, WrapSel& s)
+	{
+		if (!fd || !fd->vertexData || s.i >= orig.size() || s.i >= fd->vertexCount) {
+			s.hold = NiPoint3(0, 0, 0);
+			return;
+		}
+		NiPoint3 h = s.disp;
+		if (!(len(h) < 12.0f))
+			h = NiPoint3(0, 0, 0);
+		s.hold = h;
+		fd->vertexData[s.i] = orig[s.i] + h;
+	}
+	// ... and taken off again: its base shape as it was, and off the piece as drawn if a rebuild carried it
+	void selUnhold(BSFaceGenBaseMorphExtraData* fd, const std::vector<NiPoint3>& orig, std::vector<WrapSel>& sel, float* v, std::uint32_t n)
+	{
+		if (fd && fd->vertexData)
+			for (auto& s : sel)
+				if (s.i < orig.size() && s.i < fd->vertexCount) fd->vertexData[s.i] = orig[s.i];
+		for (auto& s : sel) {
+			if (v && s.have && s.i < n && !samePt(s.hold, NiPoint3(0, 0, 0))) {
+				float* q = v + static_cast<std::size_t>(s.i) * 4;
+				if (!samePt(NiPoint3(q[0], q[1], q[2]), s.wrote)) { q[0] -= s.hold.x; q[1] -= s.hold.y; q[2] -= s.hold.z; }
+			}
+			s.hold = NiPoint3(0, 0, 0);
+		}
+	}
 	// his face as FaceGen left it, where the pass's own positions are still on it
-	void wrapRestoreSel(BSGeometry* g, std::vector<WrapSel>& sel)
+	void wrapRestoreSel(BSGeometry* g, std::vector<WrapSel>& sel, BSFaceGenBaseMorphExtraData* fd = nullptr, const std::vector<NiPoint3>* orig = nullptr)
 	{
 		auto* d = g ? g->AsDynamicTriShape() : nullptr;
 		if (d) {
@@ -10550,6 +10596,7 @@ namespace
 				BSSpinLockGuard     lk(rd.lock);
 				const std::uint32_t n = rd.dataSize / 16;
 				float*              v = static_cast<float*>(rd.dynamicData);
+				if (orig) selUnhold(fd, *orig, sel, v, n);   // 1.2.17e
 				for (auto& s : sel) {
 					if (!s.have || s.i >= n)
 						continue;
@@ -10596,7 +10643,7 @@ namespace
 	void wrapRestore(WrapState& w)
 	{
 		fodRestore(w);   // z99z
-		wrapRestoreSel(w.maw.get(), w.mawSel);   // z52
+		wrapRestoreSel(w.maw.get(), w.mawSel, w.mawFod.get(), &w.mawFodOrig);   // z52 (1.2.17e: and its base shape)
 		if (w.teethOn) { wrapRestoreSel(w.teeth.get(), w.teethSel); for (auto& ts : w.teethSel) { ts.have = false; ts.disp = NiPoint3(0, 0, 0); } }   // z99m
 		for (std::size_t b = 0; b < w.beardG.size() && b < w.beardSel.size(); ++b) {   // z99l
 			wrapRestoreSel(w.beardG[b].get(), w.beardSel[b]);
@@ -10624,6 +10671,7 @@ namespace
 				BSSpinLockGuard     lk(rd.lock);
 				const std::uint32_t n = rd.dataSize / 16;
 				float*              v = static_cast<float*>(rd.dynamicData);
+				selUnhold(w.faceFod.get(), w.faceFodOrig, w.sel, v, n);   // 1.2.17e
 				for (auto& s : w.sel) {
 					if (!s.have || s.i >= n)
 						continue;
@@ -11172,6 +11220,8 @@ namespace
 		// z52: the inside of his mouth (DeepFit's lining - not its teeth or tongue) beside his face: kept inside it
 		w.maw.reset();
 		w.mawSel.clear();
+		w.mawFod.reset();   // 1.2.17e (put back by wrapRestore before this)
+		w.mawFodOrig.clear();
 		if (auto* fn = g->parent)
 			for (auto& ch : fn->GetChildren()) {
 				auto* mg = ch ? ch->AsGeometry() : nullptr;
@@ -11196,6 +11246,12 @@ namespace
 						w.mawSel.push_back(s);
 				}
 				w.maw.reset(mg);
+				if (auto* mfd = fodOf(mg)) {   // 1.2.17e
+					w.mawFod.reset(mfd);
+					w.mawFodOrig.assign(mfd->vertexData, mfd->vertexData + mfd->vertexCount);
+				}
+				if (Config::get().debugLog)
+					logs::info("DeepFit: shaft wrap - the inside of his mouth: its base shape {}", w.mawFod ? "found (the wrap's moves go into it too - 1.2.17e)" : "not found");
 				{   // z55: its neighbours
 					std::unordered_map<std::uint32_t, int> mi;
 					for (std::size_t j = 0; j < w.mawSel.size(); ++j) mi[w.mawSel[j].i] = static_cast<int>(j);
@@ -11601,6 +11657,15 @@ namespace
 			wrapRestore(w);
 			w.geo = r.beardHead.geo;
 			w.sel.clear();
+			w.faceFod.reset();   // 1.2.17e: his face's base shape (not on a rigged face DeepFit moves itself - that one writes it)
+			w.faceFodOrig.clear();
+			if (!(Config::get().ownShapes && !r.rig.empty()))
+				if (auto* ffd = fodOf(w.geo.get())) {
+					w.faceFod.reset(ffd);
+					w.faceFodOrig.assign(ffd->vertexData, ffd->vertexData + ffd->vertexCount);
+				}
+			if (c.debugLog)
+				logs::info("DeepFit: shaft wrap - his face: its base shape {}", w.faceFod ? "found (the wrap's moves go into it too - 1.2.17e)" : "not found");
 			w.selReach = c.wrapReach;
 			wrapSelect(r, w, c);
 		}
@@ -11809,7 +11874,7 @@ namespace
 						float*         q = v0 + static_cast<std::size_t>(s.i) * 4;
 						const NiPoint3 cur(q[0], q[1], q[2]);
 						if (samePt(cur, s.wrote)) continue;   // (still ours)
-						s.base = cur;                          // (FaceGen's new face under it)
+						s.base = cur - s.hold;                 // (FaceGen's new face under it - 1.2.17e: without the move it carried)
 						const NiPoint3 out = s.base + s.disp;
 						q[0] = out.x; q[1] = out.y; q[2] = out.z;
 						s.wrote = out;
@@ -11827,7 +11892,7 @@ namespace
 						float*         q = mv0 + static_cast<std::size_t>(s.i) * 4;
 						const NiPoint3 cur(q[0], q[1], q[2]);
 						if (samePt(cur, s.wrote)) continue;
-						s.base = cur;
+						s.base = cur - s.hold;
 						const NiPoint3 out = s.base + s.disp;
 						q[0] = out.x; q[1] = out.y; q[2] = out.z;
 						s.wrote = out;
@@ -11962,7 +12027,7 @@ namespace
 			if (!(s.have && samePt(cur, s.wrote))) {
 				if (s.have)
 					rewrote = true;
-				s.base = cur;
+				s.base = cur - s.hold;   // (1.2.17e: a rebuild carries the last move - taken off)
 			}
 			if (!nearM)
 				continue;
@@ -12176,7 +12241,7 @@ namespace
 						if (s.i >= mnv) continue;
 						const float*   q = mvv + static_cast<std::size_t>(s.i) * 4;
 						const NiPoint3 cur(q[0], q[1], q[2]);
-						if (!(s.have && samePt(cur, s.wrote))) s.base = cur;
+						if (!(s.have && samePt(cur, s.wrote))) s.base = cur - s.hold;   // (1.2.17e)
 						NiPoint3  X(0, 0, 0), XB(0, 0, 0);
 						NiMatrix3 A;
 						for (auto& row : A.entry) for (float& e : row) e = 0.0f;
@@ -12654,6 +12719,7 @@ namespace
 				out = s.base + s.disp;
 			} else
 				s.disp = NiPoint3(0, 0, 0);
+			selHold(w.faceFod.get(), w.faceFodOrig, s);   // 1.2.17e
 			if (!samePt(out, cur)) {
 				q[0] = out.x; q[1] = out.y; q[2] = out.z;
 			}
@@ -12860,13 +12926,14 @@ namespace
 					const float    tau = dot(wantM, wantM) > dot(s.disp, s.disp) ? 0.02f : 0.12f;
 					s.disp += (wantM - s.disp) * (1.0f - std::exp(-dt / tau));
 					const NiPoint3 out = s.base + s.disp;
+					selHold(w.mawFod.get(), w.mawFodOrig, s);   // 1.2.17e
 					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 					s.wrote = out;
 					s.have = true;
 				}
 			}
 		} else if (md && !nearM)
-			wrapRestoreSel(md, w.mawSel);
+			wrapRestoreSel(md, w.mawSel, w.mawFod.get(), &w.mawFodOrig);
 		if (rewrote)
 			++w.rewrote;
 		w.fullAt = now;   // z99c
