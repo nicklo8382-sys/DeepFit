@@ -208,16 +208,20 @@ namespace Heads
 				// 1.2.16c: never a child's head - a copy added before this check (its file, name, meshes or rig in a
 				// "child" folder) is not loaded, and no head takes a race named "child"
 				{
-					bool child = lower(p.filename().string() + " " + h.name + " " + h.rigTri).find("child") != std::string::npos;
-					for (auto& m : h.meshes)
-						child |= lower(m).find("child") != std::string::npos;
-					if (child) {
-						static std::set<std::string> toldChild;   // z69: once a game (it was written every time the profiles were read)
+					// 1.2.17d: judged by the game's own data only - the races the head is for. (1.2.16c also refused any profile whose file,
+					// head name, meshes or rig said "child": "Children of the Hist / the Ash" heads - adult heads, named after their
+					// mod - were found at every start, never loaded, and added again: "Custom - Children of the Hist - ... 44.ini".
+					// A mod's or folder's name is not ours to judge by.) A race named for children ("ChildRace", not "Children of
+					// ...") is taken off; a custom head left with no race is not used
+					auto childRace = [](const std::string& r) { const std::string x = lower(r); return x.find("child") != std::string::npos && x.find("children") == std::string::npos; };
+					const bool had = !h.races.empty();
+					std::erase_if(h.races, childRace);
+					if (h.custom && had && h.races.empty()) {
+						static std::set<std::string> toldChild;   // z69: once a game
 						if (toldChild.insert(p.filename().string()).second)
-							logs::info("DeepFit: head profile {} is a child's head - not used", p.filename().string());
+							logs::info("DeepFit: head profile {} is only for children's races - not used", p.filename().string());
 						continue;
 					}
-					std::erase_if(h.races, [](const std::string& r) { return lower(r).find("child") != std::string::npos; });
 				}
 				// its settings: the main set (or the women's, for a woman's head), then its own per-head ones over it
 				h.cfg = h.sex == 1 ? Config::female() : Config::get();
@@ -711,9 +715,10 @@ namespace Heads
 						}
 				// 1.2.16c: nor one in a "child" folder or used by a race named so (a tester's SkyChild heads list adult
 				// races too and its races do not set the child flag - three of its heads were added as copies)
-				bool childish = path.find("child") != std::string::npos;
+				// (1.2.17d: by its races only - not its folder's name: "Children of the ..." mods' adult heads were turned away)
+				bool childish = false;
 				for (auto& r : races)
-					childish |= r.find("child") != std::string::npos;
+					childish |= r.find("child") != std::string::npos && r.find("children") == std::string::npos;
 				if (!adult || childish)
 					continue;
 				const bool male = hp->flags.any(RE::BGSHeadPart::Flag::kMale), female = hp->flags.any(RE::BGSHeadPart::Flag::kFemale);
