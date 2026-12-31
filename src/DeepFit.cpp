@@ -172,7 +172,20 @@ namespace
 		NiPoint3              restLocal{};
 		float                 cur = 0.0f;  // current push along dir
 		bool                  valid = false;
+		// 1.2.17o: the bone it was before a physics mod's copy took over (SMP's "AutoRename" copies) - moved the same way, for
+		// the pieces still drawn with it: his face went to the copies, his beard stayed on the first ones, and the beard stood
+		// off his chin with his jaw open (shaft wrap on or off)
+		NiPointer<NiAVObject> mirror;
+		NiPoint3              mirrorRest{};
 	};
+	inline void syncMirror(DrivenBone& b, const NiPoint3& offLocal)
+	{
+		auto* m = b.mirror.get();
+		if (!m || !m->parent || m == b.node.get())
+			return;
+		m->local.translate = b.mirrorRest + offLocal;
+		m->world = m->parent->world * m->local;
+	}
 
 	// 0.2.0: the mouth morphs DeepFit drives (SMP Head's, through MFEE)
 	// 0.3.5: + DeepFit's own throat morphs (added to SMP Head's PPA_HPH_Male.tri), ten thin bands down the front of his
@@ -1410,6 +1423,10 @@ namespace
 					// goes on from where it was (it restarted from rest: the lips jumped back each time the copies were made)
 					const NiPoint3 off = b.node->local.translate - b.restLocal;
 					b.node->local.translate = b.restLocal;   // (the copy no longer drawn: put back where it was)
+					if (!b.mirror) {   // 1.2.17o: (the first bone kept, moved with the copy - other pieces may still be drawn with it)
+						b.mirror = b.node;
+						b.mirrorRest = b.restLocal;
+					}
 					b.node = NiPointer<NiAVObject>(now);
 					b.parent = NiPointer<NiNode>(now->parent);
 					b.restLocal = now->local.translate;
@@ -4994,6 +5011,7 @@ namespace
 				offLocal = offLocal * (1.0f / P.scale);
 			b.node->local.translate = b.restLocal + offLocal;
 			b.node->world = P * b.node->local;
+			syncMirror(b, offLocal);   // 1.2.17o
 		}
 
 		if (cfg.debugLog && g_logTimer > 1.0f) {
@@ -5059,6 +5077,7 @@ namespace
 				offLocal = offLocal * (1.0f / P.scale);
 			b.node->local.translate = b.restLocal + offLocal;
 			b.node->world = P * b.node->local;
+			syncMirror(b, offLocal);   // 1.2.17o
 		}
 	}
 
@@ -12938,6 +12957,14 @@ namespace
 							w.dbgR[1] * 2.0f, w.dbgR[0] * 2.0f, w.dbgD[1], w.dbgD[0]);
 					}
 				}
+				// 1.2.17o: a beard point moves at most 0.6 a pass (1.2 a frame). His face's own shape came now and then 1.6-1.9 off for a
+				// frame or two (FaceGen - the shaft held still, the log showed), and his beard, laid over his face (the bulge guard and
+				// overshoot on top), went 4-5 down and back: the "teleport". His real moves are far slower than this
+				if (bs.have) {
+					const NiPoint3 st = out - bs.wrote;
+					const float    sl = len(st);
+					if (sl > 0.6f) out = bs.wrote + st * (0.6f / sl);
+				}
 				hold(bs.i, cur, bs.have && samePt(cur, bs.wrote), out);   // z99z
 				if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 				bs.wrote = out;
@@ -12964,7 +12991,7 @@ namespace
 					}
 					if (!(len(d) < 20.0f)) continue;
 					d = d * f.w; boneD = boneD * f.w;   // z99z6
-					const NiPoint3 out = guard(f.bi, f.rest, f.rest + overRide(f.rest, d - boneD) + boneD, boneD);   // (z99z; z99z7: not on the bones' share)
+					NiPoint3 out = guard(f.bi, f.rest, f.rest + overRide(f.rest, d - boneD) + boneD, boneD);   // (z99z; z99z7: not on the bones' share)
 					if (f.have && Config::get().debugLog && len(out - f.wrote) > 1.5f) {   // 1.2.17k: (for the log - a beard point jumping in one pass)
 						static double jAt = 0.0;
 						if (g_clock - jAt > 0.5) {
@@ -12972,6 +12999,11 @@ namespace
 							logs::info("DeepFit: beard jump - {:08X}: a point past his mouth moved {:.2f} in one pass (his face point moved {:.2f} since it was bound, his face's bones {:.2f}; found drawn {:.2f} from what DeepFit wrote last)",
 								ref->GetFormID(), len(out - f.wrote), len(fNow - f.faceRest), len(boneD), len(cur - f.wrote));
 						}
+					}
+					if (f.have) {   // 1.2.17o: at most 0.6 a pass (see the beard at his mouth below)
+						const NiPoint3 st = out - f.wrote;
+						const float    sl = len(st);
+						if (sl > 0.6f) out = f.wrote + st * (0.6f / sl);
 					}
 					hold(f.bi, cur, f.have && samePt(cur, f.wrote), out);   // z99z
 					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
@@ -17911,8 +17943,11 @@ namespace
 void dfGiveBack(Receiver& r, Actor* pc)
 {
 	for (int i = 0; i < r.nspecs(); ++i)
-		if (r.bones[i].valid && r.bones[i].node)
+		if (r.bones[i].valid && r.bones[i].node) {
 			r.bones[i].node->local.translate = r.bones[i].restLocal;
+			if (auto* m = r.bones[i].mirror.get(); m && m != r.bones[i].node.get())   // 1.2.17o
+				m->local.translate = r.bones[i].mirrorRest;
+		}
 	for (auto& h : r.teethHooks) {
 		auto* si = h.geo ? h.geo->GetGeometryRuntimeData().skinInstance.get() : nullptr;
 		if (si && si->bones && si->skinData && h.idx < si->skinData->bones && si->bones[h.idx] == r.teethNode.get() && h.orig) {
