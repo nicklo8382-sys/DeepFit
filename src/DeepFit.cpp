@@ -12587,8 +12587,11 @@ namespace
 						// z99s: a little only - lining far in front of his lips' front there is a snout's own (an Argonian's opens
 						// long and wide): pulled back up to 5 units it came away from his jaw and teeth (the inside of his mouth hung
 						// apart from them). What comes through a lip is a little in front of it
-						if (e > 1.5f) continue;
-						mawMove[j] += f * (-std::min(e, 2.0f));
+						// 1.2.17j: faded out from 1.5 to 3 in front, not cut at 1.5 - a point crossing 1.5 jumped between pulled back and left
+						// out in front, pass to pass: the inside of his mouth flashed open and shut over his lips
+						if (e > 3.0f) continue;
+						const float keepF = e <= 1.5f ? 1.0f : (3.0f - e) / 1.5f;
+						mawMove[j] += f * (-std::min(e, 2.0f) * keepF);
 						// z99m: moved back, it can come out through his cheek behind his lip's corner (his face is narrower there and
 						// the cheek test above has already run - a patch of the lining showed on a woman's cheek): kept inside his
 						// face's outside there too
