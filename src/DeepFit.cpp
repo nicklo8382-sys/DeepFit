@@ -12752,6 +12752,14 @@ namespace
 				if (len(s.disp) < 1e-3f) s.disp = NiPoint3(0, 0, 0);
 				out = s.base + s.disp;
 			}
+			if (s.have && Config::get().debugLog && len(out - s.wrote) > 1.5f) {   // 1.2.17k: (for the log - a face point jumping in one pass)
+				static double jAt3 = 0.0;
+				if (g_clock - jAt3 > 0.5) {
+					jAt3 = g_clock;
+					logs::info("DeepFit: face jump - {:08X}: a point of his face moved {:.2f} in one pass (the wrap's move on it {:.2f}, its own place moved {:.2f}; found drawn {:.2f} from what DeepFit wrote last, base shape held {:.2f})",
+						ref->GetFormID(), len(out - s.wrote), len(s.disp), len((out - s.disp) - (s.wrote - s.hold)), len(cur - s.wrote), len(s.hold));
+				}
+			}
 			selHold(w.faceFod.get(), w.faceFodOrig, s);   // 1.2.17e
 			if (!samePt(out, cur)) {
 				q[0] = out.x; q[1] = out.y; q[2] = out.z;
@@ -12913,6 +12921,14 @@ namespace
 				// beard stood off them, puffed out round the parts that barely stretch)
 				NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + overRide(w.beardRest[b][j], bs.disp - boneD) + boneD : bs.base + bs.disp;   // (z99z: over the bulge)
 				if (rest && fs.have) out = guard(bs.i, w.beardRest[b][j], out, boneD);   // z99z
+				if (bs.have && Config::get().debugLog && len(out - bs.wrote) > 1.5f) {   // 1.2.17k: (for the log)
+					static double jAt2 = 0.0;
+					if (g_clock - jAt2 > 0.5) {
+						jAt2 = g_clock;
+						logs::info("DeepFit: beard jump - {:08X}: a point at his mouth moved {:.2f} in one pass (the wrap's move on it {:.2f}, his face's bones {:.2f}; found drawn {:.2f} from what DeepFit wrote last)",
+							ref->GetFormID(), len(out - bs.wrote), len(bs.disp), len(boneD), len(cur - bs.wrote));
+					}
+				}
 				hold(bs.i, cur, bs.have && samePt(cur, bs.wrote), out);   // z99z
 				if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 				bs.wrote = out;
@@ -12940,6 +12956,14 @@ namespace
 					if (!(len(d) < 20.0f)) continue;
 					d = d * f.w; boneD = boneD * f.w;   // z99z6
 					const NiPoint3 out = guard(f.bi, f.rest, f.rest + overRide(f.rest, d - boneD) + boneD, boneD);   // (z99z; z99z7: not on the bones' share)
+					if (f.have && Config::get().debugLog && len(out - f.wrote) > 1.5f) {   // 1.2.17k: (for the log - a beard point jumping in one pass)
+						static double jAt = 0.0;
+						if (g_clock - jAt > 0.5) {
+							jAt = g_clock;
+							logs::info("DeepFit: beard jump - {:08X}: a point past his mouth moved {:.2f} in one pass (his face point moved {:.2f} since it was bound, his face's bones {:.2f}; found drawn {:.2f} from what DeepFit wrote last)",
+								ref->GetFormID(), len(out - f.wrote), len(fNow - f.faceRest), len(boneD), len(cur - f.wrote));
+						}
+					}
 					hold(f.bi, cur, f.have && samePt(cur, f.wrote), out);   // z99z
 					if (!samePt(out, cur)) { q[0] = out.x; q[1] = out.y; q[2] = out.z; }
 					f.wrote = out;
