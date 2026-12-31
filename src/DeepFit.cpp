@@ -10635,6 +10635,38 @@ namespace
 			return nullptr;
 		return fd;
 	}
+	// 1.2.17r: each base shape (FOD) as it was the first time DeepFit saw it - every later set-up starts from that, not from what is
+	// in it then. Set up again mid-scene (his face looked at again: 7 times in a scene's first seconds), the shape read then still had
+	// the wrap's last moves in it, and they became part of his face for good: his lips stood 8 units off the inside of his mouth
+	// (12 at most) - on NPCs, whose faces FaceGen rebuilds nearly every pass
+	std::mutex g_fodMx;
+	std::unordered_map<const void*, std::pair<NiPointer<NiExtraData>, std::vector<NiPoint3>>> g_fodPristine;
+	float fodPristine(BSFaceGenBaseMorphExtraData* fd, std::vector<NiPoint3>& out)   // (returns how far it is from that now)
+	{
+		out.clear();
+		if (!fd || !fd->vertexData || fd->vertexCount == 0)
+			return 0.0f;
+		std::lock_guard l(g_fodMx);
+		auto it = g_fodPristine.find(fd);
+		if (it == g_fodPristine.end() || it->second.second.size() != fd->vertexCount) {
+			if (g_fodPristine.size() > 400)   // (forget the ones only this list still holds)
+				for (auto i = g_fodPristine.begin(); i != g_fodPristine.end();)
+					i = (i->second.first && i->second.first->GetRefCount() <= 1) ? g_fodPristine.erase(i) : std::next(i);
+			auto& e = g_fodPristine[fd];
+			e.first = NiPointer<NiExtraData>(fd);
+			e.second.assign(fd->vertexData, fd->vertexData + fd->vertexCount);
+			out = e.second;
+			return 0.0f;
+		}
+		out = it->second.second;
+		float most = 0.0f;
+		for (std::uint32_t i = 0; i < fd->vertexCount; ++i)
+			most = std::max(most, len(fd->vertexData[i] - out[i]));
+		if (most > 0.001f)   // (put back as it was)
+			for (std::uint32_t i = 0; i < fd->vertexCount; ++i)
+				fd->vertexData[i] = out[i];
+		return most;
+	}
 	// ... the move on one vertex put in it (its own place there + the move)
 	void selHold(BSFaceGenBaseMorphExtraData* fd, const std::vector<NiPoint3>& orig, WrapSel& s)
 	{
@@ -11257,7 +11289,11 @@ namespace
 						if (fd && (!fd->vertexData || fd->vertexCount != bv.size())) fd = nullptr;
 						w.beardFod.emplace_back(fd);
 						std::vector<NiPoint3> orig;
-						if (fd) orig.assign(fd->vertexData, fd->vertexData + fd->vertexCount);
+						if (fd) {
+							const float drift = fodPristine(fd, orig);   // 1.2.17r
+							if (Config::get().debugLog && drift > 0.01f)
+								logs::info("DeepFit: shaft wrap - his face: {} - its base shape still had {:.2f} of an earlier move in it - put back (1.2.17r)", bg->name.c_str() ? bg->name.c_str() : "?", drift);
+						}
 						w.fodOff.emplace_back(orig.size(), NiPoint3(0, 0, 0));
 						w.fodRaw.emplace_back(bvRaw.begin(), bvRaw.end());
 						w.fodOrig.push_back(std::move(orig));
@@ -11323,7 +11359,9 @@ namespace
 				w.maw.reset(mg);
 				if (auto* mfd = fodOf(mg)) {   // 1.2.17e
 					w.mawFod.reset(mfd);
-					w.mawFodOrig.assign(mfd->vertexData, mfd->vertexData + mfd->vertexCount);
+					const float drift = fodPristine(mfd, w.mawFodOrig);   // 1.2.17r
+					if (Config::get().debugLog && drift > 0.01f)
+						logs::info("DeepFit: shaft wrap - the inside of his mouth: its base shape still had {:.2f} of an earlier move in it - put back (1.2.17r)", drift);
 				}
 				if (Config::get().debugLog)
 					logs::info("DeepFit: shaft wrap - the inside of his mouth: its base shape {}", w.mawFod ? "found (the wrap's moves go into it too - 1.2.17e)" : "not found");
@@ -11677,7 +11715,7 @@ namespace
 				w.teethFod.reset(); w.teethFodOrig.clear();   // 1.2.17h: its base shape - rebuilt after DeepFit's pass (his expression changing every frame) its
 				                                              // teeth showed where the game had them that frame: they flicked out through his lips' corners
 				if (w.teethOn)
-					if (auto* tfd = fodOf(w.teeth.get())) { w.teethFod.reset(tfd); w.teethFodOrig.assign(tfd->vertexData, tfd->vertexData + tfd->vertexCount); }
+					if (auto* tfd = fodOf(w.teeth.get())) { w.teethFod.reset(tfd); fodPristine(tfd, w.teethFodOrig); }   // (1.2.17r)
 				if (Config::get().debugLog)
 					logs::info("DeepFit: shaft wrap - its teeth ride with his lips: {} ({} of their {} vertices, {:.1f} from his lips' line on average; his lips' line {} upper / {} lower points)", w.teethOn ? "yes" : "no (not near his lips' line)", nn, tv.size(), nn ? nearSum / static_cast<float>(nn) : 0.0f, upA.size(), loA.size());
 				if (!w.teethOn) { w.teethSel.clear(); w.teethA.clear(); w.teethW.clear(); w.teethSet.clear(); }
@@ -11742,7 +11780,9 @@ namespace
 			if (!(Config::get().ownShapes && !r.rig.empty()))
 				if (auto* ffd = fodOf(w.geo.get())) {
 					w.faceFod.reset(ffd);
-					w.faceFodOrig.assign(ffd->vertexData, ffd->vertexData + ffd->vertexCount);
+					const float drift = fodPristine(ffd, w.faceFodOrig);   // 1.2.17r
+					if (c.debugLog && drift > 0.01f)
+						logs::info("DeepFit: shaft wrap - his face: its base shape still had {:.2f} of an earlier move in it - put back as it first was (1.2.17r)", drift);
 				}
 			if (c.debugLog)
 				logs::info("DeepFit: shaft wrap - his face: its base shape {}", w.faceFod ? "found (the wrap's moves go into it too - 1.2.17e)" : "not found");
