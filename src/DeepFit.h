@@ -148,6 +148,10 @@ namespace DeepFit
 	void     LinkStaticBeards();   // 0.6.6: at data loaded - static beard parts named their expression files
 	void     RequestMawUpdate();   // 0.6.5: the maw's settings changed - put on / taken off / tongue swapped, next frame
 	std::string MawText();       // 0.6.5: what the maw is doing on the player (the menu)
+	void        CompareRequest(int a_what);   // 1.2.17q: 1 compare the player's settings with the nearest NPC in a scene, 2 fixed, 3 not fixed, 4 stop
+	bool        CompareActive();
+	std::string CompareStatus();
+	void        ComparePass();   // (the game's thread, each frame)
 	void     RequestPlayerRefresh();  // 0.4.7: his head looked at again (after a race / head change), next frame     // 0.4.6: read the head profiles again (on the game's thread, next frame)
 	std::string PlayerHeadText();
 	std::string PlayerBeardText();   // 0.5.0: the player's beards and whether each can move    // 0.4.6: which head profile the player's head uses, and its bones found

@@ -2786,6 +2786,24 @@ namespace DeepFit::Menu
 				ch |= Check("Debug log", &c.debugLog);
 				Help("Writes what DeepFit does to DeepFit.log (SKSE logs folder) - for finding problems.");
 				ch |= Check("What each part takes (timing in the log)", &c.timingLog);
+				// 1.2.17q: Compare - which setting makes his mouth work on you and not on an NPC
+				ImGuiMCP::Spacing();
+				ImGuiMCP::TextWrapped("%s", T("Compare with an NPC: start the NPC's scene, then press Compare. Every setting is written to DeepFit.log for you and him, and the ones that differ are given to him - all at first, then half at a time. Answer each step after watching his scene, until the one setting that makes the difference is found. He goes back to his own settings when you press Stop (nothing is saved)."));
+				if (ImGuiMCP::Button(T("Compare")))
+					DeepFit::CompareRequest(1);
+				if (DeepFit::CompareActive()) {
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::Button(T("Fixed")))
+						DeepFit::CompareRequest(2);
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::Button(T("Not fixed")))
+						DeepFit::CompareRequest(3);
+					ImGuiMCP::SameLine();
+					if (ImGuiMCP::Button(T("Stop")))
+						DeepFit::CompareRequest(4);
+				}
+				if (const std::string st = DeepFit::CompareStatus(); !st.empty())
+					ImGuiMCP::TextWrapped("%s", st.c_str());
 				Help("Adds a few lines to DeepFit.log once a minute: how long each part of DeepFit's work took each frame (on average and in the slowest frame), how many mouths it fitted, and the setup it ran on. Costs next to nothing. Turn it on and send the log if DeepFit seems slow on your game - it shows which part to look at.");
 				ImGuiMCP::Spacing();
 			}

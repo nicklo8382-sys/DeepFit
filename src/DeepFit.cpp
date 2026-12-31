@@ -341,6 +341,9 @@ namespace
 		mutable const Config* learnBase = nullptr;
 		mutable double        learnCfgAt = -1e9;
 		mutable std::uint32_t learnStamp = 0;
+		mutable Config        cmpCfg;   // 1.2.17q: (Compare: his settings with some of the player's over them)
+		mutable std::uint32_t cmpGen = 0;
+		mutable double        cmpAt = -1e9;
 		float                 farAcc = 0.0f;   // 1.2.16: time saved up while far away
 		float                 jawTrim = 0.0f;  // 1.2.16: how much less the jaw opens - the lower lip was hauling itself back up that far
 		float                 jawTrimUp = 0.0f; // z99m: (that pull, smoothed)
@@ -662,7 +665,43 @@ namespace
 		return r.simpleCfg;
 	}
 
+	// 1.2.17q: Compare - the player's settings against an NPC's, and the ones that differ handed to the NPC half at a time until the
+	// one that makes the difference is found (the Settings page's debug section). Asked from the menu, done on the game's thread
+	struct CmpState
+	{
+		std::atomic<bool>                                on{ false };
+		const Receiver*                                  target = nullptr;
+		std::uint32_t                                    gen = 1;
+		std::vector<std::pair<std::string, std::string>> donor;   // (the player's values)
+		std::unordered_map<std::string, std::string>     mine;    // (the NPC's own, for the log)
+		std::vector<std::string>                         cand, test;
+		std::string                                      status, who;
+		int                                              step = 0;
+	};
+	std::mutex       g_cmpMx;
+	CmpState         g_cmp;
+	std::atomic<int> g_cmpReq{ 0 };   // 1 start, 2 fixed, 3 not fixed, 4 stop
+	Config&          cfgOfBase(const Receiver& r);
 	Config& cfgOf(const Receiver& r)
+	{
+		Config& c = cfgOfBase(r);
+		if (!g_cmp.on.load(std::memory_order_relaxed) || &r != g_cmp.target)
+			return c;
+		std::lock_guard l(g_cmpMx);
+		if (!g_cmp.on || &r != g_cmp.target)
+			return c;
+		if (r.cmpGen != g_cmp.gen || r.cmpAt != g_clock) {
+			r.cmpCfg = c;
+			std::unordered_set<std::string> use(g_cmp.test.begin(), g_cmp.test.end());
+			for (auto& [k, v] : g_cmp.donor)
+				if (use.contains(k))
+					r.cmpCfg.applyKey(k, v);
+			r.cmpGen = g_cmp.gen;
+			r.cmpAt = g_clock;
+		}
+		return r.cmpCfg;
+	}
+	Config& cfgOfBase(const Receiver& r)
 	{
 		// 1.2.7: his own settings over his head's (the Selected NPC page), looked up again only when any change
 		if (!r.npcKey.empty()) {
@@ -10512,7 +10551,7 @@ namespace
 		std::vector<std::array<float, 3>>  mawShellW;
 		std::vector<NiPoint3>              mawShellOff; // (head frame)
 		int                                mawRimN = 0, mawPinN = 0;
-		float                              mawRimMost = 0.0f;
+		float                              mawRimMost = 0.0f, mawRimRaw = 0.0f;   // (1.2.17p: and before scaling back)
 		float                              gumMost = 0.0f;
 		NiPointer<NiAVObject>              headNode;
 		NiPoint3                           mouthLocal, fwdLocal, upLocal;   // (his mouth's middle and axes in his head bone's space)
@@ -12328,9 +12367,18 @@ namespace
 						}
 						if (wt <= 0.5f) continue;
 						Dp[j] = Xf + Hh.rotate * w.mawRimOff[j] - Xb[j];
-						if (const float dl = len(Dp[j]); dl > 4.0f) Dp[j] = Dp[j] * (4.0f / dl);   // 1.2.17i: its rim stretched at most 4 off its bones (it reached 8: it pushed out in front of his lips)
 						pin[j] = 1; ++nPin;
-						w.mawRimMost = std::max(w.mawRimMost, len(Dp[j]));
+					}
+					// 1.2.17p: its rim kept within 4 of its bones as a whole - all of it scaled back by the same amount, not each point cut
+					// off at 4 by itself (1.2.17i): with his lips 4+ off (his face's shapes open his mouth further than its bones), the
+					// points at the cap and those just under it pointed different ways, and the inside of his mouth tore into shards and
+					// dragged down between them
+					{
+						float most = 0.0f;
+						for (std::size_t j = 0; j < nM; ++j) if (pin[j]) most = std::max(most, len(Dp[j]));
+						const float kS = most > 4.0f ? 4.0f / most : 1.0f;
+						for (std::size_t j = 0; j < nM; ++j) if (pin[j]) { Dp[j] = Dp[j] * kS; w.mawRimMost = std::max(w.mawRimMost, len(Dp[j])); }
+						w.mawRimRaw = std::max(w.mawRimRaw, most);
 					}
 					std::vector<NiPoint3> shT(nM);
 					std::vector<char>     shOk(nM, 0);
@@ -13074,8 +13122,8 @@ namespace
 			logs::info("DeepFit: shaft wrap - {:08X}: his lips' line per pass: {:.1f} off the shaft's part at his lips, {:.1f} in the shaft, {:.1f} within grip reach, {:.1f} further ({:.1f} of them his upper lip; nearest {:.2f}); grip {:.2f}, reach {:.2f} (his lower lip's +1.5)",
 				ref->GetFormID(), static_cast<float>(w.lineOff) / w.passes, static_cast<float>(w.lineIn) / w.passes, static_cast<float>(w.lineNear) / w.passes,
 				static_cast<float>(w.lineFar) / w.passes, static_cast<float>(w.lineFarUp) / w.passes, w.lineFar ? w.lineFarMin : 0.0f, w.grip, w.gripDist);
-			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones at most {:.2f}; kept behind his lips' front {:.1f} a pass (at most {:.2f})",
-				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimMost, static_cast<float>(w.mawFront) / w.passes, w.mawFrontMost);
+			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones (wanted {:.2f}) at most {:.2f}; kept behind his lips' front {:.1f} a pass (at most {:.2f})",
+				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimRaw, w.mawRimMost, static_cast<float>(w.mawFront) / w.passes, w.mawFrontMost);
 			if (!w.beardG.empty())   // z99v
 				logs::info("DeepFit: shaft wrap - {:08X}: his beard ({} vertices a pass): moved at most {:.2f} by the wrap, {:.2f} by his face's shapes, {:.2f} by his face's bones; found moved by something else after DeepFit wrote it {:.0f}% of the time (by up to {:.2f}); lifted over his face at most {:.2f} (z99z)",
 					ref->GetFormID(), w.passes ? w.bdN / w.passes : 0, w.bdWrap, w.bdShape, w.bdBone, w.bdN ? 100.0f * static_cast<float>(w.bdOver) / static_cast<float>(w.bdN) : 0.0f, w.bdRewrote, w.bdGuard);
@@ -13084,6 +13132,7 @@ namespace
 			w.mawFrontMost = 0.0f;
 			w.mawPinN = 0;
 			w.mawRimMost = 0.0f;
+			w.mawRimRaw = 0.0f;
 			w.lineOff = w.lineIn = w.lineNear = w.lineFar = w.lineFarUp = 0;
 			w.lineFarMin = 1e9f;
 			w.gumSumU = w.gumSumL = NiPoint3(0, 0, 0);
@@ -18059,8 +18108,156 @@ void dfDeadPass(float /*delta*/)
 
 }
 
+// 1.2.17q: Compare (the Settings page's debug section) - asked from the menu, done here on the game's thread
+void DeepFit::CompareRequest(int a_what) { g_cmpReq = a_what; }
+bool DeepFit::CompareActive() { return g_cmp.on.load(); }
+std::string DeepFit::CompareStatus()
+{
+	std::lock_guard l(g_cmpMx);
+	return g_cmp.status;
+}
+void DeepFit::ComparePass()
+{
+	const int req = g_cmpReq.exchange(0);
+	if (!req)
+		return;
+	auto* pc = RE::PlayerCharacter::GetSingleton();
+	if (!pc)
+		return;
+	std::lock_guard l(g_cmpMx);
+	auto& C = g_cmp;
+	auto  valOf = [](const std::vector<std::pair<std::string, std::string>>& kv, const std::string& k) {
+		for (auto& [a, b] : kv)
+			if (a == k)
+				return b;
+		return std::string("?");
+	};
+	auto list = [&](const std::vector<std::string>& ks) {
+		std::string s;
+		for (std::size_t i = 0; i < ks.size(); ++i)
+			s += (i ? ", " : "") + ks[i];
+		return s;
+	};
+	auto facts = [&](const Receiver& r, RE::FormID id) {   // what about his head is not a setting
+		auto&       h = Heads::All();
+		int         mir = 0;
+		for (int i = 0; i < r.nspecs(); ++i)
+			if (r.bones[i].mirror) ++mir;
+		const char* nm = nullptr;
+		if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id)) nm = a->GetDisplayFullName();
+		return std::format("{} ({:08X}): head profile \"{}\" ({}), {} - {} of {} mouth bones found{}, {}, his own settings: {}, shaft kind learned: {}, scene kind {}, mouth full now: {}",
+			nm ? nm : "?", id, (r.profile >= 0 && r.profile < static_cast<int>(h.size())) ? h[r.profile].name : std::string("none"),
+			(r.profile >= 0 && r.profile < static_cast<int>(h.size())) ? h[r.profile].file : std::string("-"), r.female ? "a woman's set" : "the men's set",
+			r.found, r.nspecs(), mir ? std::format(" ({} on a physics mod's copies, the first ones moved too)", mir) : std::string(),
+			r.rig.empty() ? "real mouth bones (High Poly Head kind)" : std::format("the rig ({} plugin-only bones - a game head)", r.rig.size()),
+			r.npcKey.empty() ? "no" : r.npcKey, r.learnClass.empty() ? "none" : r.learnClass, r.sceneKind, r.full ? "yes" : "no");
+	};
+	if (req == 4) {
+		C.on = false;
+		C.target = nullptr;
+		++C.gen;
+		C.status = "Stopped - he is back on his own settings.";
+		logs::info("DeepFit: compare - stopped, {} back on his own settings", C.who);
+		return;
+	}
+	if (req == 1) {
+		C.on = false;
+		C.target = nullptr;
+		++C.gen;
+		auto pit = g_receivers.find(pc->GetFormID());
+		if (pit == g_receivers.end() || pit->second.found <= 0) {
+			C.status = "Your character's mouth isn't set up by DeepFit yet - start a scene (or the mouth test) with him first.";
+			return;
+		}
+		const Receiver* best = nullptr;
+		RE::FormID      bid = 0;
+		float           bd = 1e30f;
+		for (auto& [id, r] : g_receivers) {
+			if (id == pc->GetFormID() || r.found <= 0 || !r.inScene)
+				continue;
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!a || !a->Is3DLoaded())
+				continue;
+			const float d = a->GetPosition().GetDistance(pc->GetPosition()) - (r.full ? 100000.0f : 0.0f);   // (his mouth full first)
+			if (d < bd) { bd = d; best = &r; bid = id; }
+		}
+		if (!best) {
+			C.status = "No NPC in a scene with DeepFit on his mouth - start his scene, then press Compare again.";
+			return;
+		}
+		const auto a = cfgOfBase(pit->second).keyValues(false);
+		const auto b = cfgOfBase(*best).keyValues(false);
+		C.donor = a;
+		C.mine.clear();
+		for (auto& [k, v] : b) C.mine[k] = v;
+		C.cand.clear();
+		logs::info("DeepFit: compare - you: {}", facts(pit->second, pc->GetFormID()));
+		logs::info("DeepFit: compare - him: {}", facts(*best, bid));
+		for (auto& [k, v] : a) {
+			auto it = C.mine.find(k);
+			const std::string hv = it != C.mine.end() ? it->second : std::string("(none)");
+			const bool diff = hv != v;
+			if (diff) C.cand.push_back(k);
+			logs::info("DeepFit: compare - {} = {} (you) / {} (him){}", k, v, hv, diff ? "   <-- differs" : "");
+		}
+		auto* ta = RE::TESForm::LookupByID<RE::Actor>(bid);
+		const char* tn = ta ? ta->GetDisplayFullName() : nullptr;
+		C.who = tn ? tn : std::format("{:08X}", bid);
+		logs::info("DeepFit: compare - {} of {} settings differ between you and {}: {}", C.cand.size(), a.size(), C.who, list(C.cand));
+		if (C.cand.empty()) {
+			C.status = std::format("Every setting is the same for you and {} - the difference is in his head, not a slider. The log lists both heads (DeepFit.log, \"compare\").", C.who);
+			return;
+		}
+		C.test = C.cand;
+		C.step = 0;
+		C.target = best;
+		C.on = true;
+		++C.gen;
+		C.status = std::format("{} settings differ between you and {}. He has ALL of yours now (only while this runs). Run his scene: is it fixed?", C.cand.size(), C.who);
+		return;
+	}
+	if (!C.on)
+		return;
+	const bool fixed = req == 2;
+	if (C.step == 0 && !fixed) {
+		C.on = false;
+		++C.gen;
+		C.status = std::format("Even with all of your settings {} still does it - it isn't a setting. It is something about his head (the log lists both heads: \"compare - you\" / \"compare - him\").", C.who);
+		logs::info("DeepFit: compare - {} still wrong with every one of your settings: not a setting", C.who);
+		return;
+	}
+	if (C.step > 0) {
+		if (fixed)
+			C.cand = C.test;
+		else {
+			std::unordered_set<std::string> t(C.test.begin(), C.test.end());
+			std::vector<std::string>        rest;
+			for (auto& k : C.cand) if (!t.contains(k)) rest.push_back(k);
+			C.cand.swap(rest);
+		}
+	}
+	if (C.cand.size() <= 1) {
+		C.test = C.cand;
+		++C.gen;
+		if (C.cand.empty())
+			C.status = "Nothing left - it seems to take more than one setting together. Press Stop and Compare again to start over.";
+		else {
+			const auto& k = C.cand[0];
+			C.status = std::format("Found it: {} - yours {}, his {}. He keeps your value until you press Stop.", k, valOf(C.donor, k), C.mine.count(k) ? C.mine[k] : std::string("?"));
+		}
+		logs::info("DeepFit: compare - {}", C.status);
+		return;
+	}
+	C.test.assign(C.cand.begin(), C.cand.begin() + static_cast<std::ptrdiff_t>(C.cand.size() / 2));
+	++C.step;
+	++C.gen;
+	C.status = std::format("Step {}: {} now has {} of your settings ({} still in the running): {}. Run his scene: is it fixed?", C.step, C.who, C.test.size(), C.cand.size(), list(C.test));
+	logs::info("DeepFit: compare - {}", C.status);
+}
+
 void DeepFit::OnFrame(float delta)
 {
+	ComparePass();   // 1.2.17q
 	Prof::Lap lap(Prof::Start);   // z99
 	hiddenBeardPass();
 	dfDeadPass(delta);   // 1.2.16
