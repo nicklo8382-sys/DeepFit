@@ -10425,9 +10425,6 @@ namespace
 		bool          have = false;
 		NiPoint3      disp{ 0, 0, 0 };   // z46: the move on it now (its mesh) - eased, not jumped
 		NiPoint3      hold{ 0, 0, 0 };   // 1.2.17e: the move also in its piece's base shape (FOD) - in any rebuild of it until the next pass
-		NiPoint3      pend{ 0, 0, 0 };   // 1.2.17l: a big jump of its own place, waiting for the next rebuild to agree
-		bool          pendOk = false;
-		double        pendT = 0.0;   // 1.2.17m: (when it was seen)
 		int           follow[2]{ -1, -1 };   // z62: his lower lip's red: the two nearest points of his lips' line on it (in sel) ...
 		float         followW = 0.0f;        // ... and how much of their grip it takes (the whole red seals on the shaft, not the line alone)
 		float         cornerK = 1.0f;        // z64: less grip right at his lip corners (pulled tight onto the shaft they pinched in: a notch in his lips' side)
@@ -10533,7 +10530,8 @@ namespace
 		bool                               haveS = false;
 		// for the log
 		int                                passes = 0, rewrote = 0, pushed = 0, gripped = 0, fcChanged = 0, away = 0;
-		int                                spikes = 0;   // 1.2.17l: (for the log - one-rebuild jumps of his face held back)
+		NiPoint3                           dbgAt[2], dbgMC[2];   // 1.2.17n: (for the jump log - the shaft's middle at his mouth and his mouth's centre, this pass and the last)
+		float                              dbgR[2]{}, dbgD[2]{};
 		int                                lineOff = 0, lineIn = 0, lineNear = 0, lineFar = 0, lineFarUp = 0;   // z55: (for the log - his lips' line: past the shaft's part at his lips, in it, in grip reach, further)
 		float                              lineFarMin = 1e9f;
 		float                              deepest = 0.0f, mostDrag = 0.0f;
@@ -11986,6 +11984,8 @@ namespace
 		NiPoint3    mAt, mAlong;
 		float       mR = 0.0f, sM = 0.0f;
 		const float mD = tube(w.mouthC, mAt, mAlong, mR, sM);
+		w.dbgAt[1] = w.dbgAt[0]; w.dbgMC[1] = w.dbgMC[0]; w.dbgR[1] = w.dbgR[0]; w.dbgD[1] = w.dbgD[0];   // 1.2.17n
+		w.dbgAt[0] = mAt; w.dbgMC[0] = w.mouthC; w.dbgR[0] = mR; w.dbgD[0] = mD;
 		// (the shaft at his mouth at all - 1.2.17f: let go 2 further out than it takes hold: its tip at his lips on each stroke went
 		// in and out of reach every few passes, and his lips snapped back and forth - the quick jitter)
 		const bool  nearM = mD - mR < w.gripDist + (w.nearOn ? 6.0f : 4.0f);
@@ -12045,7 +12045,6 @@ namespace
 		std::vector<NiPoint3>  outN(nS, NiPoint3(0, 0, 0));   // (a pushed one's way out, its mesh)
 		std::vector<float>     outD(nS, 0.0f);                 // (... and how far it must go)
 		std::vector<NiPoint3>  Xw(nS, NiPoint3(0, 0, 0));      // z52: (where each is drawn)
-		const double           tNow = steadyNow();   // 1.2.17m
 		for (std::size_t k = 0; k < nS; ++k) {
 			auto& s = w.sel[k];
 			if (s.i >= nv || !s.k.ok)
@@ -12055,29 +12054,7 @@ namespace
 			if (!(s.have && samePt(cur, s.wrote))) {
 				if (s.have)
 					rewrote = true;
-				// 1.2.17l: a jump of over 1 unit in its own place is taken only when the next rebuild agrees - a single rebuild now and
-				// then came with his face's shapes 1.6-1.9 off (without DeepFit's mouth shapes, or another expression for one frame): his
-				// jaw dropped for one frame, and his beard, riding on it, "teleported" down and back. A real move is taken a pass later
-				{
-					const NiPoint3 nb = cur - s.hold;   // (1.2.17e: a rebuild carries the last move - taken off)
-					// 1.2.17m: "agrees" = a rebuild in a LATER frame still away from where it was (half the jump or more) - the face is
-					// rebuilt on both passes of a frame, so a one-frame glitch agreed with itself and was taken (the drop still showed)
-					// (a later frame = 6 ms or more on: the two passes of one frame come back to back)
-					const float  jmp = len(nb - s.base);
-					const bool   later = s.pendOk && tNow - s.pendT > 0.006;
-					const bool   agreed = later && jmp > 0.5f * len(s.pend - s.base);
-					if (s.have && jmp > 1.0f && !agreed) {
-						if (!s.pendOk || later) {
-							s.pend = nb;
-							s.pendT = tNow;
-							s.pendOk = true;
-						}
-						++w.spikes;
-					} else {
-						s.base = nb;
-						s.pendOk = false;
-					}
-				}
+				s.base = cur - s.hold;   // (1.2.17e: a rebuild carries the last move - taken off)
 			}
 			if (!nearM)
 				continue;
@@ -12954,6 +12931,11 @@ namespace
 						jAt2 = g_clock;
 						logs::info("DeepFit: beard jump - {:08X}: a point at his mouth moved {:.2f} in one pass (the wrap's move on it {:.2f}, his face's bones {:.2f}; found drawn {:.2f} from what DeepFit wrote last)",
 							ref->GetFormID(), len(out - bs.wrote), len(bs.disp), len(boneD), len(cur - bs.wrote));
+						// 1.2.17n: and what the shaft did at his mouth since the last pass (its middle there moving against his mouth's centre,
+						// its thickness there, how far its middle is from his mouth's centre)
+						logs::info("DeepFit: beard jump - {:08X}: the shaft's middle at his mouth moved {:.2f} against his mouth (it moved {:.2f}, his mouth {:.2f}); its thickness there {:.2f} -> {:.2f}; from his mouth's centre {:.2f} -> {:.2f}",
+							ref->GetFormID(), len((w.dbgAt[0] - w.dbgMC[0]) - (w.dbgAt[1] - w.dbgMC[1])), len(w.dbgAt[0] - w.dbgAt[1]), len(w.dbgMC[0] - w.dbgMC[1]),
+							w.dbgR[1] * 2.0f, w.dbgR[0] * 2.0f, w.dbgD[1], w.dbgD[0]);
 					}
 				}
 				hold(bs.i, cur, bs.have && samePt(cur, bs.wrote), out);   // z99z
@@ -13077,9 +13059,6 @@ namespace
 			w.cheekN = w.mawPulled = w.gumMoved = 0;
 			w.cheekMost = w.mawMost = w.gumMost = 0.0f;
 			w.toldAt = now;
-			if (w.spikes)   // 1.2.17l
-				logs::info("DeepFit: shaft wrap - {:08X}: {} face points jumped over 1 unit in one rebuild and were held for the next one (1.2.17l)", ref->GetFormID(), w.spikes);
-			w.spikes = 0;
 			w.passes = w.rewrote = w.pushed = w.gripped = w.fcChanged = w.away = 0;
 			w.deepest = w.mostDrag = 0.0f;
 		}
