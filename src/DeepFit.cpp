@@ -6283,7 +6283,9 @@ namespace
 				fw.want[4] = fw.want[5] = std::clamp(cfg.faceGag * gag * 0.8f, 0.0f, 1.0f);           // brows in
 				fw.want[6] = fw.want[7] = std::clamp(r.faceBrowsCur * (1.0f - gag), 0.0f, 1.0f);   // brows up
 			}
-			fw.holdMouth = cfg.holdMouth && r.full;   // 1.2.16z
+			// 1.2.17i: and through a blowjob scene between strokes (the shaft out for a moment) - held only while his mouth was full, the
+			// scene's breathing opened and shut her mouth each time it came out (a COR woman's head has the full set of mouth shapes)
+			fw.holdMouth = cfg.holdMouth && (r.full || (r.inScene && r.sceneKind >= 2));   // 1.2.16z
 			setFaceWant(act->GetFormID(), fw);
 		}
 		r.sendTimer -= delta;
@@ -9900,9 +9902,13 @@ namespace
 						return;
 					}
 					NiPoint3 t = raw * std::clamp(cfg.headAimStrength, 0.0f, 1.0f);
-					{   // a few degrees off is left as the animation has it (faded in from 2 to 6 degrees)
-						const float x = std::clamp((missDeg - 2.0f) / 4.0f, 0.0f, 1.0f);
-						t = t * (x * x * (3.0f - 2.0f * x));
+					{   // 1.2.17i: only what is past 10 degrees off is taken out (faded in over 10-14) - it is for an animation that has his head
+						// well off the shaft; a small miss turned his head down a little every scene where the animation was nearly right
+						// (it was 2-6 degrees, the whole miss past it)
+						constexpr float kFrom = 10.0f;
+						const float keep = missDeg > 1e-3f ? std::max(0.0f, missDeg - kFrom) / missDeg : 0.0f;
+						const float x = std::clamp((missDeg - kFrom) / 4.0f, 0.0f, 1.0f);
+						t = t * (keep * x * x * (3.0f - 2.0f * x));
 					}
 					// z99e: and his mouth brought onto the shaft's middle line - turned only to face along it, a shaft the animation
 					// has low in his mouth (a horse ran 1.2-2 units under its middle) stayed low: his upper lip hung open over it,
@@ -12299,6 +12305,7 @@ namespace
 						}
 						if (wt <= 0.5f) continue;
 						Dp[j] = Xf + Hh.rotate * w.mawRimOff[j] - Xb[j];
+						if (const float dl = len(Dp[j]); dl > 4.0f) Dp[j] = Dp[j] * (4.0f / dl);   // 1.2.17i: its rim stretched at most 4 off its bones (it reached 8: it pushed out in front of his lips)
 						pin[j] = 1; ++nPin;
 						w.mawRimMost = std::max(w.mawRimMost, len(Dp[j]));
 					}
@@ -12949,7 +12956,9 @@ namespace
 					float*         q = mvv + static_cast<std::size_t>(s.i) * 4;
 					const NiPoint3 cur(q[0], q[1], q[2]);
 					const NiPoint3 wantM = len(mawMove[j]) > 1e-4f ? mawAi[j] * mawMove[j] : NiPoint3(0, 0, 0);
-					const float    tau = dot(wantM, wantM) > dot(s.disp, s.disp) ? 0.02f : 0.12f;
+					// 1.2.17i: eased both ways at a tenth of a second or more - out at 0.02 s it followed each stroke's quick pull on his lips
+					// at once and the inside of his mouth flashed open and shut over 2-5 frames
+					const float    tau = dot(wantM, wantM) > dot(s.disp, s.disp) ? 0.10f : 0.15f;
 					s.disp += (wantM - s.disp) * (1.0f - std::exp(-dt / tau));
 					const NiPoint3 out = s.base + s.disp;
 					selHold(w.mawFod.get(), w.mawFodOrig, s);   // 1.2.17e

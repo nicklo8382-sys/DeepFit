@@ -1077,6 +1077,8 @@ namespace DeepFit::Menu
 			Help("How far the jaw morph at 100 opens the jaw. Lower = the jaw opens wider for the same shaft.");
 			ch |= Check("Open the jaw only to the shaft's underside", &c.jawToUnderside);   // z56: (every head - it was only shown for snouts)
 			Help("The jaw drops as far as the underside of the shaft is below the lower lip, not the shaft's whole height - a shaft riding high in the mouth (along the upper teeth) no longer leaves the jaw hanging open far below it.");
+			if (c.jawToUnderside && g_headKind == 0)   // 1.2.17i: a head without a snout - this is meant for snouts
+				ImGuiMCP::TextColored(ImGuiMCP::ImVec4{ 1.0f, 0.75f, 0.3f, 1.0f }, "%s", T("This head has no snout: with this on the jaw may barely open and the lower lip stay shut under the shaft. Meant for snouts (Argonians, Khajiit, beast heads)."));
 			ch |= Slider("Lip rounding: units per full (lower = rounder)", &c.lipUnits, 1.0f, 16.0f, "%.1f");
 			ch |= Slider("Corner spread: units per full (lower = wider)", &c.widenUnits, 0.5f, 10.0f, "%.1f");
 			ch |= Slider("Face shapes: strongest allowed (MorphMax)", &c.morphMax, 0.0f, 300.0f, "%.0f");
