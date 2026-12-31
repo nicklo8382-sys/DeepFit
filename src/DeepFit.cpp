@@ -10427,6 +10427,7 @@ namespace
 		NiPoint3      hold{ 0, 0, 0 };   // 1.2.17e: the move also in its piece's base shape (FOD) - in any rebuild of it until the next pass
 		NiPoint3      pend{ 0, 0, 0 };   // 1.2.17l: a big jump of its own place, waiting for the next rebuild to agree
 		bool          pendOk = false;
+		double        pendT = 0.0;   // 1.2.17m: (when it was seen)
 		int           follow[2]{ -1, -1 };   // z62: his lower lip's red: the two nearest points of his lips' line on it (in sel) ...
 		float         followW = 0.0f;        // ... and how much of their grip it takes (the whole red seals on the shaft, not the line alone)
 		float         cornerK = 1.0f;        // z64: less grip right at his lip corners (pulled tight onto the shaft they pinched in: a notch in his lips' side)
@@ -12044,6 +12045,7 @@ namespace
 		std::vector<NiPoint3>  outN(nS, NiPoint3(0, 0, 0));   // (a pushed one's way out, its mesh)
 		std::vector<float>     outD(nS, 0.0f);                 // (... and how far it must go)
 		std::vector<NiPoint3>  Xw(nS, NiPoint3(0, 0, 0));      // z52: (where each is drawn)
+		const double           tNow = steadyNow();   // 1.2.17m
 		for (std::size_t k = 0; k < nS; ++k) {
 			auto& s = w.sel[k];
 			if (s.i >= nv || !s.k.ok)
@@ -12058,9 +12060,18 @@ namespace
 				// jaw dropped for one frame, and his beard, riding on it, "teleported" down and back. A real move is taken a pass later
 				{
 					const NiPoint3 nb = cur - s.hold;   // (1.2.17e: a rebuild carries the last move - taken off)
-					if (s.have && len(nb - s.base) > 1.0f && !(s.pendOk && len(nb - s.pend) < 0.3f)) {
-						s.pend = nb;
-						s.pendOk = true;
+					// 1.2.17m: "agrees" = a rebuild in a LATER frame still away from where it was (half the jump or more) - the face is
+					// rebuilt on both passes of a frame, so a one-frame glitch agreed with itself and was taken (the drop still showed)
+					// (a later frame = 6 ms or more on: the two passes of one frame come back to back)
+					const float  jmp = len(nb - s.base);
+					const bool   later = s.pendOk && tNow - s.pendT > 0.006;
+					const bool   agreed = later && jmp > 0.5f * len(s.pend - s.base);
+					if (s.have && jmp > 1.0f && !agreed) {
+						if (!s.pendOk || later) {
+							s.pend = nb;
+							s.pendT = tNow;
+							s.pendOk = true;
+						}
 						++w.spikes;
 					} else {
 						s.base = nb;
