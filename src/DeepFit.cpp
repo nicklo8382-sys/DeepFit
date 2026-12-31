@@ -10425,6 +10425,8 @@ namespace
 		bool          have = false;
 		NiPoint3      disp{ 0, 0, 0 };   // z46: the move on it now (its mesh) - eased, not jumped
 		NiPoint3      hold{ 0, 0, 0 };   // 1.2.17e: the move also in its piece's base shape (FOD) - in any rebuild of it until the next pass
+		NiPoint3      pend{ 0, 0, 0 };   // 1.2.17l: a big jump of its own place, waiting for the next rebuild to agree
+		bool          pendOk = false;
 		int           follow[2]{ -1, -1 };   // z62: his lower lip's red: the two nearest points of his lips' line on it (in sel) ...
 		float         followW = 0.0f;        // ... and how much of their grip it takes (the whole red seals on the shaft, not the line alone)
 		float         cornerK = 1.0f;        // z64: less grip right at his lip corners (pulled tight onto the shaft they pinched in: a notch in his lips' side)
@@ -10530,6 +10532,7 @@ namespace
 		bool                               haveS = false;
 		// for the log
 		int                                passes = 0, rewrote = 0, pushed = 0, gripped = 0, fcChanged = 0, away = 0;
+		int                                spikes = 0;   // 1.2.17l: (for the log - one-rebuild jumps of his face held back)
 		int                                lineOff = 0, lineIn = 0, lineNear = 0, lineFar = 0, lineFarUp = 0;   // z55: (for the log - his lips' line: past the shaft's part at his lips, in it, in grip reach, further)
 		float                              lineFarMin = 1e9f;
 		float                              deepest = 0.0f, mostDrag = 0.0f;
@@ -12050,7 +12053,20 @@ namespace
 			if (!(s.have && samePt(cur, s.wrote))) {
 				if (s.have)
 					rewrote = true;
-				s.base = cur - s.hold;   // (1.2.17e: a rebuild carries the last move - taken off)
+				// 1.2.17l: a jump of over 1 unit in its own place is taken only when the next rebuild agrees - a single rebuild now and
+				// then came with his face's shapes 1.6-1.9 off (without DeepFit's mouth shapes, or another expression for one frame): his
+				// jaw dropped for one frame, and his beard, riding on it, "teleported" down and back. A real move is taken a pass later
+				{
+					const NiPoint3 nb = cur - s.hold;   // (1.2.17e: a rebuild carries the last move - taken off)
+					if (s.have && len(nb - s.base) > 1.0f && !(s.pendOk && len(nb - s.pend) < 0.3f)) {
+						s.pend = nb;
+						s.pendOk = true;
+						++w.spikes;
+					} else {
+						s.base = nb;
+						s.pendOk = false;
+					}
+				}
 			}
 			if (!nearM)
 				continue;
@@ -13050,6 +13066,9 @@ namespace
 			w.cheekN = w.mawPulled = w.gumMoved = 0;
 			w.cheekMost = w.mawMost = w.gumMost = 0.0f;
 			w.toldAt = now;
+			if (w.spikes)   // 1.2.17l
+				logs::info("DeepFit: shaft wrap - {:08X}: {} face points jumped over 1 unit in one rebuild and were held for the next one (1.2.17l)", ref->GetFormID(), w.spikes);
+			w.spikes = 0;
 			w.passes = w.rewrote = w.pushed = w.gripped = w.fcChanged = w.away = 0;
 			w.deepest = w.mostDrag = 0.0f;
 		}
