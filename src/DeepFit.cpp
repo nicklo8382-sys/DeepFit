@@ -10561,7 +10561,7 @@ namespace
 		NiPointer<NiAVObject>              headNode;
 		// 1.2.17x: (the log) a trace of the last passes, written out round a jump: each pass - when (ms), whether FaceGen rebuilt his
 		// face, how far FaceGen moved his face under DeepFit, how far DeepFit moved it and his beard, his head bone's move, the shaft
-		struct TraceRow { double t; bool rebuilt; float fgMove, faceOut, beardOut, headMove, shaftRel, mD; bool near; };
+		struct TraceRow { double t; bool rebuilt; float fgMove, faceOut, beardOut, headMove, shaftRel, mD; bool atMouth; };   // (not "near" - a Windows macro)
 		std::deque<TraceRow>               trace;
 		TraceRow                           tr{};
 		NiPoint3                           trHead{ 0, 0, 0 };
@@ -12115,7 +12115,7 @@ namespace
 					const double t0 = w.trace.empty() ? 0.0 : w.trace.front().t;
 					for (auto& q : w.trace)
 						rows += std::format("\n    {:7.1f} ms {} FaceGen moved {:5.2f} | face out {:5.2f} beard out {:5.2f} | head {:5.2f} | shaft at mouth {:5.2f} (off its surface {:5.2f}{})",
-							(q.t - t0) * 1000.0, q.rebuilt ? "REBUILT" : "   -   ", q.fgMove, q.faceOut, q.beardOut, q.headMove, q.shaftRel, q.mD, q.near ? "" : ", away");
+							(q.t - t0) * 1000.0, q.rebuilt ? "REBUILT" : "   -   ", q.fgMove, q.faceOut, q.beardOut, q.headMove, q.shaftRel, q.mD, q.atMouth ? "" : ", away");
 					logs::info("DeepFit: jump trace - {:08X}: the 20 passes round a jump (each: FaceGen's move on his face under DeepFit, DeepFit's largest move of a face / beard point, his head bone's move, the shaft's move at his mouth against it){}", ref->GetFormID(), rows);
 					w.trAfter = -1;
 				} else if (w.trAfter > 0)
@@ -12139,7 +12139,7 @@ namespace
 		// (the shaft at his mouth at all - 1.2.17f: let go 2 further out than it takes hold: its tip at his lips on each stroke went
 		// in and out of reach every few passes, and his lips snapped back and forth - the quick jitter)
 		const bool  nearM = mD - mR < w.gripDist + (w.nearOn ? 6.0f : 4.0f);
-		w.tr.near = nearM; w.tr.mD = mD - mR;   // 1.2.17x
+		w.tr.atMouth = nearM; w.tr.mD = mD - mR;   // 1.2.17x
 		w.nearOn = nearM;
 		if (!nearM) {
 			++w.away;
