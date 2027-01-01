@@ -344,6 +344,7 @@ namespace
 		mutable const Config* learnBase = nullptr;
 		mutable double        learnCfgAt = -1e9;
 		mutable std::uint32_t learnStamp = 0;
+		bool                  ownReal = false;   // 1.2.19: own mode on a head with real mouth bones - its lip bones left at rest (as the player's)
 		mutable Config        cmpCfg;   // 1.2.17q: (Compare: his settings with some of the player's over them)
 		mutable std::uint32_t cmpGen = 0;
 		mutable double        cmpAt = -1e9;
@@ -5051,6 +5052,10 @@ namespace
 			NiPoint3 offLocal = P.rotate.Transpose() * offWorld;
 			if (P.scale > 1e-6f)
 				offLocal = offLocal * (1.0f / P.scale);
+			// 1.2.19: own mode on real mouth bones - the bones left at rest, the mouth shapes alone open it (as on the player, whose
+			// head DeepFit took for the game head after a race swap: its bones were plugin-only and moved nothing, and his mouth worked;
+			// on an NPC the bones moved too and opened his lips 10-16 past the inside of his mouth)
+			if (r.ownReal) offLocal = NiPoint3(0, 0, 0);
 			b.node->local.translate = b.restLocal + offLocal;
 			b.node->world = P * b.node->local;
 			// (1.2.17t: the first bones no longer moved with the copies - see syncMirror)
@@ -5117,6 +5122,10 @@ namespace
 			NiPoint3 offLocal = P.rotate.Transpose() * offWorld;
 			if (P.scale > 1e-6f)
 				offLocal = offLocal * (1.0f / P.scale);
+			// 1.2.19: own mode on real mouth bones - the bones left at rest, the mouth shapes alone open it (as on the player, whose
+			// head DeepFit took for the game head after a race swap: its bones were plugin-only and moved nothing, and his mouth worked;
+			// on an NPC the bones moved too and opened his lips 10-16 past the inside of his mouth)
+			if (r.ownReal) offLocal = NiPoint3(0, 0, 0);
 			b.node->local.translate = b.restLocal + offLocal;
 			b.node->world = P * b.node->local;
 			// (1.2.17t: the first bones no longer moved with the copies - see syncMirror)
@@ -6388,9 +6397,16 @@ namespace
 			for (auto& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 			return nm.find("beard") != std::string::npos;
 		});
-		if (Config::get().ownShapes && !r.rig.empty() && !mouthBeard) {
+		// 1.2.19: own mode for High Poly Head kinds too (real mouth bones), not only the game-head rig - the player's head works this
+		// way now (Compare: "Human (vanilla)", the rig, his mouth shapes put on by DeepFit itself in his face's own update), and his
+		// mouth works; an NPC's went through MFEE, the game rebuilt his face from it on ~88% of passes and his mouth jittered. Same
+		// rule for beards as before (a face with a real beard stays on MFEE - its beard follows the mouth through MFEE)
+		constexpr bool kOwnRealBones = true;
+		r.ownReal = false;
+		if (Config::get().ownShapes && (!r.rig.empty() || (kOwnRealBones && r.found > 0)) && !mouthBeard) {
 			ownLk.lock();
 			own = ownFor(r, act.get());
+			r.ownReal = own && r.rig.empty();   // 1.2.19
 			if (own) {
 				own->at = ownNow();
 				// 1.2.17d: the game redraws a face only when something on it changes - with MFEE given nothing to do, her face was
@@ -11824,7 +11840,7 @@ namespace
 			w.sel.clear();
 			w.faceFod.reset();   // 1.2.17e: his face's base shape (not on a rigged face DeepFit moves itself - that one writes it)
 			w.faceFodOrig.clear();
-			if (!(Config::get().ownShapes && !r.rig.empty()))
+			if (!(Config::get().ownShapes && (!r.rig.empty() || r.found > 0)))   // (1.2.19: own mode takes the base shape - see ownFor)
 				if (auto* ffd = fodOf(w.geo.get())) {
 					w.faceFod.reset(ffd);
 					const float drift = fodPristine(ffd, w.faceFodOrig);   // 1.2.17r
