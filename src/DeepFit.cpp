@@ -10542,7 +10542,7 @@ namespace
 		std::vector<int>                   mawRim;      // (the face point each rim point is stuck to, in sel; -1 none)
 		std::vector<NiPoint3>              mawRimOff;   // (and how far off it, in his head's frame)
 		std::vector<NiPoint3>              dbgXf0, dbgXb0;   // 1.2.17s: (the log - each rim point's lip and its own place on its bones, in his head's frame, the first pass)
-		float dbgLipMost = 0.0f, dbgBoneMost = 0.0f; int dbgWorstUp = -1;
+		float dbgLipMost = 0.0f, dbgBoneMost = 0.0f, dbgUpMost = 0.0f, dbgLowMost = 0.0f; int dbgWorstUp = -1;
 		std::vector<int>                   mawGum;      // (its gum link, in gums; -1 none)
 		std::vector<char>                  mawByTeeth;  // z71: (right by its teeth - its gums: never pulled in on their own)
 		std::vector<NiPoint3>              mawD;        // (each one's move off its bones - kept from pass to pass)
@@ -12427,12 +12427,23 @@ namespace
 					// off at 4 by itself (1.2.17i): with his lips 4+ off (his face's shapes open his mouth further than its bones), the
 					// points at the cap and those just under it pointed different ways, and the inside of his mouth tore into shards and
 					// dragged down between them
+					// 1.2.17u: the upper and lower rim each scaled by itself, and at most 12 (was 4 for the whole rim): his lips opened up to
+					// 11.6 from where the scene began (the log) while the inside of his mouth, on its bones, followed 2.4 of it - held to 4,
+					// the lower rim could not follow his lower lip, and scaled as one with it, the upper rim was drawn down off his upper lip
 					{
-						float most = 0.0f;
-						for (std::size_t j = 0; j < nM; ++j) if (pin[j]) most = std::max(most, len(Dp[j]));
-						const float kS = most > 4.0f ? 4.0f / most : 1.0f;
-						for (std::size_t j = 0; j < nM; ++j) if (pin[j]) { Dp[j] = Dp[j] * kS; w.mawRimMost = std::max(w.mawRimMost, len(Dp[j])); }
-						w.mawRimRaw = std::max(w.mawRimRaw, most);
+						const NiPoint3 up = Hh.rotate * NiPoint3(0, 0, 1);
+						float most[2] = { 0.0f, 0.0f };
+						std::vector<char> low(nM, 0);
+						for (std::size_t j = 0; j < nM; ++j)
+							if (pin[j]) {
+								low[j] = dot(Xb[j] - w.mouthC, up) < 0.0f ? 1 : 0;
+								most[low[j]] = std::max(most[low[j]], len(Dp[j]));
+							}
+						const float kS[2] = { most[0] > 12.0f ? 12.0f / most[0] : 1.0f, most[1] > 12.0f ? 12.0f / most[1] : 1.0f };
+						for (std::size_t j = 0; j < nM; ++j) if (pin[j]) { Dp[j] = Dp[j] * kS[low[j]]; w.mawRimMost = std::max(w.mawRimMost, len(Dp[j])); }
+						w.mawRimRaw = std::max(w.mawRimRaw, std::max(most[0], most[1]));
+						w.dbgUpMost = std::max(w.dbgUpMost, most[0]);
+						w.dbgLowMost = std::max(w.dbgLowMost, most[1]);
 					}
 					std::vector<NiPoint3> shT(nM);
 					std::vector<char>     shOk(nM, 0);
@@ -13176,8 +13187,8 @@ namespace
 			logs::info("DeepFit: shaft wrap - {:08X}: his lips' line per pass: {:.1f} off the shaft's part at his lips, {:.1f} in the shaft, {:.1f} within grip reach, {:.1f} further ({:.1f} of them his upper lip; nearest {:.2f}); grip {:.2f}, reach {:.2f} (his lower lip's +1.5)",
 				ref->GetFormID(), static_cast<float>(w.lineOff) / w.passes, static_cast<float>(w.lineIn) / w.passes, static_cast<float>(w.lineNear) / w.passes,
 				static_cast<float>(w.lineFar) / w.passes, static_cast<float>(w.lineFarUp) / w.passes, w.lineFar ? w.lineFarMin : 0.0f, w.grip, w.gripDist);
-			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones (wanted {:.2f}; since the scene's first pass his lips moved {:.2f}, its rim on its bones {:.2f}) at most {:.2f}; kept behind his lips' front {:.1f} a pass (at most {:.2f})",
-				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimRaw, w.dbgLipMost, w.dbgBoneMost, w.mawRimMost, static_cast<float>(w.mawFront) / w.passes, w.mawFrontMost);
+			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones (wanted {:.2f}; since the scene's first pass his lips moved {:.2f}, its rim on its bones {:.2f}; upper rim wanted {:.2f}, lower {:.2f}) at most {:.2f}; kept behind his lips' front {:.1f} a pass (at most {:.2f})",
+				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimRaw, w.dbgLipMost, w.dbgBoneMost, w.dbgUpMost, w.dbgLowMost, w.mawRimMost, static_cast<float>(w.mawFront) / w.passes, w.mawFrontMost);
 			if (!w.beardG.empty())   // z99v
 				logs::info("DeepFit: shaft wrap - {:08X}: his beard ({} vertices a pass): moved at most {:.2f} by the wrap, {:.2f} by his face's shapes, {:.2f} by his face's bones; found moved by something else after DeepFit wrote it {:.0f}% of the time (by up to {:.2f}); lifted over his face at most {:.2f} (z99z)",
 					ref->GetFormID(), w.passes ? w.bdN / w.passes : 0, w.bdWrap, w.bdShape, w.bdBone, w.bdN ? 100.0f * static_cast<float>(w.bdOver) / static_cast<float>(w.bdN) : 0.0f, w.bdRewrote, w.bdGuard);
@@ -13187,7 +13198,7 @@ namespace
 			w.mawPinN = 0;
 			w.mawRimMost = 0.0f;
 			w.mawRimRaw = 0.0f;
-			w.dbgLipMost = w.dbgBoneMost = 0.0f;
+			w.dbgLipMost = w.dbgBoneMost = w.dbgUpMost = w.dbgLowMost = 0.0f;
 			w.lineOff = w.lineIn = w.lineNear = w.lineFar = w.lineFarUp = 0;
 			w.lineFarMin = 1e9f;
 			w.gumSumU = w.gumSumL = NiPoint3(0, 0, 0);
