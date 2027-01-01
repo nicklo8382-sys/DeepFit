@@ -1,5 +1,6 @@
 #include <excpt.h>
 #include <unordered_set>
+#include <deque>
 #include <functional>
 #include <cctype>
 #include <mutex>
@@ -10558,6 +10559,14 @@ namespace
 		float                              mawRimMost = 0.0f, mawRimRaw = 0.0f;   // (1.2.17p: and before scaling back)
 		float                              gumMost = 0.0f;
 		NiPointer<NiAVObject>              headNode;
+		// 1.2.17x: (the log) a trace of the last passes, written out round a jump: each pass - when (ms), whether FaceGen rebuilt his
+		// face, how far FaceGen moved his face under DeepFit, how far DeepFit moved it and his beard, his head bone's move, the shaft
+		struct TraceRow { double t; bool rebuilt; float fgMove, faceOut, beardOut, headMove, shaftRel, mD; bool near; };
+		std::deque<TraceRow>               trace;
+		TraceRow                           tr{};
+		NiPoint3                           trHead{ 0, 0, 0 };
+		int                                trAfter = -1;   // (passes still to write after a jump; -1 none)
+		double                             trAt = -1e9;
 		NiPoint3                           mouthLocal, fwdLocal, upLocal;   // (his mouth's middle and axes in his head bone's space)
 		float                              cheekMax = 0.0f;
 		bool                               cheekFill = true;   // z88: (Quick Tuning: cheeks fill round a thick shaft)
@@ -10676,7 +10685,17 @@ namespace
 	// where the scene began (his upper lip too - the wrap's own pushes are 1.4 at most): if a rebuild leaves the hold out, the next
 	// pass reads his face 'minus the hold' and adds it again - it grows until its cap (20). Your character's face is rebuilt on ~8%
 	// of passes, so it never ran away there
-	constexpr bool kFodHold = false;
+	// 1.2.17w: back on, the runaway fixed - a rebuild's new base is read as 'what is drawn minus the hold' only when that lands
+	// nearer where its base was than 'what is drawn' does. A rebuild that left the hold out (NPCs: 86% of passes are rebuilds)
+	// read as 'minus the hold' took it off twice, and the next move was added on top of the last: his lips reached 10-16 off
+	constexpr bool kFodHold = false;   // (kept off: the inner mouth was fixed with it off, and the jitter was there with it on or off)
+	inline NiPoint3 rebuiltBase(const NiPoint3& cur, const NiPoint3& hold, const NiPoint3& oldBase, bool haveOld)
+	{
+		if (!haveOld || (hold.x == 0.0f && hold.y == 0.0f && hold.z == 0.0f))
+			return cur - hold;
+		const NiPoint3 a = cur - hold;
+		return (len(a - oldBase) <= len(cur - oldBase)) ? a : cur;
+	}
 	void selHold(BSFaceGenBaseMorphExtraData* fd, const std::vector<NiPoint3>& orig, WrapSel& s)
 	{
 		if (!kFodHold || !fd || !fd->vertexData || s.i >= orig.size() || s.i >= fd->vertexCount) {
@@ -12003,7 +12022,7 @@ namespace
 						float*         q = v0 + static_cast<std::size_t>(s.i) * 4;
 						const NiPoint3 cur(q[0], q[1], q[2]);
 						if (samePt(cur, s.wrote)) continue;   // (still ours)
-						s.base = cur - s.hold;                 // (FaceGen's new face under it - 1.2.17e: without the move it carried)
+						s.base = rebuiltBase(cur, s.hold, s.base, s.have);                 // (FaceGen's new face under it - 1.2.17e: without the move it carried; 1.2.17w)
 						const NiPoint3 out = s.base + s.disp;
 						q[0] = out.x; q[1] = out.y; q[2] = out.z;
 						s.wrote = out;
@@ -12021,7 +12040,7 @@ namespace
 						float*         q = mv0 + static_cast<std::size_t>(s.i) * 4;
 						const NiPoint3 cur(q[0], q[1], q[2]);
 						if (samePt(cur, s.wrote)) continue;
-						s.base = cur - s.hold;
+						s.base = rebuiltBase(cur, s.hold, s.base, s.have);   // (1.2.17w)
 						const NiPoint3 out = s.base + s.disp;
 						q[0] = out.x; q[1] = out.y; q[2] = out.z;
 						s.wrote = out;
@@ -12087,15 +12106,40 @@ namespace
 			}
 			return bestD;
 		};
+		{   // 1.2.17x: the last pass's row kept (20 at most), and written out 10 passes after a jump
+			if (w.passes > 0) {
+				w.trace.push_back(w.tr);
+				if (w.trace.size() > 20) w.trace.pop_front();
+				if (w.trAfter == 0) {
+					std::string rows;
+					const double t0 = w.trace.empty() ? 0.0 : w.trace.front().t;
+					for (auto& q : w.trace)
+						rows += std::format("\n    {:7.1f} ms {} FaceGen moved {:5.2f} | face out {:5.2f} beard out {:5.2f} | head {:5.2f} | shaft at mouth {:5.2f} (off its surface {:5.2f}{})",
+							(q.t - t0) * 1000.0, q.rebuilt ? "REBUILT" : "   -   ", q.fgMove, q.faceOut, q.beardOut, q.headMove, q.shaftRel, q.mD, q.near ? "" : ", away");
+					logs::info("DeepFit: jump trace - {:08X}: the 20 passes round a jump (each: FaceGen's move on his face under DeepFit, DeepFit's largest move of a face / beard point, his head bone's move, the shaft's move at his mouth against it){}", ref->GetFormID(), rows);
+					w.trAfter = -1;
+				} else if (w.trAfter > 0)
+					--w.trAfter;
+			}
+			w.tr = {};
+			w.tr.t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			if (w.headNode) {
+				const NiPoint3 hp = w.headNode->world.translate;
+				w.tr.headMove = w.passes > 0 ? len(hp - w.trHead) : 0.0f;
+				w.trHead = hp;
+			}
+		}
 		++w.passes;
 		NiPoint3    mAt, mAlong;
 		float       mR = 0.0f, sM = 0.0f;
 		const float mD = tube(w.mouthC, mAt, mAlong, mR, sM);
 		w.dbgAt[1] = w.dbgAt[0]; w.dbgMC[1] = w.dbgMC[0]; w.dbgR[1] = w.dbgR[0]; w.dbgD[1] = w.dbgD[0];   // 1.2.17n
 		w.dbgAt[0] = mAt; w.dbgMC[0] = w.mouthC; w.dbgR[0] = mR; w.dbgD[0] = mD;
+		w.tr.shaftRel = len((w.dbgAt[0] - w.dbgMC[0]) - (w.dbgAt[1] - w.dbgMC[1]));   // 1.2.17x
 		// (the shaft at his mouth at all - 1.2.17f: let go 2 further out than it takes hold: its tip at his lips on each stroke went
 		// in and out of reach every few passes, and his lips snapped back and forth - the quick jitter)
 		const bool  nearM = mD - mR < w.gripDist + (w.nearOn ? 6.0f : 4.0f);
+		w.tr.near = nearM; w.tr.mD = mD - mR;   // 1.2.17x
 		w.nearOn = nearM;
 		if (!nearM) {
 			++w.away;
@@ -12159,9 +12203,10 @@ namespace
 			float*         q = v + static_cast<std::size_t>(s.i) * 4;
 			const NiPoint3 cur(q[0], q[1], q[2]);
 			if (!(s.have && samePt(cur, s.wrote))) {
+				if (s.have) { w.tr.rebuilt = true; w.tr.fgMove = std::max(w.tr.fgMove, len(cur - s.wrote)); }   // 1.2.17x
 				if (s.have)
 					rewrote = true;
-				s.base = cur - s.hold;   // (1.2.17e: a rebuild carries the last move - taken off)
+				s.base = rebuiltBase(cur, s.hold, s.base, s.have);   // (1.2.17e: a rebuild carries the last move - taken off; 1.2.17w)
 			}
 			if (!nearM)
 				continue;
@@ -12375,7 +12420,7 @@ namespace
 						if (s.i >= mnv) continue;
 						const float*   q = mvv + static_cast<std::size_t>(s.i) * 4;
 						const NiPoint3 cur(q[0], q[1], q[2]);
-						if (!(s.have && samePt(cur, s.wrote))) s.base = cur - s.hold;   // (1.2.17e)
+						if (!(s.have && samePt(cur, s.wrote))) s.base = rebuiltBase(cur, s.hold, s.base, s.have);   // (1.2.17e; 1.2.17w)
 						NiPoint3  X(0, 0, 0), XB(0, 0, 0);
 						NiMatrix3 A;
 						for (auto& row : A.entry) for (float& e : row) e = 0.0f;
@@ -12893,6 +12938,7 @@ namespace
 				if (len(s.disp) < 1e-3f) s.disp = NiPoint3(0, 0, 0);
 				out = s.base + s.disp;
 			}
+			if (s.have) { w.tr.faceOut = std::max(w.tr.faceOut, len(out - s.wrote)); if (len(out - s.wrote) > 1.5f && g_clock - w.trAt > 3.0 && w.trAfter < 0) { w.trAfter = 10; w.trAt = g_clock; } }   // 1.2.17x
 			if (s.have && Config::get().debugLog && len(out - s.wrote) > 1.5f) {   // 1.2.17k: (for the log - a face point jumping in one pass)
 				static double jAt3 = 0.0;
 				if (g_clock - jAt3 > 0.5) {
@@ -12923,7 +12969,7 @@ namespace
 					if (ts.i >= tnv) continue;
 					float*         q = tvv + static_cast<std::size_t>(ts.i) * 4;
 					const NiPoint3 cur(q[0], q[1], q[2]);
-					if (!(ts.have && samePt(cur, ts.wrote))) ts.base = cur - ts.hold;   // (1.2.17h: a rebuild carries the last move - taken off)
+					if (!(ts.have && samePt(cur, ts.wrote))) ts.base = rebuiltBase(cur, ts.hold, ts.base, ts.have);   // (1.2.17w)   // (1.2.17h: a rebuild carries the last move - taken off)
 					NiPoint3 want(0, 0, 0);
 					if (nearM) {
 						NiPoint3 mv(0, 0, 0), bw(0, 0, 0);
@@ -13062,6 +13108,7 @@ namespace
 				// beard stood off them, puffed out round the parts that barely stretch)
 				NiPoint3 out = rest && fs.have ? w.beardRest[b][j] + overRide(w.beardRest[b][j], bs.disp - boneD) + boneD : bs.base + bs.disp;   // (z99z: over the bulge)
 				if (rest && fs.have) out = guard(bs.i, w.beardRest[b][j], out, boneD);   // z99z
+				if (bs.have) { w.tr.beardOut = std::max(w.tr.beardOut, len(out - bs.wrote)); if (len(out - bs.wrote) > 1.5f && g_clock - w.trAt > 3.0 && w.trAfter < 0) { w.trAfter = 10; w.trAt = g_clock; } }   // 1.2.17x
 				if (bs.have && Config::get().debugLog && len(out - bs.wrote) > 1.5f) {   // 1.2.17k: (for the log)
 					static double jAt2 = 0.0;
 					if (g_clock - jAt2 > 0.5) {
@@ -13165,7 +13212,7 @@ namespace
 					if (!s.have || s.i >= mnv) continue;
 					float*         q = mvv + static_cast<std::size_t>(s.i) * 4;
 					const NiPoint3 cur(q[0], q[1], q[2]);
-					if (!samePt(cur, s.wrote)) s.base = cur - s.hold;
+					if (!samePt(cur, s.wrote)) s.base = rebuiltBase(cur, s.hold, s.base, s.have);   // (1.2.17w)
 					s.disp = s.disp * std::exp(-dt / 0.12f);
 					if (len(s.disp) < 1e-3f) s.disp = NiPoint3(0, 0, 0); else left = true;
 					const NiPoint3 out = s.base + s.disp;
