@@ -6409,7 +6409,8 @@ namespace
 		// on top of the bones every time (his lips opened 10-16 off the inside of his mouth, and jittered 1.3 a rebuild); the player's
 		// face is rebuilt on ~10%, so his were barely ever seen - and his mouth worked. Both checks (the inside of the mouth and the
 		// bones) keep a head this is not meant for from being switched over by mistake
-		const bool bonesOnly = act.get() != RE::PlayerCharacter::GetSingleton() && r.rig.empty() && r.found > 0 &&
+		constexpr bool kBonesOnlyNpc = false;   // (1.2.18a: off - without the shapes his mouth did not open at all)
+		const bool bonesOnly = kBonesOnlyNpc && act.get() != RE::PlayerCharacter::GetSingleton() && r.rig.empty() && r.found > 0 &&
 		                       Config::get().mawOn && Config::get().npcMaws && r.mawKindC > 0;
 		if (bonesOnly && Config::get().debugLog) {
 			static std::unordered_set<FormID> told;
@@ -12948,7 +12949,7 @@ namespace
 				// 1.2.17h: his cheeks eased more slowly both ways - out at 0.02 s they took every stroke's change of the shaft in his mouth at
 				// once and pumped in and out (the cheek jitter); his lips keep the quick grip
 				const bool  outw = dot(want[k], want[k]) > dot(s.disp, s.disp);
-				const float tau = s.cheek ? (outw ? 0.10f : 0.25f) : (outw ? 0.02f : 0.12f);
+				const float tau = s.cheek ? (outw ? 0.10f : 0.25f) : (outw ? 0.05f : 0.12f);   // (1.2.18b: his lips out in 0.05 s, was 0.02 - at 0.02 they took every pass's small change at once: a slight shake)
 				s.disp += (want[k] - s.disp) * (1.0f - std::exp(-dt / tau));
 				out = s.base + s.disp;
 			} else {   // 1.2.17f: eased back (it was put straight back - a snap each time the shaft left his lips)
@@ -18280,7 +18281,24 @@ void DeepFit::ComparePass()
 		for (int i = 0; i < r.nspecs(); ++i)
 			if (r.bones[i].mirror) ++mir;
 		const char* nm = nullptr;
-		if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id)) nm = a->GetDisplayFullName();
+		auto*       aa = RE::TESForm::LookupByID<RE::Actor>(id);
+		if (aa) nm = aa->GetDisplayFullName();
+		// 1.2.18c: of the mouth bones DeepFit moves, how many his face is actually drawn with - if his face is skinned to other
+		// copies, DeepFit's bone moves never reach it and only the mouth shapes open his mouth
+		int drawnWith = 0, valid = 0;
+		std::string notDrawn;
+		if (aa && aa->Get3D(false)) {
+			std::unordered_set<const NiAVObject*> skin;
+			faceSkinBones(r, aa->Get3D(false), skin);
+			for (int i = 0; i < r.nspecs(); ++i) {
+				if (!r.bones[i].valid || !r.bones[i].node) continue;
+				++valid;
+				if (skin.contains(r.bones[i].node.get())) ++drawnWith;
+				else if (notDrawn.size() < 200) notDrawn += std::string(notDrawn.empty() ? "" : ", ") + r.bones[i].node->name.c_str();
+			}
+		}
+		logs::info("DeepFit: compare - {:08X}: his face is drawn with {} of the {} mouth bones DeepFit moves{}{}", id, drawnWith, valid,
+			notDrawn.empty() ? "" : " - not with: ", notDrawn);
 		return std::format("{} ({:08X}): head profile \"{}\" ({}), {} - {} of {} mouth bones found{}, {}, his own settings: {}, shaft kind learned: {}, scene kind {}, mouth full now: {}",
 			nm ? nm : "?", id, (r.profile >= 0 && r.profile < static_cast<int>(h.size())) ? h[r.profile].name : std::string("none"),
 			(r.profile >= 0 && r.profile < static_cast<int>(h.size())) ? h[r.profile].file : std::string("-"), r.female ? "a woman's set" : "the men's set",
