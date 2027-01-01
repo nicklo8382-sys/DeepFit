@@ -344,7 +344,8 @@ namespace
 		mutable const Config* learnBase = nullptr;
 		mutable double        learnCfgAt = -1e9;
 		mutable std::uint32_t learnStamp = 0;
-		bool                  ownReal = false;   // 1.2.19: own mode on a head with real mouth bones - its lip bones left at rest (as the player's)
+		bool                  ownReal = false;
+		int                   ownLogged = 0;   // 1.2.19a: the last way logged (1-4)   // 1.2.19: own mode on a head with real mouth bones - its lip bones left at rest (as the player's)
 		mutable Config        cmpCfg;   // 1.2.17q: (Compare: his settings with some of the player's over them)
 		mutable std::uint32_t cmpGen = 0;
 		mutable double        cmpAt = -1e9;
@@ -6392,7 +6393,10 @@ namespace
 		std::unique_lock<std::mutex> ownLk(g_ownLock, std::defer_lock);
 		// (1.2.17b: a real beard only - COR's eyelashes are listed with the beards (they "follow the mouth"), and kept her face
 		// on MFEE; nothing of them is near the mouth)
+		// 1.2.19a: a beard DeepFit hides (shaved in the menu, or the player's "shave for the scene") doesn't count - hidden, it
+		// needn't follow the mouth, and a shaved NPC stayed on MFEE
 		const bool mouthBeard = std::any_of(r.beards.begin(), r.beards.end(), [](const auto& bd) {
+			if (bd.culled) return false;
 			std::string nm = bd.name;
 			for (auto& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 			return nm.find("beard") != std::string::npos;
@@ -6402,7 +6406,19 @@ namespace
 		// mouth works; an NPC's went through MFEE, the game rebuilt his face from it on ~88% of passes and his mouth jittered. Same
 		// rule for beards as before (a face with a real beard stays on MFEE - its beard follows the mouth through MFEE)
 		constexpr bool kOwnRealBones = true;
+		const int ownWas = r.ownLogged;   // 1.2.19a: which way his mouth's shapes go, logged when it changes
 		r.ownReal = false;
+		{
+			const int now = !Config::get().ownShapes ? 1 : (r.rig.empty() && r.found <= 0) ? 2 : mouthBeard ? 3 : 4;
+			if (now != ownWas) {
+				r.ownLogged = now;
+				static const char* kWhy[] = {"", "through MFEE (own shapes are off in the settings)", "through MFEE (no DeepFit mouth bones or rig on his face)",
+				                             "through MFEE (a beard he wears follows his mouth - hide it in the Beards page to move him onto DeepFit's own)",
+				                             "put on by DeepFit itself (no MFEE)"};
+				logs::info("DeepFit: {:08X} - his mouth's shapes {}{}", act->GetFormID(), kWhy[now],
+				           now == 4 ? (r.rig.empty() ? ", his real mouth bones left at rest" : ", his rig") : "");
+			}
+		}
 		if (Config::get().ownShapes && (!r.rig.empty() || (kOwnRealBones && r.found > 0)) && !mouthBeard) {
 			ownLk.lock();
 			own = ownFor(r, act.get());
@@ -11840,7 +11856,7 @@ namespace
 			w.sel.clear();
 			w.faceFod.reset();   // 1.2.17e: his face's base shape (not on a rigged face DeepFit moves itself - that one writes it)
 			w.faceFodOrig.clear();
-			if (!(Config::get().ownShapes && (!r.rig.empty() || r.found > 0)))   // (1.2.19: own mode takes the base shape - see ownFor)
+			if (!(Config::get().ownShapes && (!r.rig.empty() || r.ownReal)))   // (1.2.19a: only a face DeepFit shapes itself - a bearded High Poly Head face stays on MFEE)
 				if (auto* ffd = fodOf(w.geo.get())) {
 					w.faceFod.reset(ffd);
 					const float drift = fodPristine(ffd, w.faceFodOrig);   // 1.2.17r
