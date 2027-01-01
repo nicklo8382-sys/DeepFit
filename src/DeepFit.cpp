@@ -6403,9 +6403,27 @@ namespace
 				mfeeSet(vm, act.get(), kMorphNames[kBand0 + kBands - 1], nb ? 1 : 0, 0);
 			}
 		}
+		// 1.2.18: an NPC with DeepFit's inside of the mouth and real mouth bones (a High Poly Head kind, not the game-head rig) works
+		// his mouth through the bones alone, like the player: no mouth shapes (jaw, lip stretch / widen, DeepFit's lip and corner
+		// shapes) - the throat, teeth and the rest as before. FaceGen rebuilds an NPC's face on ~88% of passes and put those shapes
+		// on top of the bones every time (his lips opened 10-16 off the inside of his mouth, and jittered 1.3 a rebuild); the player's
+		// face is rebuilt on ~10%, so his were barely ever seen - and his mouth worked. Both checks (the inside of the mouth and the
+		// bones) keep a head this is not meant for from being switched over by mistake
+		const bool bonesOnly = act.get() != RE::PlayerCharacter::GetSingleton() && r.rig.empty() && r.found > 0 &&
+		                       Config::get().mawOn && Config::get().npcMaws && r.mawKindC > 0;
+		if (bonesOnly && Config::get().debugLog) {
+			static std::unordered_set<FormID> told;
+			if (told.insert(act->GetFormID()).second)
+				logs::info("DeepFit: {:08X}'s mouth works through its bones alone (DeepFit's inside of the mouth and real mouth bones) - no mouth shapes, as on the player (1.2.18)", act->GetFormID());
+		}
+		static const auto isMouthShape = [](int m) {
+			const std::string_view n = kMorphNames[m];
+			return n.starts_with("PPA_Jaw") || n.starts_with("PPA_Lip") || n.starts_with("DF_MouthWide") || n.starts_with("DF_Lip") ||
+			       n.starts_with("DF_Lower") || n.starts_with("DF_Upper") || n.starts_with("DF_Corner");
+		};
 		for (int m = 0; m < kMorphs; ++m) {
 			// (0.4.4: the swelling families are 3 units at 100 in the head - a third of the value, so they stay under MFEE's 100)
-			const float raw = (r.morph[m] + extra[m]) / (throatScaled(m) ? kThroatScale : 1.0f);
+			const float raw = (bonesOnly && isMouthShape(m)) ? 0.0f : (r.morph[m] + extra[m]) / (throatScaled(m) ? kThroatScale : 1.0f);   // (1.2.18)
 			const int   v = std::max(0, static_cast<int>(std::lround(raw)));
 			if (own) {   // (and MFEE's own value of it back to 0, once)
 				if (own->ofMorph[m] >= 0 && static_cast<std::size_t>(own->ofMorph[m]) < own->w.size())
@@ -10688,7 +10706,7 @@ namespace
 	// 1.2.17w: back on, the runaway fixed - a rebuild's new base is read as 'what is drawn minus the hold' only when that lands
 	// nearer where its base was than 'what is drawn' does. A rebuild that left the hold out (NPCs: 86% of passes are rebuilds)
 	// read as 'minus the hold' took it off twice, and the next move was added on top of the last: his lips reached 10-16 off
-	constexpr bool kFodHold = true;   // (1.2.17y: on again with rebuiltBase - the jump trace: FaceGen rebuilds his face on 88% of passes, each one ~1.26 off what DeepFit wrote; a rebuild landing after the pass showed his face without the wrap for a frame)
+	constexpr bool kFodHold = false;   // (1.2.17z: off again - with it on the inner mouth broke again even with rebuiltBase) (1.2.17y: on again with rebuiltBase - the jump trace: FaceGen rebuilds his face on 88% of passes, each one ~1.26 off what DeepFit wrote; a rebuild landing after the pass showed his face without the wrap for a frame)
 	inline NiPoint3 rebuiltBase(const NiPoint3& cur, const NiPoint3& hold, const NiPoint3& oldBase, bool haveOld)
 	{
 		if (!haveOld || (hold.x == 0.0f && hold.y == 0.0f && hold.z == 0.0f))
