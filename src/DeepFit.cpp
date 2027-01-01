@@ -10688,7 +10688,7 @@ namespace
 	// 1.2.17w: back on, the runaway fixed - a rebuild's new base is read as 'what is drawn minus the hold' only when that lands
 	// nearer where its base was than 'what is drawn' does. A rebuild that left the hold out (NPCs: 86% of passes are rebuilds)
 	// read as 'minus the hold' took it off twice, and the next move was added on top of the last: his lips reached 10-16 off
-	constexpr bool kFodHold = false;   // (kept off: the inner mouth was fixed with it off, and the jitter was there with it on or off)
+	constexpr bool kFodHold = true;   // (1.2.17y: on again with rebuiltBase - the jump trace: FaceGen rebuilds his face on 88% of passes, each one ~1.26 off what DeepFit wrote; a rebuild landing after the pass showed his face without the wrap for a frame)
 	inline NiPoint3 rebuiltBase(const NiPoint3& cur, const NiPoint3& hold, const NiPoint3& oldBase, bool haveOld)
 	{
 		if (!haveOld || (hold.x == 0.0f && hold.y == 0.0f && hold.z == 0.0f))
