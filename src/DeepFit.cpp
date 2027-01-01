@@ -178,7 +178,9 @@ namespace
 		NiPointer<NiAVObject> mirror;
 		NiPoint3              mirrorRest{};
 	};
-	inline void syncMirror(DrivenBone& b, const NiPoint3& offLocal)
+	// 1.2.17t: no longer called - his face is drawn partly with the first bones too, and moving both moved his lips twice: his lower
+	// lip dropped off the shaft (the gap under it). It did not fix his beard either
+	[[maybe_unused]] inline void syncMirror(DrivenBone& b, const NiPoint3& offLocal)
 	{
 		auto* m = b.mirror.get();
 		if (!m || !m->parent || m == b.node.get())
@@ -5050,7 +5052,7 @@ namespace
 				offLocal = offLocal * (1.0f / P.scale);
 			b.node->local.translate = b.restLocal + offLocal;
 			b.node->world = P * b.node->local;
-			syncMirror(b, offLocal);   // 1.2.17o
+			// (1.2.17t: the first bones no longer moved with the copies - see syncMirror)
 		}
 
 		if (cfg.debugLog && g_logTimer > 1.0f) {
@@ -5116,7 +5118,7 @@ namespace
 				offLocal = offLocal * (1.0f / P.scale);
 			b.node->local.translate = b.restLocal + offLocal;
 			b.node->world = P * b.node->local;
-			syncMirror(b, offLocal);   // 1.2.17o
+			// (1.2.17t: the first bones no longer moved with the copies - see syncMirror)
 		}
 	}
 
@@ -10539,6 +10541,8 @@ namespace
 		std::vector<NiPoint3>              mawRest;     // (its own vertices as made - on its bones alone)
 		std::vector<int>                   mawRim;      // (the face point each rim point is stuck to, in sel; -1 none)
 		std::vector<NiPoint3>              mawRimOff;   // (and how far off it, in his head's frame)
+		std::vector<NiPoint3>              dbgXf0, dbgXb0;   // 1.2.17s: (the log - each rim point's lip and its own place on its bones, in his head's frame, the first pass)
+		float dbgLipMost = 0.0f, dbgBoneMost = 0.0f; int dbgWorstUp = -1;
 		std::vector<int>                   mawGum;      // (its gum link, in gums; -1 none)
 		std::vector<char>                  mawByTeeth;  // z71: (right by its teeth - its gums: never pulled in on their own)
 		std::vector<NiPoint3>              mawD;        // (each one's move off its bones - kept from pass to pass)
@@ -11481,7 +11485,7 @@ namespace
 					break;
 				}
 		// z57: the inside of his mouth's attachment (see WrapState)
-		w.mawRest.clear(); w.mawRim.clear(); w.mawRimOff.clear(); w.mawGum.clear(); w.mawD.clear();
+		w.mawRest.clear(); w.mawRim.clear(); w.mawRimOff.clear(); w.mawGum.clear(); w.mawD.clear(); w.dbgXf0.clear(); w.dbgXb0.clear();
 		w.mawDInit = false;
 		w.mawRimN = 0;
 		if (w.maw && !w.mawSel.empty() && r.head) {
@@ -12408,6 +12412,16 @@ namespace
 						if (wt <= 0.5f) continue;
 						Dp[j] = Xf + Hh.rotate * w.mawRimOff[j] - Xb[j];
 						pin[j] = 1; ++nPin;
+						{   // 1.2.17s: (the log) which moved - his lip, or the inside of his mouth on its bones - since the first pass, in his head's frame
+							if (w.dbgXf0.size() != nM) { w.dbgXf0.assign(nM, NiPoint3(1e9f, 0, 0)); w.dbgXb0.assign(nM, NiPoint3(1e9f, 0, 0)); }
+							const NiTransform Hi = Hh.Invert();
+							const NiPoint3    lf = Hi * Xf, lb = Hi * Xb[j];
+							if (w.dbgXf0[j].x > 1e8f) { w.dbgXf0[j] = lf; w.dbgXb0[j] = lb; }
+							const float dl = len(lf - w.dbgXf0[j]), db = len(lb - w.dbgXb0[j]);
+							if (len(Dp[j]) > 4.0f && std::max(dl, db) > std::max(w.dbgLipMost, w.dbgBoneMost)) w.dbgWorstUp = (lf.z > w.dbgXf0[j].z - 50.0f && Pm.z >= 0.0f) ? 1 : 0;
+							w.dbgLipMost = std::max(w.dbgLipMost, dl);
+							w.dbgBoneMost = std::max(w.dbgBoneMost, db);
+						}
 					}
 					// 1.2.17p: its rim kept within 4 of its bones as a whole - all of it scaled back by the same amount, not each point cut
 					// off at 4 by itself (1.2.17i): with his lips 4+ off (his face's shapes open his mouth further than its bones), the
@@ -13162,8 +13176,8 @@ namespace
 			logs::info("DeepFit: shaft wrap - {:08X}: his lips' line per pass: {:.1f} off the shaft's part at his lips, {:.1f} in the shaft, {:.1f} within grip reach, {:.1f} further ({:.1f} of them his upper lip; nearest {:.2f}); grip {:.2f}, reach {:.2f} (his lower lip's +1.5)",
 				ref->GetFormID(), static_cast<float>(w.lineOff) / w.passes, static_cast<float>(w.lineIn) / w.passes, static_cast<float>(w.lineNear) / w.passes,
 				static_cast<float>(w.lineFar) / w.passes, static_cast<float>(w.lineFarUp) / w.passes, w.lineFar ? w.lineFarMin : 0.0f, w.grip, w.gripDist);
-			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones (wanted {:.2f}) at most {:.2f}; kept behind his lips' front {:.1f} a pass (at most {:.2f})",
-				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimRaw, w.mawRimMost, static_cast<float>(w.mawFront) / w.passes, w.mawFrontMost);
+			logs::info("DeepFit: shaft wrap - {:08X}: the inside of his mouth: {:.0f} points held a pass (its rim on his lips, its gums on their teeth, its deep part on its bones); its rim off its bones (wanted {:.2f}; since the scene's first pass his lips moved {:.2f}, its rim on its bones {:.2f}) at most {:.2f}; kept behind his lips' front {:.1f} a pass (at most {:.2f})",
+				ref->GetFormID(), static_cast<float>(w.mawPinN) / w.passes, w.mawRimRaw, w.dbgLipMost, w.dbgBoneMost, w.mawRimMost, static_cast<float>(w.mawFront) / w.passes, w.mawFrontMost);
 			if (!w.beardG.empty())   // z99v
 				logs::info("DeepFit: shaft wrap - {:08X}: his beard ({} vertices a pass): moved at most {:.2f} by the wrap, {:.2f} by his face's shapes, {:.2f} by his face's bones; found moved by something else after DeepFit wrote it {:.0f}% of the time (by up to {:.2f}); lifted over his face at most {:.2f} (z99z)",
 					ref->GetFormID(), w.passes ? w.bdN / w.passes : 0, w.bdWrap, w.bdShape, w.bdBone, w.bdN ? 100.0f * static_cast<float>(w.bdOver) / static_cast<float>(w.bdN) : 0.0f, w.bdRewrote, w.bdGuard);
@@ -13173,6 +13187,7 @@ namespace
 			w.mawPinN = 0;
 			w.mawRimMost = 0.0f;
 			w.mawRimRaw = 0.0f;
+			w.dbgLipMost = w.dbgBoneMost = 0.0f;
 			w.lineOff = w.lineIn = w.lineNear = w.lineFar = w.lineFarUp = 0;
 			w.lineFarMin = 1e9f;
 			w.gumSumU = w.gumSumL = NiPoint3(0, 0, 0);
