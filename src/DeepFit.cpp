@@ -10672,9 +10672,14 @@ namespace
 		return most;
 	}
 	// ... the move on one vertex put in it (its own place there + the move)
+	// 1.2.17v: TEST - the base-shape hold off. On an NPC his face is rebuilt on ~86% of passes, and his lips stood 10-16 units off
+	// where the scene began (his upper lip too - the wrap's own pushes are 1.4 at most): if a rebuild leaves the hold out, the next
+	// pass reads his face 'minus the hold' and adds it again - it grows until its cap (20). Your character's face is rebuilt on ~8%
+	// of passes, so it never ran away there
+	constexpr bool kFodHold = false;
 	void selHold(BSFaceGenBaseMorphExtraData* fd, const std::vector<NiPoint3>& orig, WrapSel& s)
 	{
-		if (!fd || !fd->vertexData || s.i >= orig.size() || s.i >= fd->vertexCount) {
+		if (!kFodHold || !fd || !fd->vertexData || s.i >= orig.size() || s.i >= fd->vertexCount) {
 			s.hold = NiPoint3(0, 0, 0);
 			return;
 		}
@@ -12439,7 +12444,7 @@ namespace
 								low[j] = dot(Xb[j] - w.mouthC, up) < 0.0f ? 1 : 0;
 								most[low[j]] = std::max(most[low[j]], len(Dp[j]));
 							}
-						const float kS[2] = { most[0] > 12.0f ? 12.0f / most[0] : 1.0f, most[1] > 12.0f ? 12.0f / most[1] : 1.0f };
+						const float kS[2] = { most[0] > 4.0f ? 4.0f / most[0] : 1.0f, most[1] > 4.0f ? 4.0f / most[1] : 1.0f };   // (1.2.17v: back to 4 - at 12 the lower rim came out in front of his lower lip)
 						for (std::size_t j = 0; j < nM; ++j) if (pin[j]) { Dp[j] = Dp[j] * kS[low[j]]; w.mawRimMost = std::max(w.mawRimMost, len(Dp[j])); }
 						w.mawRimRaw = std::max(w.mawRimRaw, std::max(most[0], most[1]));
 						w.dbgUpMost = std::max(w.dbgUpMost, most[0]);
