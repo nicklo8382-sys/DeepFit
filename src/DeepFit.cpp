@@ -345,7 +345,8 @@ namespace
 		mutable double        learnCfgAt = -1e9;
 		mutable std::uint32_t learnStamp = 0;
 		bool                  ownReal = false;
-		int                   ownLogged = 0;   // 1.2.19a: the last way logged (1-4)   // 1.2.19: own mode on a head with real mouth bones - its lip bones left at rest (as the player's)
+		int                   ownLogged = 0;   // 1.2.19a: the last way logged (1-4)
+		double                beardOffAt = -1e9;   // 1.2.19b: when a beard at his mouth was last hidden / gone   // 1.2.19: own mode on a head with real mouth bones - its lip bones left at rest (as the player's)
 		mutable Config        cmpCfg;   // 1.2.17q: (Compare: his settings with some of the player's over them)
 		mutable std::uint32_t cmpGen = 0;
 		mutable double        cmpAt = -1e9;
@@ -6395,12 +6396,17 @@ namespace
 		// on MFEE; nothing of them is near the mouth)
 		// 1.2.19a: a beard DeepFit hides (shaved in the menu, or the player's "shave for the scene") doesn't count - hidden, it
 		// needn't follow the mouth, and a shaved NPC stayed on MFEE
-		const bool mouthBeard = std::any_of(r.beards.begin(), r.beards.end(), [](const auto& bd) {
+		const bool beardNow = std::any_of(r.beards.begin(), r.beards.end(), [](const auto& bd) {
 			if (bd.culled) return false;
 			std::string nm = bd.name;
 			for (auto& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 			return nm.find("beard") != std::string::npos;
 		});
+		// 1.2.19b: back onto MFEE only after his beard has been shown for 1.5 s - a hidden beard read as shown for a pass now and then
+		// (when his face was rebuilt and his beards read again), and his mouth swapped between DeepFit's own shapes and MFEE's and back
+		// within 0.1 s: the mouth jumped open for a frame (the log: "put on by DeepFit itself", then "through MFEE", 50 ms apart)
+		if (!beardNow) r.beardOffAt = g_clock;
+		const bool mouthBeard = beardNow && g_clock - r.beardOffAt > 1.5;
 		// 1.2.19: own mode for High Poly Head kinds too (real mouth bones), not only the game-head rig - the player's head works this
 		// way now (Compare: "Human (vanilla)", the rig, his mouth shapes put on by DeepFit itself in his face's own update), and his
 		// mouth works; an NPC's went through MFEE, the game rebuilt his face from it on ~88% of passes and his mouth jittered. Same
