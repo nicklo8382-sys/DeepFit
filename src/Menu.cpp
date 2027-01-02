@@ -859,6 +859,8 @@ namespace DeepFit::Menu
 				ch |= Slider("Wrap: grip from", &c.wrapGripDist, 0.1f, 3.0f, "%.2f units off it");
 				ch |= Slider("Wrap: upper lip reaches down", &c.wrapUpperGrip, 0.0f, 6.0f, "%.1f units further");
 				Help("Where the shaft rides low in the mouth, the upper lip's line is drawn down onto it from this much further off (the inside of the mouth showed in the gap above the shaft). 0 = only from the distance above.");
+				ch |= Check("Leave his real mouth bones at rest (test)", &c.wrapBonesRest);   // 1.2.19c
+				Help("A test switch. On: a High Poly Head face's real mouth bones are left where they are and his mouth is opened by DeepFit's shapes alone - the way the player's head worked while DeepFit took it for the game head. Off: DeepFit moves the bones too (as before). Flip it during a scene: if his lips stop popping with it on, the bones were what the wrap fell out of step with. Game heads (the rig) aren't affected.");
 				ch |= Check("Teeth ride with his lips", &c.teethOnLips);   // z99m
 				Help("In a scene, DeepFit's teeth are carried along with his lips (upper teeth with his upper lip, lower with his lower) instead of moving on their own - for a head whose teeth float off its jaw as the mouth opens. The tongue is left as it is.");
 				ch |= Slider("Lower lip: pulled down at most", &c.lowerLipCap, 0.0f, 8.0f, "%.1f units");

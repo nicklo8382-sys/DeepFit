@@ -272,6 +272,7 @@ struct Config
 	float lipLoopGain = 0.3f;      // 1.2.16z: ... how much of what is left it takes each time (0.05 - 1)
 	bool  holdMouth = true;        // 1.2.16z: while his mouth is full, the scene's mouth shapes (lip sync, breathing) are held off his face
 	bool  ownShapes = true;        // 1.2.17 (stage 1): a rigged face's mouth shapes put on by DeepFit itself in the face's own update, not by MFEE
+	bool  wrapBonesRest = true;    // 1.2.19c: (test) a High Poly Head face's real mouth bones left at rest while DeepFit fits it - his mouth opened by the shapes alone
 	bool  mfeeDirect = true;       // 1.2.16z: the mouth's shapes handed straight to MFEE (not queued through Papyrus)
 	bool  sceneKinds = true;       // 1.2.16z: OStim's scene says what kind of oral it is (deepthroating / blowjob / licking) - the strengths below
 	float deepThroatK = 1.25f;     // ... deepthroating: the throat bulge this many times

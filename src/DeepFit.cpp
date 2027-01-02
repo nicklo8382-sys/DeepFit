@@ -345,6 +345,7 @@ namespace
 		mutable double        learnCfgAt = -1e9;
 		mutable std::uint32_t learnStamp = 0;
 		bool                  ownReal = false;
+		bool                  bonesRest = false;   // 1.2.19c: his real mouth bones left at rest - his mouth opened by DeepFit's shapes alone
 		int                   ownLogged = 0;   // 1.2.19a: the last way logged (1-4)
 		double                beardOffAt = -1e9;   // 1.2.19b: when a beard at his mouth was last hidden / gone   // 1.2.19: own mode on a head with real mouth bones - its lip bones left at rest (as the player's)
 		mutable Config        cmpCfg;   // 1.2.17q: (Compare: his settings with some of the player's over them)
@@ -5057,7 +5058,7 @@ namespace
 			// 1.2.19: own mode on real mouth bones - the bones left at rest, the mouth shapes alone open it (as on the player, whose
 			// head DeepFit took for the game head after a race swap: its bones were plugin-only and moved nothing, and his mouth worked;
 			// on an NPC the bones moved too and opened his lips 10-16 past the inside of his mouth)
-			if (r.ownReal) offLocal = NiPoint3(0, 0, 0);
+			if (r.bonesRest) offLocal = NiPoint3(0, 0, 0);
 			b.node->local.translate = b.restLocal + offLocal;
 			b.node->world = P * b.node->local;
 			// (1.2.17t: the first bones no longer moved with the copies - see syncMirror)
@@ -5127,7 +5128,7 @@ namespace
 			// 1.2.19: own mode on real mouth bones - the bones left at rest, the mouth shapes alone open it (as on the player, whose
 			// head DeepFit took for the game head after a race swap: its bones were plugin-only and moved nothing, and his mouth worked;
 			// on an NPC the bones moved too and opened his lips 10-16 past the inside of his mouth)
-			if (r.ownReal) offLocal = NiPoint3(0, 0, 0);
+			if (r.bonesRest) offLocal = NiPoint3(0, 0, 0);
 			b.node->local.translate = b.restLocal + offLocal;
 			b.node->world = P * b.node->local;
 			// (1.2.17t: the first bones no longer moved with the copies - see syncMirror)
@@ -6414,6 +6415,15 @@ namespace
 		constexpr bool kOwnRealBones = true;
 		const int ownWas = r.ownLogged;   // 1.2.19a: which way his mouth's shapes go, logged when it changes
 		r.ownReal = false;
+		// 1.2.19c: a High Poly Head face's real mouth bones left at rest, whichever way its shapes go - as the player's head was while it
+		// worked (DeepFit took it for the game head: its bones were plugin-only and moved nothing, his mouth opened by the shapes alone).
+		// Once his head was taken for what it is (real bones) his mouth jumped as Hrolf's always had: the bones are posed in the game's
+		// own update, the wrap moves his lips from where they were - a frame apart, the lips popped
+		const bool kRestRealBones = cfg.wrapBonesRest;   // (the menu's test switch, under Shaft wrap - per head)
+		if (const bool br = kRestRealBones && r.rig.empty() && r.found > 0; br != r.bonesRest) {
+			r.bonesRest = br;
+			logs::info("DeepFit: {:08X} - his real mouth bones {}", act->GetFormID(), br ? "left at rest (his mouth opened by DeepFit's shapes alone - 1.2.19c)" : "moved by DeepFit");
+		}
 		{
 			const int now = !Config::get().ownShapes ? 1 : (r.rig.empty() && r.found <= 0) ? 2 : mouthBeard ? 3 : 4;
 			if (now != ownWas) {
@@ -6422,7 +6432,7 @@ namespace
 				                             "through MFEE (a beard he wears follows his mouth - hide it in the Beards page to move him onto DeepFit's own)",
 				                             "put on by DeepFit itself (no MFEE)"};
 				logs::info("DeepFit: {:08X} - his mouth's shapes {}{}", act->GetFormID(), kWhy[now],
-				           now == 4 ? (r.rig.empty() ? ", his real mouth bones left at rest" : ", his rig") : "");
+				           now == 4 ? (r.rig.empty() ? ", his real mouth bones" : ", his rig") : "");
 			}
 		}
 		if (Config::get().ownShapes && (!r.rig.empty() || (kOwnRealBones && r.found > 0)) && !mouthBeard) {
