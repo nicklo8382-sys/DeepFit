@@ -10628,7 +10628,7 @@ namespace
 		NiPointer<NiAVObject>              headNode;
 		// 1.2.17x: (the log) a trace of the last passes, written out round a jump: each pass - when (ms), whether FaceGen rebuilt his
 		// face, how far FaceGen moved his face under DeepFit, how far DeepFit moved it and his beard, his head bone's move, the shaft
-		struct TraceRow { double t; bool rebuilt; float fgMove, faceOut, beardOut, headMove, shaftRel, mD; bool atMouth; };   // (not "near" - a Windows macro)
+		struct TraceRow { double t; bool rebuilt; float fgMove, faceOut, beardOut, headMove, shaftRel, mD; bool atMouth; float ph, ex, md; int phI, exI; };   // (1.2.19d: ph / ex / md - his face's lip-sync, expression and modifier values at the pass)   // (not "near" - a Windows macro)
 		std::deque<TraceRow>               trace;
 		TraceRow                           tr{};
 		NiPoint3                           trHead{ 0, 0, 0 };
@@ -12181,8 +12181,8 @@ namespace
 					std::string rows;
 					const double t0 = w.trace.empty() ? 0.0 : w.trace.front().t;
 					for (auto& q : w.trace)
-						rows += std::format("\n    {:7.1f} ms {} FaceGen moved {:5.2f} | face out {:5.2f} beard out {:5.2f} | head {:5.2f} | shaft at mouth {:5.2f} (off its surface {:5.2f}{})",
-							(q.t - t0) * 1000.0, q.rebuilt ? "REBUILT" : "   -   ", q.fgMove, q.faceOut, q.beardOut, q.headMove, q.shaftRel, q.mD, q.atMouth ? "" : ", away");
+						rows += std::format("\n    {:7.1f} ms {} FaceGen moved {:5.2f} | face out {:5.2f} beard out {:5.2f} | head {:5.2f} | shaft at mouth {:5.2f} (off its surface {:5.2f}{}) | lip sync {:4.2f} (#{}) expression {:4.2f} (#{}) modifiers {:4.2f}",
+							(q.t - t0) * 1000.0, q.rebuilt ? "REBUILT" : "   -   ", q.fgMove, q.faceOut, q.beardOut, q.headMove, q.shaftRel, q.mD, q.atMouth ? "" : ", away", q.ph, q.phI, q.ex, q.exI, q.md);
 					logs::info("DeepFit: jump trace - {:08X}: the 20 passes round a jump (each: FaceGen's move on his face under DeepFit, DeepFit's largest move of a face / beard point, his head bone's move, the shaft's move at his mouth against it){}", ref->GetFormID(), rows);
 					w.trAfter = -1;
 				} else if (w.trAfter > 0)
@@ -12190,6 +12190,17 @@ namespace
 			}
 			w.tr = {};
 			w.tr.t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			w.tr.phI = w.tr.exI = -1;
+			if (auto* ac = ref->As<Actor>())   // 1.2.19d: what his face is being told by the lip sync / the scene's expression at this pass
+				if (auto* fg = ac->GetFaceGenAnimationData()) {
+					auto top = [](const auto& kf, float& v, int& at) {
+						if (!kf.values) return;
+						for (std::uint32_t i = 0; i < kf.count; ++i) if (kf.values[i] > v) { v = kf.values[i]; at = static_cast<int>(i); }
+					};
+					top(fg->phenomeKeyFrame, w.tr.ph, w.tr.phI);
+					top(fg->expressionKeyFrame, w.tr.ex, w.tr.exI);
+					int mi = -1; top(fg->modifierKeyFrame, w.tr.md, mi);
+				}
 			if (w.headNode) {
 				const NiPoint3 hp = w.headNode->world.translate;
 				w.tr.headMove = w.passes > 0 ? len(hp - w.trHead) : 0.0f;
